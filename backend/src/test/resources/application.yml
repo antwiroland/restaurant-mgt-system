@@ -11,3 +11,8 @@ media:
 hr:
   documents:
     dir: target/test-hr-documents
+
+# Same as production (main application.yml): no session in the view, so lazy-loading bugs show up in tests.
+spring:
+  jpa:
+    open-in-view: false
