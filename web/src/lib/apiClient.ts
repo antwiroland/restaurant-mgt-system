@@ -1953,6 +1953,8 @@ export type IngredientRecord = {
   branchName?: string | null;
   /** Across every branch. */
   totalStock: string;
+  /** Set when a store item supplies this ingredient: it is received in Store and reaches the kitchen on waybills. */
+  suppliedBy?: { storeItemId: string; sku: string; name: string; unit: string; factor: string | number; active: boolean } | null;
 };
 
 export type IngredientRequest = {
@@ -1964,7 +1966,7 @@ export type IngredientRequest = {
   active?: boolean;
 };
 
-export type StockMovementReason = "RESTOCK" | "ORDER" | "ORDER_CANCELLED" | "WASTE" | "ADJUSTMENT";
+export type StockMovementReason = "RESTOCK" | "ORDER" | "ORDER_CANCELLED" | "WASTE" | "ADJUSTMENT" | "FROM_STORE";
 
 export type StockMovementRecord = {
   id: string;
@@ -1980,6 +1982,8 @@ export type StockMovementRecord = {
   /** Cost per unit at the time (the purchase price for a restock). */
   unitCost?: string | null;
   supplier?: string | null;
+  /** The store waybill a FROM_STORE movement came from. */
+  referenceNo?: string | null;
 };
 
 export type RecipeLineRecord = { ingredientId: string; ingredientName: string; unit: string; quantity: string; costPerUnit?: string | null };

@@ -31,6 +31,18 @@ describe("Store navigation", () => {
     expect(items).not.toContain("/store/reports");
   });
 
+  test("givenReceivingPermission_whenBuildingNav_thenGoodsReceivedShown", () => {
+    const receiver = access(["store.view", "store.stock.receive"]);
+    expect(storeItems(navForRole("CASHIER", undefined, (...c) => hasStoreRequirement(receiver, c)))).toContain("/store/receiving");
+    const staff = access(["store.requisition.create"]);
+    expect(storeItems(navForRole("CASHIER", undefined, (...c) => hasStoreRequirement(staff, c)))).not.toContain("/store/receiving");
+  });
+
+  test("givenOperationsNav_whenBuilt_thenKitchenStockIsNamedApartFromStore", () => {
+    const labels = navForRole("MANAGER").flatMap((g) => g.items).filter((i) => i.href === "/inventory").map((i) => i.label);
+    expect(labels).toEqual(["Kitchen Stock & Recipes"]);
+  });
+
   test("givenHrRole_whenBuildingNav_thenNoStoreSection", () => {
     expect(storeItems(navForRole("HR", () => true, () => true))).toEqual([]);
   });

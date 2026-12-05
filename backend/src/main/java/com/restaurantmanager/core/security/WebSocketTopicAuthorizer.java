@@ -5,6 +5,8 @@ import com.restaurantmanager.core.order.GroupOrderSessionRepository;
 import com.restaurantmanager.core.order.GroupSessionParticipantRepository;
 import com.restaurantmanager.core.order.OrderEntity;
 import com.restaurantmanager.core.order.OrderRepository;
+import com.restaurantmanager.core.store.access.StoreAccessService;
+import com.restaurantmanager.core.store.access.StorePermission;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +26,7 @@ import java.util.regex.Pattern;
  *   branch's topic, everyone else (admins, staff without a branch) may follow every branch.</li>
  *   <li>Floor staff (admin, manager, cashier): new orders, status changes, payments, service requests, deliveries.</li>
  *   <li>Managers and admins: inventory and low-rating alerts.</li>
+ *   <li>Store low-stock alerts ({@code /topic/store.alerts}): staff with the {@code store.view} permission.</li>
  *   <li>One order ({@code /topic/orders.{id}[.payments|.delivery]}): floor staff, the order's customer, its rider.</li>
  *   <li>A group order ({@code /topic/group.{code}}): its participants and floor staff.</li>
  * </ul>
@@ -44,13 +47,16 @@ public class WebSocketTopicAuthorizer {
     private final OrderRepository orderRepository;
     private final GroupOrderSessionRepository groupSessionRepository;
     private final GroupSessionParticipantRepository participantRepository;
+    private final StoreAccessService storeAccessService;
 
     public WebSocketTopicAuthorizer(OrderRepository orderRepository,
                                     GroupOrderSessionRepository groupSessionRepository,
-                                    GroupSessionParticipantRepository participantRepository) {
+                                    GroupSessionParticipantRepository participantRepository,
+                                    StoreAccessService storeAccessService) {
         this.orderRepository = orderRepository;
         this.groupSessionRepository = groupSessionRepository;
         this.participantRepository = participantRepository;
+        this.storeAccessService = storeAccessService;
     }
 
     /** @param principal the signed-in user, or {@code null} for an anonymous connection */
@@ -81,6 +87,9 @@ public class WebSocketTopicAuthorizer {
             }
             case "/topic/inventory.alerts", "/topic/feedback.alerts" -> {
                 return MANAGERS.contains(role);
+            }
+            case "/topic/store.alerts" -> {
+                return role != Role.CUSTOMER && role != Role.HR && storeAccessService.access(principal).has(StorePermission.VIEW);
             }
             default -> {
                 // per order or per group below

@@ -47,7 +47,8 @@ export type Item = {
   baseUnit: Unit; purchaseUnit: Unit | null; conversions: Conversion[];
   costPrice: number | null; minLevel: number | null; maxLevel: number | null; reorderLevel: number | null;
   preferredSupplier: string | null; storageLocation: string | null; batchTracked: boolean; expiryTracked: boolean;
-  classification: Classification; defaultReturnDays: number | null; ingredientId: string | null; active: boolean;
+  classification: Classification; defaultReturnDays: number | null; ingredientId: string | null;
+  ingredientName: string | null; ingredientUnit: string | null; ingredientFactor: number; active: boolean;
   available: number; quarantine: number; onLoan: number; value: number | null; stockStatus: StockStatus;
   storesHolding: number; version: number; updatedAt: string;
 };
@@ -57,6 +58,7 @@ export type ItemInput = {
   costPrice?: number | null; minLevel?: number | null; maxLevel?: number | null; reorderLevel?: number | null;
   preferredSupplier?: string | null; storageLocation?: string | null; batchTracked?: boolean; expiryTracked?: boolean;
   classification: Classification; defaultReturnDays?: number | null; active?: boolean; version?: number;
+  ingredientId?: string | null; ingredientFactor?: number | null;
 };
 export type Balance = {
   storeId: string; storeName: string; branchId: string | null; branchName: string | null; itemId: string; sku: string; itemName: string;
@@ -149,7 +151,27 @@ export type WaybillDocument = {
   reversedByName: string | null; reversedAt: string | null; reversalReason: string | null; printCount: number; lastPrintedAt: string | null;
   notes: string | null; lines: WaybillLine[]; returnableLines: number; nonReturnableLines: number; valueIssued: number;
   acknowledgementText: string; returnableNote: string; nonReturnableNote: string;
+  /** Ingredients this waybill added to kitchen stock when it was signed. */
+  kitchenSupplies: KitchenSupply[];
   actions: { acknowledge: boolean; acknowledgeWithPin: boolean; reverse: boolean; viewSignature: boolean }; version: number;
+};
+
+export type KitchenSupply = {
+  ingredientId: string; ingredientName: string | null; unit: string | null; quantity: number; unitCost: number | null; branchId: string | null;
+};
+
+export type ReceiptLine = {
+  lineNo: number; itemId: string; sku: string | null; itemName: string | null; unitCode: string | null; quantity: number; quantityBase: number;
+  baseUnitCode: string | null; unitCost: number; unitCostBase: number; lineValue: number; suppliesKitchen: boolean;
+};
+export type GoodsReceipt = {
+  id: string; number: string; storeId: string; storeName: string; branchId: string | null; branchName: string | null; supplier: string;
+  supplierReference: string | null; notes: string | null; totalValue: number; receivedById: string; receivedByName: string | null;
+  receivedAt: string; lines: ReceiptLine[];
+};
+export type ReceiptInput = {
+  requestKey: string; storeId: string; supplier: string; supplierReference?: string | null; notes?: string | null;
+  lines: { itemId: string; unitId?: string | null; quantity: number; unitCost: number }[];
 };
 
 export type Obligation = {
@@ -278,6 +300,11 @@ export type MovementFilters = {
   reference?: string; page?: number; size?: number;
 };
 export const getMovements = (s: StaffSession, f: MovementFilters) => apiRequest<Page<Movement>>(`/store/movements${query(f)}`, auth(s));
+
+export type ReceiptFilters = { branchId?: string; storeId?: string; from?: string; to?: string; q?: string; page?: number; size?: number };
+export const getReceipts = (s: StaffSession, f: ReceiptFilters) => apiRequest<Page<GoodsReceipt>>(`/store/receipts${query(f)}`, auth(s));
+export const getReceipt = (s: StaffSession, id: string) => apiRequest<GoodsReceipt>(`/store/receipts/${id}`, auth(s));
+export const receiveGoods = (s: StaffSession, body: ReceiptInput) => apiRequest<GoodsReceipt>("/store/receipts", send(s, "POST", body));
 
 export type RequisitionFilters = {
   status?: RequisitionStatus | ""; scope?: "mine" | "approvals" | "issue" | "all" | ""; storeId?: string; departmentId?: string;

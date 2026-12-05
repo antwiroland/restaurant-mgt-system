@@ -64,7 +64,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Menu Builder", href: "/menu", icon: "book", roles: MGMT },
       { label: "Offers", href: "/offers", icon: "tag", roles: MGMT },
-      { label: "Inventory", href: "/inventory", icon: "box", roles: OPS },
+      { label: "Kitchen Stock & Recipes", href: "/inventory", icon: "box", roles: OPS, description: "What the kitchen holds and uses" },
       { label: "Guest Feedback", href: "/feedback", icon: "star", roles: MGMT },
     ],
   },
@@ -73,6 +73,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Store Dashboard", href: "/store", icon: "chart", roles: STAFF, store: ["store.view", "store.reports.view", "store.audit.view"], description: "Stock, requests and returnables" },
       { label: "Items & Stock", href: "/store/items", icon: "box", roles: STAFF, store: ["store.view"], description: "Catalogue, balances, opening stock" },
+      { label: "Goods Received", href: "/store/receiving", icon: "download", roles: STAFF, store: ["store.stock.receive", "store.audit.view"], description: "Deliveries from suppliers" },
       { label: "Requisitions", href: "/store/requisitions", icon: "clipboard", roles: STAFF, store: ["store.requisition.create", "store.requisition.approve", "store.requisition.endorse", "store.issue", "store.requisition.view_all"], description: "Request, approve and issue" },
       { label: "Waybills", href: "/store/waybills", icon: "note", roles: STAFF, store: ["store.requisition.create", "store.issue", "store.audit.view", "store.requisition.view_all"], description: "Issue documents and signatures" },
       { label: "Returns & Write-offs", href: "/store/returns", icon: "refresh", roles: STAFF, store: ["store.requisition.create", "store.return.process", "store.writeoff.request", "store.writeoff.approve", "store.view"], description: "Outstanding returnables, overdue, quarantine" },

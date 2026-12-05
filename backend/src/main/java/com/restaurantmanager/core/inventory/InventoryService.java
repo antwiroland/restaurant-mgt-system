@@ -13,6 +13,8 @@ import com.restaurantmanager.core.order.OrderItemModifierEntity;
 import com.restaurantmanager.core.order.OrderItemModifierRepository;
 import com.restaurantmanager.core.order.OrderRepository;
 import com.restaurantmanager.core.order.OrderStatus;
+import com.restaurantmanager.core.store.catalog.StoreItemEntity;
+import com.restaurantmanager.core.store.catalog.StoreItemRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.CacheManager;
 import org.springframework.context.ApplicationEventPublisher;
@@ -61,6 +63,7 @@ public class InventoryService {
     private final CacheManager cacheManager;
     private final SimpMessagingTemplate messagingTemplate;
     private final ApplicationEventPublisher eventPublisher;
+    private final StoreItemRepository storeItemRepository;
     private final boolean blockWhenInsufficient;
 
     public InventoryService(IngredientRepository ingredientRepository,
@@ -77,6 +80,7 @@ public class InventoryService {
                             CacheManager cacheManager,
                             SimpMessagingTemplate messagingTemplate,
                             ApplicationEventPublisher eventPublisher,
+                            StoreItemRepository storeItemRepository,
                             @Value("${inventory.block-when-insufficient:true}") boolean blockWhenInsufficient) {
         this.ingredientRepository = ingredientRepository;
         this.stockRepository = stockRepository;
@@ -92,6 +96,7 @@ public class InventoryService {
         this.cacheManager = cacheManager;
         this.messagingTemplate = messagingTemplate;
         this.eventPublisher = eventPublisher;
+        this.storeItemRepository = storeItemRepository;
         this.blockWhenInsufficient = blockWhenInsufficient;
     }
 
@@ -223,6 +228,10 @@ public class InventoryService {
         if (unitCost != null && unitCost.signum() < 0) {
             throw new ApiException(400, "Unit cost cannot be negative");
         }
+        storeItemRepository.findByIngredientId(ingredientId).ifPresent(item -> {
+            throw new ApiException(409, "This ingredient is supplied by the store (" + item.getSku() + " " + item.getName()
+                    + "). Receive deliveries on a goods received note in Store, then issue them to the kitchen on a waybill");
+        });
         IngredientStockEntity row = lockOrCreate(ingredientId, location);
         IngredientEntity ingredient = row.getIngredient();
         if (unitCost != null) {
@@ -233,6 +242,43 @@ public class InventoryService {
                 unitCost != null ? unitCost : ingredient.getCostPerUnit(), supplier);
         afterStockChange(List.of(row), location);
         return view(ingredient, row, location);
+    }
+
+    /**
+     * Stock issued from a store on a signed waybill, for a store item linked to this ingredient. {@code quantity} and
+     * {@code unitCost} are already in ingredient units. The store's cost becomes the ingredient's cost, so food cost
+     * follows what the store paid. Starts tracking the ingredient at the location if it was not tracked yet.
+     */
+    @Transactional
+    public MovementView receiveFromStore(UUID ingredientId, UUID location, BigDecimal quantity, BigDecimal unitCost,
+                                         String referenceNo, String note, UUID actorId) {
+        if (quantity == null || quantity.signum() <= 0) {
+            throw new IllegalArgumentException("A supply from the store needs a positive quantity");
+        }
+        IngredientStockEntity row = lockOrCreate(ingredientId, location);
+        IngredientEntity ingredient = row.getIngredient();
+        if (unitCost != null) {
+            ingredient.setCostPerUnit(unitCost);
+        }
+        StockMovementEntity movement = move(row, quantity, StockMovementEntity.Reason.FROM_STORE, null, note, actorId,
+                unitCost != null ? unitCost : ingredient.getCostPerUnit(), null);
+        movement.setReferenceNo(referenceNo);
+        movementRepository.save(movement);
+        afterStockChange(List.of(row), location);
+        return MovementView.from(movement, location == null ? null : branchNames().get(location));
+    }
+
+    /** Kitchen stock movements that came from this store document (a waybill number). */
+    @Transactional(readOnly = true)
+    public List<SupplyLine> suppliesFor(String referenceNo) {
+        Map<UUID, IngredientEntity> byId = new HashMap<>();
+        return movementRepository.findByReferenceNoAndReasonOrderByCreatedAtAsc(referenceNo, StockMovementEntity.Reason.FROM_STORE).stream()
+                .map(m -> {
+                    IngredientEntity i = byId.computeIfAbsent(m.getIngredientId(), id -> ingredientRepository.findById(id).orElse(null));
+                    return new SupplyLine(m.getIngredientId(), i == null ? null : i.getName(), i == null ? null : i.getUnit(),
+                            m.getChangeQuantity(), m.getUnitCost(), m.getBranchId());
+                })
+                .toList();
     }
 
     /** Records waste or a stock count at a location; {@code countedQuantity} sets the level there. */
@@ -352,21 +398,24 @@ public class InventoryService {
         Map<UUID, List<IngredientStockEntity>> rowsByIngredient = stockRepository.findAll().stream()
                 .filter(row -> scope.includes(row.getBranchId()))
                 .collect(Collectors.groupingBy(row -> row.getIngredient().getId()));
+        Map<UUID, StoreSupply> supplies = storeSupplies();
         return ingredientRepository.findAllByOrderByNameAsc().stream()
                 .map(ingredient -> scope.all()
-                        ? totalView(ingredient, rowsByIngredient.getOrDefault(ingredient.getId(), List.of()))
-                        : view(ingredient, rowsByIngredient.getOrDefault(ingredient.getId(), List.of()).stream().findFirst().orElse(null), scope.branchId()))
+                        ? totalView(ingredient, rowsByIngredient.getOrDefault(ingredient.getId(), List.of()), supplies.get(ingredient.getId()))
+                        : view(ingredient, rowsByIngredient.getOrDefault(ingredient.getId(), List.of()).stream().findFirst().orElse(null),
+                                scope.branchId(), supplies.get(ingredient.getId())))
                 .toList();
     }
 
     /** Low stock per location in this scope (an ingredient low at two branches appears twice). */
     @Transactional(readOnly = true)
     public List<IngredientView> lowStock(Scope scope) {
+        Map<UUID, StoreSupply> supplies = storeSupplies();
         return stockRepository.findAll().stream()
                 .filter(row -> scope.includes(row.getBranchId()))
                 .filter(row -> row.getIngredient().isActive() && row.isLow())
                 .sorted(Comparator.comparing((IngredientStockEntity row) -> row.getIngredient().getName()))
-                .map(row -> view(row.getIngredient(), row, row.getBranchId()))
+                .map(row -> view(row.getIngredient(), row, row.getBranchId(), supplies.get(row.getIngredient().getId())))
                 .toList();
     }
 
@@ -452,7 +501,7 @@ public class InventoryService {
         return stockRepository.saveAndFlush(row);
     }
 
-    private void move(IngredientStockEntity row, BigDecimal change, StockMovementEntity.Reason reason, UUID orderId, String note,
+    private StockMovementEntity move(IngredientStockEntity row, BigDecimal change, StockMovementEntity.Reason reason, UUID orderId, String note,
                       UUID actorId, BigDecimal unitCost, String supplier) {
         row.setStockQuantity(row.getStockQuantity().add(change));
         stockRepository.save(row);
@@ -471,7 +520,7 @@ public class InventoryService {
         movement.setActorUserId(actorId);
         movement.setUnitCost(unitCost);
         movement.setSupplier(supplier == null || supplier.isBlank() ? null : supplier.trim());
-        movementRepository.save(movement);
+        return movementRepository.save(movement);
     }
 
     private void afterStockChange(Collection<IngredientStockEntity> rows, UUID location) {
@@ -568,21 +617,30 @@ public class InventoryService {
     }
 
     private IngredientView view(IngredientEntity ingredient, IngredientStockEntity row, UUID location) {
+        return view(ingredient, row, location, storeItemRepository.findByIngredientId(ingredient.getId()).map(StoreSupply::from).orElse(null));
+    }
+
+    private Map<UUID, StoreSupply> storeSupplies() {
+        return storeItemRepository.findByIngredientIdIsNotNull().stream()
+                .collect(Collectors.toMap(StoreItemEntity::getIngredientId, StoreSupply::from, (a, b) -> a));
+    }
+
+    private IngredientView view(IngredientEntity ingredient, IngredientStockEntity row, UUID location, StoreSupply supply) {
         String branchName = location == null ? null : branchNames().get(location);
         BigDecimal stock = row == null ? BigDecimal.ZERO : row.getStockQuantity();
         boolean low = row != null && ingredient.isActive() && row.isLow();
         return new IngredientView(ingredient.getId(), ingredient.getName(), ingredient.getUnit(), stock,
                 ingredient.getLowStockThreshold(), ingredient.getCostPerUnit(), low, ingredient.isActive(),
                 row == null ? ingredient.getUpdatedAt() : row.getUpdatedAt(), row != null, location, branchName,
-                ingredient.getStockQuantity());
+                ingredient.getStockQuantity(), supply);
     }
 
-    private IngredientView totalView(IngredientEntity ingredient, List<IngredientStockEntity> rows) {
+    private IngredientView totalView(IngredientEntity ingredient, List<IngredientStockEntity> rows, StoreSupply supply) {
         BigDecimal total = rows.stream().map(IngredientStockEntity::getStockQuantity).reduce(BigDecimal.ZERO, BigDecimal::add);
         boolean low = ingredient.isActive() && rows.stream().anyMatch(IngredientStockEntity::isLow);
         return new IngredientView(ingredient.getId(), ingredient.getName(), ingredient.getUnit(), total,
                 ingredient.getLowStockThreshold(), ingredient.getCostPerUnit(), low, ingredient.isActive(),
-                ingredient.getUpdatedAt(), !rows.isEmpty(), null, null, total);
+                ingredient.getUpdatedAt(), !rows.isEmpty(), null, null, total, supply);
     }
 
     /** Each dish's ingredient cost from its recipe at today's costs, against its price. */
@@ -645,7 +703,7 @@ public class InventoryService {
                     countQty = countQty.add(qty);
                     countCost = countCost.subtract(cost);
                 }
-                case RESTOCK -> {
+                case RESTOCK, FROM_STORE -> {
                     purchasedQty = purchasedQty.add(qty);
                     purchasesCost = purchasesCost.add(cost);
                 }
@@ -681,7 +739,23 @@ public class InventoryService {
      */
     public record IngredientView(UUID id, String name, String unit, BigDecimal stockQuantity, BigDecimal lowStockThreshold,
                                  BigDecimal costPerUnit, boolean low, boolean active, Instant updatedAt,
-                                 boolean tracked, UUID branchId, String branchName, BigDecimal totalStock) {}
+                                 boolean tracked, UUID branchId, String branchName, BigDecimal totalStock,
+                                 StoreSupply suppliedBy) {}
+
+    /**
+     * The store item that supplies an ingredient: it is received on goods received notes and reaches the kitchen on
+     * signed waybills, {@code factor} ingredient units per store base unit. Such an ingredient is not restocked here.
+     */
+    public record StoreSupply(UUID storeItemId, String sku, String name, String unit, BigDecimal factor, boolean active) {
+        static StoreSupply from(StoreItemEntity item) {
+            return new StoreSupply(item.getId(), item.getSku(), item.getName(), item.getBaseUnit().getCode(),
+                    item.getIngredientFactor(), item.isActive());
+        }
+    }
+
+    /** One ingredient added to kitchen stock from a store document. */
+    public record SupplyLine(UUID ingredientId, String ingredientName, String unit, BigDecimal quantity, BigDecimal unitCost,
+                             UUID branchId) {}
 
     public record RecipeLineView(UUID ingredientId, String ingredientName, String unit, BigDecimal quantity, BigDecimal costPerUnit) {
         static RecipeLineView from(RecipeLineEntity e) {
@@ -697,10 +771,11 @@ public class InventoryService {
 
     public record MovementView(UUID id, BigDecimal changeQuantity, BigDecimal balanceAfter, StockMovementEntity.Reason reason,
                                UUID orderId, String note, UUID actorUserId, Instant createdAt,
-                               UUID branchId, String branchName, BigDecimal unitCost, String supplier) {
+                               UUID branchId, String branchName, BigDecimal unitCost, String supplier, String referenceNo) {
         static MovementView from(StockMovementEntity e, String branchName) {
             return new MovementView(e.getId(), e.getChangeQuantity(), e.getBalanceAfter(), e.getReason(), e.getOrderId(),
-                    e.getNote(), e.getActorUserId(), e.getCreatedAt(), e.getBranchId(), branchName, e.getUnitCost(), e.getSupplier());
+                    e.getNote(), e.getActorUserId(), e.getCreatedAt(), e.getBranchId(), branchName, e.getUnitCost(), e.getSupplier(),
+                    e.getReferenceNo());
         }
     }
 

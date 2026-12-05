@@ -4,6 +4,7 @@ import { createRealtimeClient, useAccessTokenGetter } from "@/lib/realtime";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useStaffSession } from "@/components/SessionProvider";
+import { hasStoreRequirement, useStoreAccess } from "@/features/store/StoreAccessContext";
 import { watchAlert } from "@/features/tables/paymentWatch";
 import { getMe, getTablePaymentWatch, type StaffRole } from "@/lib/apiClient";
 import { playAlertSound } from "@/lib/alertSound";
@@ -19,6 +20,10 @@ type LowStockPayload = {
   ingredientId?: string; name?: string; unit?: string; stockQuantity?: number | string; event?: "ITEM_86" | "ITEM_BACK"; menuItemId?: string;
   branchId?: string | null; branchName?: string | null;
 };
+type StoreLowStockPayload = {
+  storeItemId: string; sku: string; name: string; unit: string; available: number | string; threshold: number | string; out: boolean;
+  storeId: string; storeName: string; branchId?: string | null; branchName?: string | null;
+};
 type LowRatingPayload = {
   id: string; orderId: string; rating: number; customerName?: string | null; comment?: string | null; branchId?: string | null; branchName?: string | null;
 };
@@ -29,14 +34,19 @@ const TABLE_WATCH_MS = 60_000;
 /**
  * Live pop-up alerts. Floor staff and managers: a table that was served and has not paid for a while, or asked for
  * the bill and is still waiting (go over with the bill; the guest is never prompted). Managers also get ingredients
- * running low, menu items auto-86'd, and ratings of 2 stars or lower. Hidden for roles that cannot act on them.
+ * running low, menu items auto-86'd, and ratings of 2 stars or lower. Anyone who works the store hears when a store
+ * item drops to its reorder level in a branch they cover. Hidden for roles that cannot act on them.
  */
 export function StaffAlerts({ role }: { role?: StaffRole }) {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const { session, authenticatedFetch } = useStaffSession();
   const getToken = useAccessTokenGetter();
   const managerAlerts = role === "ADMIN" || role === "MANAGER";
-  const enabled = managerAlerts || role === "CASHIER";
+  const { access: storeAccess } = useStoreAccess();
+  const storeAlerts = hasStoreRequirement(storeAccess, ["store.view"]);
+  const storeScope = useRef(storeAccess);
+  storeScope.current = storeAccess;
+  const enabled = managerAlerts || role === "CASHIER" || storeAlerts;
   // Alerts a person dismissed stay hidden until the table's situation changes (a new id).
   const dismissed = useRef(new Set<string>());
 
@@ -90,7 +100,7 @@ export function StaffAlerts({ role }: { role?: StaffRole }) {
   }, [enabled, userId]);
 
   useEffect(() => {
-    if (!managerAlerts) return;
+    if (!managerAlerts && !storeAlerts) return;
     const push = (alert: Alert) => {
       if (!sounded.has(alert.id)) {
         sounded.add(alert.id);
@@ -101,6 +111,27 @@ export function StaffAlerts({ role }: { role?: StaffRole }) {
     const client = createRealtimeClient({
       reconnectDelay: 10000,
       onConnect: () => {
+        if (storeAlerts) {
+          client.subscribe("/topic/store.alerts", (frame) => {
+            try {
+              const payload = JSON.parse(frame.body) as StoreLowStockPayload;
+              const scope = storeScope.current;
+              if (payload.branchId && scope && !scope.allBranches && !scope.branchIds.includes(payload.branchId)) return;
+              const left = Number(payload.available ?? 0);
+              push({
+                id: `store-${payload.storeId}-${payload.storeItemId}`,
+                text: payload.out
+                  ? `Out of stock in ${payload.storeName}: ${payload.name}`
+                  : `Reorder ${payload.name}: ${left} ${payload.unit} left in ${payload.storeName} (reorder at ${Number(payload.threshold)})`,
+                href: `/store/items?q=${encodeURIComponent(payload.sku)}`,
+                tone: payload.out ? "danger" : "warning",
+              });
+            } catch {
+              // Ignore malformed alerts.
+            }
+          });
+        }
+        if (!managerAlerts) return;
         client.subscribe("/topic/inventory.alerts", (frame) => {
           try {
             const payload = JSON.parse(frame.body) as LowStockPayload;
@@ -146,7 +177,7 @@ export function StaffAlerts({ role }: { role?: StaffRole }) {
     return () => {
       void client.deactivate();
     };
-  }, [managerAlerts, getToken]);
+  }, [managerAlerts, storeAlerts, getToken]);
 
   function dismiss(id: string) {
     dismissed.current.add(id);

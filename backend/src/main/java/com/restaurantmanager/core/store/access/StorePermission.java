@@ -18,6 +18,7 @@ public enum StorePermission {
     ITEM_MANAGE("store.item.manage", "Create and edit inventory items"),
     STOCK_OPENING("store.stock.opening", "Record opening stock balances"),
     STOCK_ADJUST("store.stock.adjust", "Record stock adjustments and wastage"),
+    STOCK_RECEIVE("store.stock.receive", "Receive deliveries from suppliers (goods received notes)"),
     REQUISITION_CREATE("store.requisition.create", "Create and submit stock requisitions"),
     REQUISITION_VIEW_ALL("store.requisition.view_all", "See every requisition in your branches, not only your department's"),
     REQUISITION_ENDORSE("store.requisition.endorse", "Endorse department requisitions (department manager)"),
@@ -62,12 +63,12 @@ public enum StorePermission {
     /** Ready-made permission sets for the usual store jobs, applied to a staff account in one step. */
     public static Map<String, Set<StorePermission>> presets() {
         Map<String, Set<StorePermission>> presets = new LinkedHashMap<>();
-        presets.put("Store Manager", EnumSet.of(VIEW, ITEM_MANAGE, STOCK_OPENING, STOCK_ADJUST, REQUISITION_CREATE,
+        presets.put("Store Manager", EnumSet.of(VIEW, ITEM_MANAGE, STOCK_OPENING, STOCK_ADJUST, STOCK_RECEIVE, REQUISITION_CREATE,
                 REQUISITION_VIEW_ALL, REQUISITION_APPROVE, CLASSIFICATION_OVERRIDE, WAYBILL_REVERSE, WRITE_OFF_REQUEST,
                 WRITE_OFF_APPROVE, QUARANTINE_REVIEW, REPORTS_VIEW, AUDIT_VIEW));
-        presets.put("Storekeeper", EnumSet.of(VIEW, STOCK_OPENING, REQUISITION_CREATE, REQUISITION_VIEW_ALL, ISSUE,
+        presets.put("Storekeeper", EnumSet.of(VIEW, STOCK_OPENING, STOCK_RECEIVE, REQUISITION_CREATE, REQUISITION_VIEW_ALL, ISSUE,
                 RETURN_PROCESS, WRITE_OFF_REQUEST));
-        presets.put("Purchasing Officer", EnumSet.of(VIEW, ITEM_MANAGE, REQUISITION_CREATE, REPORTS_VIEW));
+        presets.put("Purchasing Officer", EnumSet.of(VIEW, ITEM_MANAGE, STOCK_RECEIVE, REQUISITION_CREATE, REPORTS_VIEW));
         presets.put("Department Manager", EnumSet.of(VIEW, REQUISITION_CREATE, REQUISITION_ENDORSE, WRITE_OFF_REQUEST));
         presets.put("Department Staff", EnumSet.of(REQUISITION_CREATE));
         presets.put("Auditor", EnumSet.of(VIEW, REQUISITION_VIEW_ALL, REPORTS_VIEW, AUDIT_VIEW, BRANCH_ALL));

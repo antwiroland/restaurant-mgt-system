@@ -27,12 +27,14 @@ public class StockLedgerService {
     private final StoreBalanceRepository balanceRepository;
     private final StoreMovementRepository movementRepository;
     private final StoreItemRepository itemRepository;
+    private final StoreStockAlerts alerts;
 
     public StockLedgerService(StoreBalanceRepository balanceRepository, StoreMovementRepository movementRepository,
-                              StoreItemRepository itemRepository) {
+                              StoreItemRepository itemRepository, StoreStockAlerts alerts) {
         this.balanceRepository = balanceRepository;
         this.movementRepository = movementRepository;
         this.itemRepository = itemRepository;
+        this.alerts = alerts;
     }
 
     /** What a posting is for: its type, the document it belongs to, and who did it. */
@@ -98,6 +100,9 @@ public class StockLedgerService {
                     + " there, " + Quantities.plain(quantity.negate()) + unit + " needed");
         }
         balance.set(state, after);
+        if (state == StockState.AVAILABLE) {
+            alerts.check(store, balance, itemRepository.findById(balance.getItemId()).orElse(null));
+        }
         balanceRepository.save(balance);
 
         StoreMovementEntity movement = new StoreMovementEntity();

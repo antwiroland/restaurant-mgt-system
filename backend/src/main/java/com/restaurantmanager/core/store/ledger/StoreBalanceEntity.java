@@ -38,6 +38,10 @@ public class StoreBalanceEntity {
     @Column(name = "on_loan", nullable = false, precision = 14, scale = 3)
     private BigDecimal onLoan = BigDecimal.ZERO;
 
+    /** Set when a low-stock alert went out for this balance; cleared once it is above the reorder level again. */
+    @Column(name = "low_stock_alerted", nullable = false)
+    private boolean lowStockAlerted;
+
     @Version
     private long version;
 
@@ -82,4 +86,6 @@ public class StoreBalanceEntity {
     public BigDecimal getQuarantine() { return quarantine; }
     public BigDecimal getOnLoan() { return onLoan; }
     public Instant getUpdatedAt() { return updatedAt; }
+    public boolean isLowStockAlerted() { return lowStockAlerted; }
+    public void setLowStockAlerted(boolean lowStockAlerted) { this.lowStockAlerted = lowStockAlerted; }
 }

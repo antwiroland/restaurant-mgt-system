@@ -11,6 +11,7 @@ import { useStoreAccess } from "@/features/store/StoreAccessContext";
 import {
   ClassBadge, Detail, Field, Pager, SearchBox, StoreBadge, StoreGuard, StoreTabs, TableSkeleton, errorMessage, formatDateTime, useDebounced,
 } from "@/features/store/ui";
+import { getIngredients, type IngredientRecord } from "@/lib/apiClient";
 import { formatMoney } from "@/lib/brand";
 import {
   getCategories, getItem, getItems, getStores, getUnits, qty, recordAdjustment, recordOpening, releaseQuarantine, saveItem,
@@ -166,6 +167,7 @@ type Draft = {
   sku: string; barcode: string; name: string; description: string; categoryId: string; subcategoryId: string; baseUnitId: string;
   purchaseUnitId: string; units: { unitId: string; factor: string }[]; costPrice: string; minLevel: string; maxLevel: string;
   reorderLevel: string; preferredSupplier: string; storageLocation: string; classification: Classification; defaultReturnDays: string; active: boolean;
+  ingredientId: string; ingredientFactor: string;
 };
 
 function draftFrom(item: Item | null, units: Unit[], categories: Category[]): Draft {
@@ -178,6 +180,7 @@ function draftFrom(item: Item | null, units: Unit[], categories: Category[]): Dr
     costPrice: n(item?.costPrice), minLevel: n(item?.minLevel), maxLevel: n(item?.maxLevel), reorderLevel: n(item?.reorderLevel),
     preferredSupplier: item?.preferredSupplier ?? "", storageLocation: item?.storageLocation ?? "",
     classification: item?.classification ?? "NON_RETURNABLE", defaultReturnDays: n(item?.defaultReturnDays), active: item?.active ?? true,
+    ingredientId: item?.ingredientId ?? "", ingredientFactor: item?.ingredientId ? String(item.ingredientFactor) : "1",
   };
 }
 
@@ -188,6 +191,7 @@ function ItemForm({ open, item, units, categories, onClose, onSaved }: {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(item, units, categories));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [ingredients, setIngredients] = useState<IngredientRecord[] | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -195,6 +199,13 @@ function ItemForm({ open, item, units, categories, onClose, onSaved }: {
       setError("");
     }
   }, [open, item, units, categories]);
+
+  useEffect(() => {
+    if (!open || ingredients) return;
+    // Kitchen ingredients are only listed to admins, managers and cashiers; others simply see no picker.
+    void authenticatedFetch((s) => getIngredients(s)).then(setIngredients).catch(() => setIngredients([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const up = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const num = (v: string) => (v.trim() === "" ? null : Number(v));
@@ -212,6 +223,8 @@ function ItemForm({ open, item, units, categories, onClose, onSaved }: {
         costPrice: num(draft.costPrice), minLevel: num(draft.minLevel), maxLevel: num(draft.maxLevel), reorderLevel: num(draft.reorderLevel),
         preferredSupplier: draft.preferredSupplier || null, storageLocation: draft.storageLocation || null,
         classification: draft.classification, defaultReturnDays: num(draft.defaultReturnDays), active: draft.active, version: item?.version,
+        ingredientId: draft.classification === "NON_RETURNABLE" && draft.ingredientId ? draft.ingredientId : null,
+        ingredientFactor: draft.classification === "NON_RETURNABLE" && draft.ingredientId ? num(draft.ingredientFactor) : null,
       };
       onSaved(await authenticatedFetch((s) => saveItem(s, item?.id ?? null, body)));
     } catch (err) {
@@ -288,6 +301,34 @@ function ItemForm({ open, item, units, categories, onClose, onSaved }: {
           </button>
         </fieldset>
 
+        {draft.classification === "NON_RETURNABLE" && ingredients && ingredients.length > 0 ? (
+          <fieldset className="grid gap-3 rounded-lg border border-line p-3">
+            <legend className="px-1 text-sm font-semibold">Kitchen supply</legend>
+            <p className="text-xs text-ink-muted">
+              Link a kitchen ingredient when this item is used in recipes. Signed waybills then add it to that branch&apos;s kitchen
+              stock at this item&apos;s cost, and the kitchen stops restocking it directly.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Kitchen ingredient">
+                <select className="select" value={draft.ingredientId} onChange={(e) => up({ ingredientId: e.target.value })}>
+                  <option value="">Not used in recipes</option>
+                  {ingredients.map((i) => (
+                    <option key={i.id} value={i.id} disabled={!!i.suppliedBy && i.suppliedBy.storeItemId !== item?.id}>
+                      {i.name} ({i.unit}){i.suppliedBy && i.suppliedBy.storeItemId !== item?.id ? ` · supplied by ${i.suppliedBy.sku}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {draft.ingredientId ? (
+                <Field label={`${ingredients.find((i) => i.id === draft.ingredientId)?.unit ?? "Units"} per ${baseUnit?.code ?? "unit"}`}
+                  hint={`How much kitchen stock one ${baseUnit?.name.toLowerCase() ?? "unit"} makes`}>
+                  <input className="input" type="number" min="0" step="any" value={draft.ingredientFactor} onChange={(e) => up({ ingredientFactor: e.target.value })} />
+                </Field>
+              ) : null}
+            </div>
+          </fieldset>
+        ) : null}
+
         <fieldset className="grid gap-3 rounded-lg border border-line p-3">
           <legend className="px-1 text-sm font-semibold">Issuing</legend>
           <div className="segmented" role="radiogroup" aria-label="Default classification">
@@ -306,7 +347,7 @@ function ItemForm({ open, item, units, categories, onClose, onSaved }: {
         </fieldset>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Cost price per issue unit (GHS)"><input className="input" type="number" min="0" step="0.01" value={draft.costPrice} onChange={(e) => up({ costPrice: e.target.value })} /></Field>
+          <Field label="Cost price per issue unit (GHS)" hint="Goods received update it to the weighted average"><input className="input" type="number" min="0" step="0.01" value={draft.costPrice} onChange={(e) => up({ costPrice: e.target.value })} /></Field>
           <Field label="Reorder level"><input className="input" type="number" min="0" step="any" value={draft.reorderLevel} onChange={(e) => up({ reorderLevel: e.target.value })} /></Field>
           <Field label="Minimum level"><input className="input" type="number" min="0" step="any" value={draft.minLevel} onChange={(e) => up({ minLevel: e.target.value })} /></Field>
           <Field label="Maximum level"><input className="input" type="number" min="0" step="any" value={draft.maxLevel} onChange={(e) => up({ maxLevel: e.target.value })} /></Field>
@@ -367,6 +408,7 @@ function ItemDrawer({ itemId, stores, units, onClose, onEdit, onChanged }: {
             <Detail label="Conversions" value={item.conversions.filter((c) => c.unitId !== item.baseUnit.id).map((c) => `1 ${c.code} = ${qty(c.factor)} ${item.baseUnit.code}`).join(", ")} />
             <Detail label="Cost per unit" value={item.costPrice === null ? null : formatMoney(item.costPrice)} />
             <Detail label="Reorder / min / max" value={`${qty(item.reorderLevel)} / ${qty(item.minLevel)} / ${qty(item.maxLevel)}`} />
+            <Detail label="Supplies kitchen" value={item.ingredientId ? `${item.ingredientName ?? "Ingredient"} (1 ${item.baseUnit.code} = ${qty(item.ingredientFactor)} ${item.ingredientUnit ?? ""})` : "—"} />
             <Detail label="Return period" value={item.classification === "RETURNABLE" ? (item.defaultReturnDays === null ? "Store default" : `${item.defaultReturnDays} days`) : "—"} />
             <Detail label="Updated" value={formatDateTime(item.updatedAt)} />
           </dl>

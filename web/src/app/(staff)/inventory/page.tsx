@@ -41,6 +41,7 @@ const REASON_LABEL: Record<StockMovementRecord["reason"], string> = {
   ORDER_CANCELLED: "Order cancelled",
   WASTE: "Waste",
   ADJUSTMENT: "Stock count",
+  FROM_STORE: "From store",
 };
 
 const PERIODS = [
@@ -135,7 +136,8 @@ export default function InventoryPage() {
 
   async function openIngredient(ingredient: IngredientRecord) {
     setSelected(ingredient);
-    setAction("RESTOCK");
+    // Store-supplied ingredients arrive on waybills, so the kitchen only records waste and counts for them.
+    setAction(ingredient.suppliedBy ? "WASTE" : "RESTOCK");
     setActionBranchId(branchId || branches[0]?.id || "");
     setAmount("");
     setUnitCost("");
@@ -236,7 +238,7 @@ export default function InventoryPage() {
     return (
       <main className="shell">
         <section className="panel">
-          <p className="kicker">Inventory</p>
+          <p className="kicker">Kitchen stock</p>
           <h1 className="text-2xl font-semibold">Staff access required</h1>
           <Link href="/login" className="mt-4 inline-flex btn btn-primary">Open Login</Link>
         </section>
@@ -249,12 +251,15 @@ export default function InventoryPage() {
       <section className="panel grid gap-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="kicker">Inventory</p>
-            <h1 className="text-2xl font-semibold">Ingredients and stock</h1>
+            <p className="kicker">Kitchen stock</p>
+            <h1 className="text-2xl font-semibold">Kitchen stock &amp; recipes</h1>
             <p className="text-sm text-ink-soft">
-              Each branch keeps its own stock. Orders use each dish&apos;s recipe and the options chosen (set on the Menu page);
-              a dish is marked sold out at a branch when an ingredient runs out there. A branch that has never received an
-              ingredient does not track it.
+              What the kitchen holds and uses. Each branch keeps its own stock. Orders use each dish&apos;s recipe and the options
+              chosen (set on the Menu page); a dish is marked sold out at a branch when an ingredient runs out there.
+            </p>
+            <p className="text-sm text-ink-soft">
+              Ingredients supplied by the store are received in <Link href="/store/receiving" className="underline">Store</Link> and
+              arrive here when the kitchen signs the waybill, at the store&apos;s cost. Ingredients without a store item are restocked here.
             </p>
           </div>
           {canManage ? (
@@ -327,7 +332,17 @@ export default function InventoryPage() {
               <tbody>
                 {visible.map((ingredient) => (
                   <tr key={ingredient.id} className="border-t border-line">
-                    <td className="py-2 pr-3 font-medium">{ingredient.name}</td>
+                    <td className="py-2 pr-3 font-medium">
+                      {ingredient.name}
+                      {ingredient.suppliedBy ? (
+                        <span className="block text-xs font-normal text-ink-soft">
+                          Supplied by store ·{" "}
+                          <Link href={`/store/items?q=${encodeURIComponent(ingredient.suppliedBy.sku)}`} className="underline">
+                            {ingredient.suppliedBy.sku} {ingredient.suppliedBy.name}
+                          </Link>
+                        </span>
+                      ) : null}
+                    </td>
                     <td className="py-2 pr-3">
                       {ingredient.tracked ? `${qty(ingredient.stockQuantity)} ${ingredient.unit}` : <span className="text-ink-soft">Not tracked here</span>}
                     </td>
@@ -516,10 +531,19 @@ export default function InventoryPage() {
               )}{" "}
               · low at {qty(selected.lowStockThreshold)} {selected.unit}
             </p>
+            {selected.suppliedBy ? (
+              <p className="alert alert-info text-sm">
+                Supplied by the store item {selected.suppliedBy.sku} {selected.suppliedBy.name} (1 {selected.suppliedBy.unit} ={" "}
+                {qty(selected.suppliedBy.factor)} {selected.unit}). Deliveries are received in the store; to get more here,{" "}
+                <Link href="/store/requisitions?new=1" className="underline">raise a requisition</Link>. It is added to this stock
+                when the waybill is signed.
+              </p>
+            ) : null}
+            {selected.suppliedBy && !canManage ? null : (
             <form className="grid gap-2" onSubmit={(e) => void applyStock(e)}>
               <div className="flex flex-wrap gap-1" role="group" aria-label="Stock action">
                 {(["RESTOCK", "WASTE", "COUNT"] as const)
-                  .filter((value) => value === "RESTOCK" || canManage)
+                  .filter((value) => (value === "RESTOCK" ? !selected.suppliedBy : canManage))
                   .map((value) => (
                     <button
                       key={value}
@@ -565,6 +589,7 @@ export default function InventoryPage() {
               </label>
               <button type="submit" className="btn btn-primary" disabled={busy}>Save</button>
             </form>
+            )}
 
             {canManage ? (
               <section>
@@ -579,7 +604,8 @@ export default function InventoryPage() {
                           {REASON_LABEL[m.reason]}
                           {m.branchName && allBranches ? <span className="text-ink-soft"> · {m.branchName}</span> : null}
                           {m.supplier ? <span className="text-ink-soft"> · {m.supplier}</span> : null}
-                          {m.reason === "RESTOCK" && m.unitCost ? <span className="text-ink-soft"> · {money(m.unitCost)}/{selected.unit}</span> : null}
+                          {m.referenceNo ? <span className="text-ink-soft"> · {m.referenceNo}</span> : null}
+                          {(m.reason === "RESTOCK" || m.reason === "FROM_STORE") && m.unitCost ? <span className="text-ink-soft"> · {money(m.unitCost)}/{selected.unit}</span> : null}
                           {m.note ? <span className="text-ink-soft"> · {m.note}</span> : null}
                           <span className="block text-xs text-ink-soft">{new Date(m.createdAt).toLocaleString()}</span>
                         </span>
