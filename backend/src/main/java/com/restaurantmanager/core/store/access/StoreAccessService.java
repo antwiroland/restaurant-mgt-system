@@ -76,6 +76,7 @@ public class StoreAccessService {
     }
 
     /** Loads access and fails with 403 unless the user holds every listed permission. */
+    @Transactional(readOnly = true)
     public StoreAccess require(UserPrincipal principal, StorePermission... required) {
         StoreAccess access = access(principal);
         for (StorePermission permission : required) {
@@ -85,6 +86,7 @@ public class StoreAccessService {
     }
 
     /** Loads access and fails with 403 unless the user holds at least one listed permission. */
+    @Transactional(readOnly = true)
     public StoreAccess requireAny(UserPrincipal principal, StorePermission... anyOf) {
         StoreAccess access = access(principal);
         for (StorePermission permission : anyOf) {
