@@ -260,3 +260,47 @@ Called by the local attendance gateway with its key (`X-Gateway-Key: rmgw_...` o
 | `POST` | `/attendance/gateway/sync-status` | Pending / failed counts and last error |
 
 Staff screens (`/hr/attendance-devices`): `GET /overview`, `GET|POST /gateways`, `POST /gateways/{id}/rotate-key`, `POST /gateways/{id}/revoke`, `GET|POST /devices`, `PUT /devices/{id}`, `GET|POST /device-ids`, `DELETE /device-ids/{id}`, `GET /events?filter=review|all`, `POST /events/{id}/apply|retry|dismiss`. Details and permissions: `documentation/hr/HR_TECHNICAL_DOCUMENTATION.md` (5c-bis).
+
+---
+
+## Store & Inventory (requisitions, waybills, returnables)
+
+All 🔒, roles ADMIN/MANAGER/CASHIER/RIDER (the HR role has no store access). Each endpoint also checks a granular
+store permission (`store.*`, see `GET /store/me/access`) and branch scope on the server. Quantities are in the item's
+issue (base) unit; money is GHS. Lists return `{ items, page, size, total }` (`page` from 0, `size` ≤ 200).
+
+| Method | Path | Permission | Description |
+|--------|------|------------|-------------|
+| `GET` | `/store/me/access` | any staff | Effective store permissions, branches, department, assigned stores |
+| `GET` | `/store/access/permissions` | ADMIN | Permission catalogue and presets (Store Manager, Storekeeper, …) |
+| `GET`/`PUT` | `/store/access/grants[/{userId}]` | ADMIN | Per-user permission grants `{ permissions: [code] }` |
+| `GET`/`PUT` | `/store/settings` | read: any store role · write: `store.settings.manage` | Endorsement step, self-approval, default return days |
+| `GET`/`POST`/`PUT` | `/store/units[/{id}]`, `/store/categories[/{id}]` | write: `store.settings.manage` | Units of measure, categories / subcategories |
+| `GET`/`POST`/`PUT` | `/store/stores[/{id}]` | write: `store.settings.manage` | Central and departmental store locations |
+| `GET` | `/store/directory/departments`, `/store/directory/staff` | store roles | Pickers (departments, recipients) |
+| `GET` | `/store/items`, `/store/items/{id}` | `store.view` | Items with balances; item detail with per-store stock |
+| `GET` | `/store/items/options?storeId=` | `store.view` or `store.requisition.create` | Slim item picker |
+| `POST`/`PUT` | `/store/items[/{id}]` | `store.item.manage` | Create / edit an item (SKU, units + conversions, classification, levels) |
+| `GET` | `/store/balances` | `store.view` | Balances per store (`quarantineOnly=true` for quarantine) |
+| `POST` | `/store/stock/opening` | `store.stock.opening` | `{ storeId, itemId, quantity, unitId?, unitCost?, note? }` once per store+item |
+| `POST` | `/store/stock/adjustments` | `store.stock.adjust` | `{ storeId, itemId, type: STOCK_ADJUSTMENT\|WASTAGE, quantity? \| countedQuantity?, unitId?, reason }` |
+| `POST` | `/store/stock/quarantine/release` | `store.quarantine.review` | `{ storeId, itemId, quantity, reason }` |
+| `GET` | `/store/movements` | `store.view` / `store.audit.view` | Immutable ledger with previous/resulting balance |
+| `GET` | `/store/requisitions?scope=mine\|approvals\|issue\|all` | per visibility | List requisitions |
+| `GET`/`POST`/`PUT` | `/store/requisitions[/{id}]` | `store.requisition.create` | Create (optionally `submit: true`) / edit a draft |
+| `POST` | `/store/requisitions/{id}/submit\|endorse\|reject\|cancel\|close-remaining` | per action | `{ comment?, version? }` (reason required for reject/cancel/close) |
+| `POST` | `/store/requisitions/{id}/approve` | `store.requisition.approve` | `{ lines: [{ lineId, approvedQuantity }], comment?, version? }` |
+| `POST` | `/store/requisitions/{id}/issue` | `store.issue` | `{ requestKey, recipientUserId?, lines: [{ lineId, quantity, expectedReturnDate?, cancelRest? }], shortfallReason?, notes?, version? }` → waybill. Same `requestKey` twice issues once |
+| `GET` | `/store/waybills`, `/store/waybills/{id}` | per visibility | Waybill list / printable document |
+| `POST` | `/store/waybills/{id}/acknowledge` | recipient, or `store.issue` + recipient PIN | `{ signature: "data:image/png;base64,…", recipientPin?, version? }` |
+| `POST` | `/store/waybills/{id}/print` | viewer | Records a print (copy number, audit); no stock effect |
+| `GET` | `/store/waybills/{id}/pdf` | viewer | Branded PDF (counts as a print) |
+| `GET` | `/store/waybills/{id}/signature` | recipient, issuer, store operators, approvers, auditors | Signature PNG (viewing by others is audited) |
+| `POST` | `/store/waybills/{id}/reverse` | `store.waybill.reverse` | `{ reason }` — only unsigned waybills |
+| `GET` | `/store/obligations?state=open\|overdue\|closed\|all` | per visibility | Returnable items out, with days overdue |
+| `GET`/`POST` | `/store/returns` | record: `store.return.process` | `{ requestKey, lines: [{ obligationId, quantity, condition: GOOD\|DAMAGED\|INCOMPLETE\|UNUSABLE, notes? }], returnedByUserId?, notes? }` |
+| `GET`/`POST` | `/store/write-offs` | request: `store.writeoff.request` | `{ source: OBLIGATION\|QUARANTINE, obligationId? \| storeId+itemId, quantity, kind, reason, comments?, responsibleDepartmentId?, responsibleUserId? }` |
+| `POST` | `/store/write-offs/{id}/approve\|reject` | `store.writeoff.approve` (not the reporter) | `{ comment?, version? }` |
+| `GET` | `/store/dashboard` | `store.view` / reports / audit | Totals, alerts, overdue, recent activity; filters `branchId, storeId, departmentId, categoryId, from, to` |
+| `GET` | `/store/reports`, `/store/reports/{type}` | `store.reports.view` / `store.audit.view` | Report list; JSON table preview |
+| `GET` | `/store/reports/{type}/export?format=CSV\|XLSX\|PDF` | same | Download |

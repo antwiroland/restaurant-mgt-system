@@ -19,6 +19,8 @@ export type NavItem = {
    * ("self" = the account is linked to an employee record). Checked against /hr/me/access.
    */
   hr?: string[];
+  /** Store items: shown only when the user holds one of these store permission codes (from /store/me/access). */
+  store?: string[];
 };
 
 export type NavGroup = { title: string; items: NavItem[] };
@@ -64,6 +66,19 @@ export const navGroups: NavGroup[] = [
       { label: "Offers", href: "/offers", icon: "tag", roles: MGMT },
       { label: "Inventory", href: "/inventory", icon: "box", roles: OPS },
       { label: "Guest Feedback", href: "/feedback", icon: "star", roles: MGMT },
+    ],
+  },
+  {
+    title: "Store",
+    items: [
+      { label: "Store Dashboard", href: "/store", icon: "chart", roles: STAFF, store: ["store.view", "store.reports.view", "store.audit.view"], description: "Stock, requests and returnables" },
+      { label: "Items & Stock", href: "/store/items", icon: "box", roles: STAFF, store: ["store.view"], description: "Catalogue, balances, opening stock" },
+      { label: "Requisitions", href: "/store/requisitions", icon: "clipboard", roles: STAFF, store: ["store.requisition.create", "store.requisition.approve", "store.requisition.endorse", "store.issue", "store.requisition.view_all"], description: "Request, approve and issue" },
+      { label: "Waybills", href: "/store/waybills", icon: "note", roles: STAFF, store: ["store.requisition.create", "store.issue", "store.audit.view", "store.requisition.view_all"], description: "Issue documents and signatures" },
+      { label: "Returns & Write-offs", href: "/store/returns", icon: "refresh", roles: STAFF, store: ["store.requisition.create", "store.return.process", "store.writeoff.request", "store.writeoff.approve", "store.view"], description: "Outstanding returnables, overdue, quarantine" },
+      { label: "Stock Ledger", href: "/store/movements", icon: "book", roles: STAFF, store: ["store.view", "store.audit.view"], description: "Every stock movement" },
+      { label: "Store Reports", href: "/store/reports", icon: "download", roles: STAFF, store: ["store.reports.view", "store.audit.view"], description: "CSV, Excel and PDF exports" },
+      { label: "Store Setup", href: "/store/setup", icon: "settings", roles: STAFF, store: ["store.settings.manage"], description: "Stores, units, categories, access" },
     ],
   },
   {
@@ -113,12 +128,18 @@ const allItems = navGroups.flatMap((group) => group.items);
  * Navigation for a role. HR items additionally require a matching HR permission; pass the checker from
  * useHrAccess(). Without a checker (access not loaded yet) HR items stay hidden.
  */
-export function navForRole(role: StaffRole | undefined, canHr?: (...anyOf: string[]) => boolean): NavGroup[] {
+export function navForRole(
+  role: StaffRole | undefined,
+  canHr?: (...anyOf: string[]) => boolean,
+  canStore?: (...anyOf: string[]) => boolean,
+): NavGroup[] {
   if (!role) return [];
   return navGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => item.roles.includes(role) && (!item.hr || (canHr ? canHr(...item.hr) : false))),
+      items: group.items.filter((item) => item.roles.includes(role)
+        && (!item.hr || (canHr ? canHr(...item.hr) : false))
+        && (!item.store || (canStore ? canStore(...item.store) : false))),
     }))
     .filter((group) => group.items.length > 0);
 }
