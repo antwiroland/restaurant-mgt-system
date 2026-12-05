@@ -162,6 +162,8 @@ public abstract class BaseIntegrationTest {
     @Autowired
     protected com.restaurantmanager.core.hr.HrTestCleanup hrTestCleanup;
     @Autowired
+    protected com.restaurantmanager.core.store.StoreTestCleanup storeTestCleanup;
+    @Autowired
     protected com.restaurantmanager.core.table.payment.WalkoutRepository walkoutRepository;
 
     @Autowired
@@ -177,6 +179,7 @@ public abstract class BaseIntegrationTest {
 
     @BeforeEach
     void cleanupDb() {
+        storeTestCleanup.clean();
         hrTestCleanup.clean();
         serviceRequestRepository.deleteAll();
         printerRepository.deleteAll();

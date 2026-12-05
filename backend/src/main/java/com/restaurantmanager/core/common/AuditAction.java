@@ -67,5 +67,23 @@ public enum AuditAction {
     COURSE_HELD,
     COURSE_CANCELLED,
     /** Course dining: the list of courses (names, order, stations) was changed. */
-    COURSE_CONFIG_CHANGED
+    COURSE_CONFIG_CHANGED,
+    /** Store module: stores, categories, units or settings were created or changed. */
+    STORE_CONFIG_CHANGED,
+    STORE_ITEM_CHANGED,
+    STORE_PERMISSIONS_CHANGED,
+    /** Opening balance, adjustment, wastage or quarantine release recorded against a store's stock. */
+    STORE_STOCK_ADJUSTED,
+    /** A requisition was created, submitted, endorsed, approved, rejected, cancelled or closed. */
+    STORE_REQUISITION_CHANGED,
+    /** A requisition line's returnable/non-returnable classification differs from the item's default. */
+    STORE_CLASSIFICATION_OVERRIDDEN,
+    STORE_STOCK_ISSUED,
+    STORE_WAYBILL_ACKNOWLEDGED,
+    STORE_WAYBILL_PRINTED,
+    STORE_WAYBILL_REVERSED,
+    STORE_SIGNATURE_VIEWED,
+    STORE_RETURN_RECORDED,
+    STORE_WRITE_OFF_REQUESTED,
+    STORE_WRITE_OFF_DECIDED
 }

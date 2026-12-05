@@ -59,6 +59,9 @@ public interface EmployeeRepository extends JpaRepository<EmployeeEntity, UUID>,
 
     List<EmployeeEntity> findByIdIn(Collection<UUID> ids);
 
+    /** Employees linked to these user accounts (store module: staff numbers and departments of users). */
+    List<EmployeeEntity> findByUserIdIn(Collection<UUID> userIds);
+
     List<EmployeeEntity> findByPrimaryBranchId(UUID branchId);
 
     /** Rows of [primaryBranchId (nullable), employmentStatus, count] for the branch workforce summary. */
