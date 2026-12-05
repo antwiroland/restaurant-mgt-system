@@ -17,4 +17,6 @@ public interface StockMovementRepository extends JpaRepository<StockMovementEnti
     List<StockMovementEntity> findByCreatedAtBetweenOrderByCreatedAtDesc(Instant from, Instant to);
 
     List<StockMovementEntity> findByOrderId(UUID orderId);
+
+    List<StockMovementEntity> findByReferenceNoAndReasonOrderByCreatedAtAsc(String referenceNo, StockMovementEntity.Reason reason);
 }

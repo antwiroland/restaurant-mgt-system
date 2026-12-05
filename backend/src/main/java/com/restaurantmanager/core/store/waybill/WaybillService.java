@@ -5,7 +5,9 @@ import com.restaurantmanager.core.common.AuditAction;
 import com.restaurantmanager.core.store.access.StoreAccessService.StoreAccess;
 import com.restaurantmanager.core.store.access.StorePermission;
 import com.restaurantmanager.core.store.catalog.IssueClassification;
+import com.restaurantmanager.core.inventory.InventoryService.SupplyLine;
 import com.restaurantmanager.core.store.common.ApprovalHistoryService;
+import com.restaurantmanager.core.store.kitchen.KitchenSupplyService;
 import com.restaurantmanager.core.store.common.PageResult;
 import com.restaurantmanager.core.store.common.StoreAuditService;
 import com.restaurantmanager.core.store.common.StoreLookups;
@@ -70,13 +72,15 @@ public class WaybillService {
     private final ApprovalHistoryService history;
     private final StoreLookups lookups;
     private final StoreAuditService audit;
+    private final KitchenSupplyService kitchen;
     private final String venueName;
 
     public WaybillService(WaybillRepository waybillRepository, WaybillSignatureRepository signatureRepository,
                           ReturnObligationRepository obligationRepository, RequisitionRepository requisitionRepository,
                           RequisitionService requisitions, StockLedgerService ledger, StoreLocationService locations,
                           RecipientPinVerifier pinVerifier, ApprovalHistoryService history, StoreLookups lookups,
-                          StoreAuditService audit, @Value("${app.venue-name:Restaurant}") String venueName) {
+                          StoreAuditService audit, KitchenSupplyService kitchen,
+                          @Value("${app.venue-name:Restaurant}") String venueName) {
         this.waybillRepository = waybillRepository;
         this.signatureRepository = signatureRepository;
         this.obligationRepository = obligationRepository;
@@ -88,6 +92,7 @@ public class WaybillService {
         this.history = history;
         this.lookups = lookups;
         this.audit = audit;
+        this.kitchen = kitchen;
         this.venueName = venueName;
     }
 
@@ -226,7 +231,8 @@ public class WaybillService {
                 w.getPrintCount(), w.getLastPrintedAt(), w.getNotes(), lines,
                 (int) lines.stream().filter(l -> l.classification() == IssueClassification.RETURNABLE).count(),
                 (int) lines.stream().filter(l -> l.classification() == IssueClassification.NON_RETURNABLE).count(),
-                value, ACKNOWLEDGEMENT, RETURNABLE_NOTE, NON_RETURNABLE_NOTE, actions, w.getVersion());
+                value, ACKNOWLEDGEMENT, RETURNABLE_NOTE, NON_RETURNABLE_NOTE,
+                w.getStatus() == WaybillStatus.ACKNOWLEDGED ? kitchen.suppliedBy(w) : List.of(), actions, w.getVersion());
     }
 
     // ------------------------------------------------------------ acknowledgement
@@ -279,6 +285,8 @@ public class WaybillService {
         w.setAcknowledgementMethod(method);
         w.setContentHash(contentHash(w, signature.getImageSha256(), now));
         waybillRepository.saveAndFlush(w);
+        // Consumables for kitchen ingredients reach kitchen stock only once the recipient has signed for them.
+        kitchen.supplyFromWaybill(w, locations.store(w.getStoreId()), access.userId());
 
         history.record(RequisitionService.DOC, w.getRequisitionId(), "ACKNOWLEDGED", w.getRecipientUserId(),
                 w.getWaybillNo() + (method == AcknowledgementMethod.RECIPIENT_PIN ? " (signed on store terminal with PIN)" : ""));
@@ -442,5 +450,5 @@ public class WaybillService {
                                   int printCount, Instant lastPrintedAt, String notes, List<WaybillLine> lines,
                                   int returnableLines, int nonReturnableLines, BigDecimal valueIssued,
                                   String acknowledgementText, String returnableNote, String nonReturnableNote,
-                                  Actions actions, long version) {}
+                                  List<SupplyLine> kitchenSupplies, Actions actions, long version) {}
 }

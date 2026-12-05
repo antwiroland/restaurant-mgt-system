@@ -9,6 +9,10 @@ import java.util.UUID;
 public interface StoreItemRepository extends JpaRepository<StoreItemEntity, UUID> {
     List<StoreItemEntity> findAllByOrderByNameAsc();
 
+    Optional<StoreItemEntity> findByIngredientId(UUID ingredientId);
+
+    List<StoreItemEntity> findByIngredientIdIsNotNull();
+
     boolean existsBySkuIgnoreCase(String sku);
 
     boolean existsBySkuIgnoreCaseAndIdNot(String sku, UUID id);

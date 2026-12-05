@@ -280,9 +280,11 @@ issue (base) unit; money is GHS. Lists return `{ items, page, size, total }` (`p
 | `GET` | `/store/directory/departments`, `/store/directory/staff` | store roles | Pickers (departments, recipients) |
 | `GET` | `/store/items`, `/store/items/{id}` | `store.view` | Items with balances; item detail with per-store stock |
 | `GET` | `/store/items/options?storeId=` | `store.view` or `store.requisition.create` | Slim item picker |
-| `POST`/`PUT` | `/store/items[/{id}]` | `store.item.manage` | Create / edit an item (SKU, units + conversions, classification, levels) |
+| `POST`/`PUT` | `/store/items[/{id}]` | `store.item.manage` | Create / edit an item (SKU, units + conversions, classification, levels). `ingredientId` + `ingredientFactor` (ingredient units per base unit) link a non-returnable item to a kitchen ingredient; one store item per ingredient |
 | `GET` | `/store/balances` | `store.view` | Balances per store (`quarantineOnly=true` for quarantine) |
 | `POST` | `/store/stock/opening` | `store.stock.opening` | `{ storeId, itemId, quantity, unitId?, unitCost?, note? }` once per store+item |
+| `GET` | `/store/receipts`, `/store/receipts/{id}` | `store.view` / `store.stock.receive` / reports / audit | Goods received notes (filters `branchId, storeId, from, to, q`) |
+| `POST` | `/store/receipts` | `store.stock.receive` | `{ requestKey, storeId, supplier, supplierReference?, notes?, lines: [{ itemId, unitId?, quantity, unitCost }] }`, where `unitCost` is per entered unit. Adds stock and sets the item cost to the weighted average. Same `requestKey` twice records once |
 | `POST` | `/store/stock/adjustments` | `store.stock.adjust` | `{ storeId, itemId, type: STOCK_ADJUSTMENT\|WASTAGE, quantity? \| countedQuantity?, unitId?, reason }` |
 | `POST` | `/store/stock/quarantine/release` | `store.quarantine.review` | `{ storeId, itemId, quantity, reason }` |
 | `GET` | `/store/movements` | `store.view` / `store.audit.view` | Immutable ledger with previous/resulting balance |
@@ -304,3 +306,13 @@ issue (base) unit; money is GHS. Lists return `{ items, page, size, total }` (`p
 | `GET` | `/store/dashboard` | `store.view` / reports / audit | Totals, alerts, overdue, recent activity; filters `branchId, storeId, departmentId, categoryId, from, to` |
 | `GET` | `/store/reports`, `/store/reports/{type}` | `store.reports.view` / `store.audit.view` | Report list; JSON table preview |
 | `GET` | `/store/reports/{type}/export?format=CSV\|XLSX\|PDF` | same | Download |
+
+**Store and kitchen stock.** When a waybill is signed, each non-returnable line whose item is linked to a kitchen ingredient
+is added to that branch's kitchen stock (`stock_movements` reason `FROM_STORE`, `referenceNo` = waybill number). The
+quantity is converted with `ingredientFactor`, and the store's cost becomes the ingredient's cost. Food cost counts these
+movements as purchases. `POST /inventory/ingredients/{id}/restock` returns 409 for a store-supplied ingredient. The signed
+waybill document lists them in `kitchenSupplies`.
+
+**Realtime.** `/topic/store.alerts` (staff with `store.view`): `{ storeItemId, sku, name, unit, available, threshold, out,
+storeId, storeName, branchId, branchName }`. It is sent once, when an item's available stock in a store drops to its reorder
+or minimum level, and it is re-armed once the stock is above that level again.

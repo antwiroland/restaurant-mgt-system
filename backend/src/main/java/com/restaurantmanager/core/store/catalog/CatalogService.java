@@ -238,8 +238,24 @@ public class CatalogService {
         if (request.maxLevel() != null && request.minLevel() != null && request.maxLevel().compareTo(request.minLevel()) < 0) {
             throw new ApiException(400, "Maximum stock level cannot be below the minimum");
         }
-        if (request.ingredientId() != null && !ingredientRepository.existsById(request.ingredientId())) {
-            throw new ApiException(404, "Ingredient not found");
+        BigDecimal ingredientFactor = BigDecimal.ONE;
+        if (request.ingredientId() != null) {
+            if (!ingredientRepository.existsById(request.ingredientId())) {
+                throw new ApiException(404, "Ingredient not found");
+            }
+            if (request.classification() == IssueClassification.RETURNABLE) {
+                throw new ApiException(400, "Only consumable (non-returnable) items can supply a kitchen ingredient");
+            }
+            var other = itemRepository.findByIngredientId(request.ingredientId());
+            if (other.isPresent() && (id == null || !other.get().getId().equals(id))) {
+                throw new ApiException(409, "That ingredient is already supplied by " + other.get().getSku() + " " + other.get().getName());
+            }
+            if (request.ingredientFactor() != null) {
+                if (request.ingredientFactor().signum() <= 0) {
+                    throw new ApiException(400, "Ingredient units per item unit must be greater than zero");
+                }
+                ingredientFactor = request.ingredientFactor().setScale(6, RoundingMode.HALF_UP);
+            }
         }
 
         IssueClassification before = id == null ? null : item.getClassification();
@@ -262,6 +278,7 @@ public class CatalogService {
         item.setClassification(request.classification());
         item.setDefaultReturnDays(request.classification() == IssueClassification.RETURNABLE ? request.defaultReturnDays() : null);
         item.setIngredientId(request.ingredientId());
+        item.setIngredientFactor(ingredientFactor);
         if (request.active() != null) {
             item.setActive(request.active());
         }
@@ -349,6 +366,7 @@ public class CatalogService {
                               @NotNull IssueClassification classification,
                               @Min(0) @Max(365) Integer defaultReturnDays,
                               UUID ingredientId,
+                              @DecimalMin(value = "0", inclusive = false) BigDecimal ingredientFactor,
                               Boolean active,
                               Long version) {}
 

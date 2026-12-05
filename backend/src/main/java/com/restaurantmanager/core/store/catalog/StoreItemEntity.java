@@ -89,6 +89,10 @@ public class StoreItemEntity {
     @Column(name = "ingredient_id")
     private UUID ingredientId;
 
+    /** Ingredient units one base unit of this item makes, for supplying the kitchen (1 crate -> 24 bottles). */
+    @Column(name = "ingredient_factor", nullable = false, precision = 14, scale = 6)
+    private BigDecimal ingredientFactor = BigDecimal.ONE;
+
     @Column(nullable = false)
     private boolean active = true;
 
@@ -154,6 +158,8 @@ public class StoreItemEntity {
     public void setDefaultReturnDays(Integer defaultReturnDays) { this.defaultReturnDays = defaultReturnDays; }
     public UUID getIngredientId() { return ingredientId; }
     public void setIngredientId(UUID ingredientId) { this.ingredientId = ingredientId; }
+    public BigDecimal getIngredientFactor() { return ingredientFactor; }
+    public void setIngredientFactor(BigDecimal ingredientFactor) { this.ingredientFactor = ingredientFactor; }
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }
     public long getVersion() { return version; }

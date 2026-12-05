@@ -1,5 +1,7 @@
 package com.restaurantmanager.core.store.ledger;
 
+import com.restaurantmanager.core.inventory.IngredientEntity;
+import com.restaurantmanager.core.inventory.IngredientRepository;
 import com.restaurantmanager.core.store.access.StoreAccessService.StoreAccess;
 import com.restaurantmanager.core.store.catalog.CatalogService;
 import com.restaurantmanager.core.store.catalog.CatalogService.ConversionView;
@@ -45,9 +47,12 @@ public class StockQueryService {
     private final CatalogService catalog;
     private final StoreLookups lookups;
 
+    private final IngredientRepository ingredientRepository;
+
     public StockQueryService(StoreItemRepository itemRepository, StoreBalanceRepository balanceRepository,
                              StoreMovementRepository movementRepository, StoreLocationService locations,
-                             CatalogService catalog, StoreLookups lookups) {
+                             CatalogService catalog, StoreLookups lookups, IngredientRepository ingredientRepository) {
+        this.ingredientRepository = ingredientRepository;
         this.itemRepository = itemRepository;
         this.balanceRepository = balanceRepository;
         this.movementRepository = movementRepository;
@@ -226,6 +231,7 @@ public class StockQueryService {
         BigDecimal available = rows.stream().map(StoreBalanceEntity::getAvailable).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal quarantine = rows.stream().map(StoreBalanceEntity::getQuarantine).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal onLoan = rows.stream().map(StoreBalanceEntity::getOnLoan).reduce(BigDecimal.ZERO, BigDecimal::add);
+        IngredientEntity ingredient = i.getIngredientId() == null ? null : ingredientRepository.findById(i.getIngredientId()).orElse(null);
         return new ItemView(i.getId(), i.getSku(), i.getBarcode(), i.getName(), i.getDescription(),
                 i.getCategory().getId(), i.getCategory().getName(),
                 i.getSubcategory() == null ? null : i.getSubcategory().getId(), i.getSubcategory() == null ? null : i.getSubcategory().getName(),
@@ -233,7 +239,8 @@ public class StockQueryService {
                 units.stream().map(ConversionView::from).sorted(Comparator.comparing(ConversionView::code)).toList(),
                 i.getCostPrice(), i.getMinLevel(), i.getMaxLevel(), i.getReorderLevel(), i.getPreferredSupplier(),
                 i.getStorageLocation(), i.isBatchTracked(), i.isExpiryTracked(), i.getClassification(), i.getDefaultReturnDays(),
-                i.getIngredientId(), i.isActive(), available, quarantine, onLoan, value(available.add(quarantine).add(onLoan), i.getCostPrice()),
+                i.getIngredientId(), ingredient == null ? null : ingredient.getName(), ingredient == null ? null : ingredient.getUnit(),
+                i.getIngredientFactor(), i.isActive(), available, quarantine, onLoan, value(available.add(quarantine).add(onLoan), i.getCostPrice()),
                 status(available, i), rows.size(), i.getVersion(), i.getUpdatedAt());
     }
 
@@ -253,7 +260,8 @@ public class StockQueryService {
                            UnitView baseUnit, UnitView purchaseUnit, List<ConversionView> conversions,
                            BigDecimal costPrice, BigDecimal minLevel, BigDecimal maxLevel, BigDecimal reorderLevel,
                            String preferredSupplier, String storageLocation, boolean batchTracked, boolean expiryTracked,
-                           IssueClassification classification, Integer defaultReturnDays, UUID ingredientId, boolean active,
+                           IssueClassification classification, Integer defaultReturnDays, UUID ingredientId,
+                           String ingredientName, String ingredientUnit, BigDecimal ingredientFactor, boolean active,
                            BigDecimal available, BigDecimal quarantine, BigDecimal onLoan, BigDecimal value,
                            StockStatus stockStatus, int storesHolding, long version, Instant updatedAt) {}
 

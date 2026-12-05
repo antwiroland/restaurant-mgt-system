@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class StoreTestCleanup {
     private static final String[] TRANSACTIONAL_TABLES = {
             "store_write_offs", "store_return_items", "store_returns", "store_return_obligations",
+            "store_goods_receipt_items", "store_goods_receipts",
             "store_waybill_signatures", "store_waybill_items", "store_waybills", "store_approvals",
             "store_requisition_items", "store_requisitions", "store_stock_movements", "store_balances",
             "store_item_units", "store_items", "store_departments", "stores", "store_user_permissions"};

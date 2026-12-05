@@ -184,6 +184,21 @@ export default function WaybillPage() {
         </div>
       </article>
 
+      {doc.kitchenSupplies.length > 0 ? (
+        <section className="panel mx-auto grid w-full max-w-4xl gap-2 print:hidden" aria-label="Added to kitchen stock">
+          <h2 className="heading-sm">Added to kitchen stock</h2>
+          <p className="text-sm text-ink-soft">When this waybill was signed, these consumables were added to the branch&apos;s kitchen stock at the store&apos;s cost.</p>
+          <ul className="grid gap-1 text-sm">
+            {doc.kitchenSupplies.map((k) => (
+              <li key={k.ingredientId}>
+                {qty(k.quantity)} {k.unit} {k.ingredientName}
+                {k.unitCost !== null ? <span className="text-ink-muted"> · {formatMoney(k.unitCost)} per {k.unit}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       {signing ? <SignModal doc={doc} onClose={() => setSigning(false)} onSigned={(d) => { setSigning(false); setDoc(d); }} /> : null}
       {reversing ? <ReverseModal doc={doc} onClose={() => setReversing(false)} onDone={(d) => { setReversing(false); setDoc(d); }} /> : null}
     </div>

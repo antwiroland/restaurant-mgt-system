@@ -100,6 +100,7 @@ export function StoreTabs() {
   const links: { href: string; label: string; show: boolean }[] = [
     { href: "/store", label: "Dashboard", show: can("store.view", "store.reports.view", "store.audit.view") },
     { href: "/store/items", label: "Items & stock", show: can("store.view") },
+    { href: "/store/receiving", label: "Goods received", show: can("store.stock.receive", "store.audit.view") },
     { href: "/store/requisitions", label: "Requisitions", show: true },
     { href: "/store/waybills", label: "Waybills", show: true },
     { href: "/store/returns", label: "Returns", show: true },
