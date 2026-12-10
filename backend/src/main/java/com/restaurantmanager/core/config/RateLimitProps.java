@@ -12,6 +12,8 @@ public class RateLimitProps {
     private int publicRequests = 120;
     private int publicWindowSeconds = 60;
     /** POS staff clock (PIN entry). Per-employee lockout stops guessing one PIN; this caps sprays across employees. */
+    private int codeLookupRequests = 20;
+    private int codeLookupWindowSeconds = 60;
     private int hrClockRequests = 60;
     private int hrClockWindowSeconds = 60;
 
@@ -85,5 +87,21 @@ public class RateLimitProps {
 
     public void setHrClockWindowSeconds(int hrClockWindowSeconds) {
         this.hrClockWindowSeconds = hrClockWindowSeconds;
+    }
+
+    public int getCodeLookupRequests() {
+        return codeLookupRequests;
+    }
+
+    public void setCodeLookupRequests(int codeLookupRequests) {
+        this.codeLookupRequests = codeLookupRequests;
+    }
+
+    public int getCodeLookupWindowSeconds() {
+        return codeLookupWindowSeconds;
+    }
+
+    public void setCodeLookupWindowSeconds(int codeLookupWindowSeconds) {
+        this.codeLookupWindowSeconds = codeLookupWindowSeconds;
     }
 }

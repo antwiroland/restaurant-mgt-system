@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { Reservation, CreateReservationRequest, GuestReservationLookupRequest } from '../types/api';
+import type { Reservation, CreateReservationRequest, PublicReservation } from '../types/api';
 
 export async function createReservation(req: CreateReservationRequest): Promise<Reservation> {
   const { data } = await apiClient.post<Reservation>('/reservations', req);
@@ -15,11 +15,13 @@ export async function cancelReservation(id: string): Promise<void> {
   await apiClient.delete(`/reservations/${id}`);
 }
 
-export async function fetchGuestReservations(request: GuestReservationLookupRequest): Promise<Reservation[]> {
-  const { data } = await apiClient.post<Reservation[]>('/reservations/guest/lookup', request);
+/** Guests: find a booking by its reservation code (sent in the body, never the URL). */
+export async function lookupReservationByCode(code: string): Promise<PublicReservation> {
+  const { data } = await apiClient.post<PublicReservation>('/reservations/lookup', { code });
   return data;
 }
 
-export async function cancelGuestReservation(id: string, phone: string): Promise<void> {
-  await apiClient.post(`/reservations/${id}/guest-cancel`, { phone });
+export async function cancelReservationByCode(code: string, reason?: string): Promise<PublicReservation> {
+  const { data } = await apiClient.post<PublicReservation>('/reservations/lookup/cancel', { code, reason });
+  return data;
 }

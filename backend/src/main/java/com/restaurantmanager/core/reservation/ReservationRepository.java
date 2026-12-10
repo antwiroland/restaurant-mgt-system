@@ -13,6 +13,29 @@ public interface ReservationRepository extends JpaRepository<ReservationEntity, 
     List<ReservationEntity> findAllByCustomerUserIdOrderByReservedAtAsc(UUID customerUserId);
     List<ReservationEntity> findAllByCustomerPhoneOrderByReservedAtAsc(String customerPhone);
 
+    java.util.Optional<ReservationEntity> findByManageCodeHash(String manageCodeHash);
+
+    boolean existsByManageCodeHash(String manageCodeHash);
+
+    boolean existsByReference(String reference);
+
+    /** Row lock on the table: serialises bookings for one table so clash checks cannot race. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from RestaurantTableEntity t where t.id = :tableId")
+    java.util.Optional<com.restaurantmanager.core.table.RestaurantTableEntity> lockTable(@Param("tableId") UUID tableId);
+
+    /** True when another reservation still holding the table overlaps [start, end). */
+    @Query("""
+            select count(r) > 0 from ReservationEntity r
+            where r.table.id = :tableId
+              and r.status in ('PENDING', 'CONFIRMED', 'SEATED')
+              and (:excludeId is null or r.id <> :excludeId)
+              and r.reservedAt < :end
+              and FUNCTION('TIMESTAMPADD', MINUTE, r.durationMins, r.reservedAt) > :start
+            """)
+    boolean existsClash(@Param("tableId") UUID tableId, @Param("start") Instant start, @Param("end") Instant end,
+                        @Param("excludeId") UUID excludeId);
+
     /**
      * Find active reservations whose window starts within the next {@code windowEnd} instant
      * and has not yet expired (reservedAt + durationMins >= now).

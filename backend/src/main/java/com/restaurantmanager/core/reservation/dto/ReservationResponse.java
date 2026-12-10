@@ -15,6 +15,14 @@ public record ReservationResponse(
         Instant reservedAt,
         int durationMins,
         ReservationStatus status,
-        String notes
+        String notes,
+        /** Non-secret label, e.g. "R-7KQ4M2". */
+        String reference,
+        /**
+         * Management code ("RSV-XXXXX-XXXXX"). Only returned to whoever just created the reservation and to the
+         * signed-in owner; never in staff lists.
+         */
+        String manageCode,
+        Instant cancelledAt
 ) {
 }

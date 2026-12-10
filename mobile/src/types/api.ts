@@ -225,7 +225,30 @@ export type Reservation = {
   reservedAt: string;
   durationMins: number;
   notes?: string;
-  status: 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'NO_SHOW';
+  status: ReservationStatus;
+  /** Non-secret label, e.g. "R-7KQ4M2". */
+  reference?: string;
+  /** "RSV-XXXXX-XXXXX": returned when booking and to the signed-in owner. */
+  manageCode?: string | null;
+  cancelledAt?: string | null;
+};
+
+export type ReservationStatus = 'PENDING' | 'CONFIRMED' | 'SEATED' | 'COMPLETED' | 'NO_SHOW' | 'CANCELLED';
+
+/** What the holder of a reservation code sees (no internal ids; phone masked). */
+export type PublicReservation = {
+  reference: string;
+  status: ReservationStatus;
+  reservedAt: string;
+  durationMins: number;
+  partySize: number;
+  tableNumber: string;
+  tableZone?: string | null;
+  customerName: string;
+  customerPhoneMasked: string;
+  notes?: string | null;
+  cancellable: boolean;
+  cancelledAt?: string | null;
 };
 
 export type CreateReservationRequest = {
@@ -238,9 +261,6 @@ export type CreateReservationRequest = {
   notes?: string;
 };
 
-export type GuestReservationLookupRequest = {
-  phone: string;
-};
 
 export type GroupSession = {
   sessionId: string;

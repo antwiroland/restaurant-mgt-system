@@ -75,6 +75,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 || "/auth/email/verify".equals(path)) {
             return new LimitSpec("auth", rateLimitProps.getAuthRequests(), rateLimitProps.getAuthWindowSeconds() * 1000L);
         }
+        // Secret-code endpoints: tight per-IP budget so codes cannot be guessed by volume.
+        if ("/reservations/lookup".equals(path) || "/reservations/lookup/cancel".equals(path)
+                || "/reservations/guest/lookup".equals(path)) {
+            return new LimitSpec("codes", rateLimitProps.getCodeLookupRequests(), rateLimitProps.getCodeLookupWindowSeconds() * 1000L);
+        }
         if ("/hr/pos/clock".equals(path) || "/hr/pos/me".equals(path)) {
             return new LimitSpec("hrclock", rateLimitProps.getHrClockRequests(), rateLimitProps.getHrClockWindowSeconds() * 1000L);
         }
