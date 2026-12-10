@@ -704,7 +704,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   if (!response.ok) {
     const payload = await parseResponse<{ message?: string } | undefined>(response).catch(() => undefined);
-    throw new Error(payload?.message ?? `Request failed with status ${response.status}`);
+    // `status` lets callers tell a conflict (409) from other failures; the message stays the server's.
+    throw Object.assign(new Error(payload?.message ?? `Request failed with status ${response.status}`), {
+      status: response.status,
+    });
   }
 
   return parseResponse<T>(response);
@@ -3262,3 +3265,68 @@ export async function dismissCourseRequest(session: StaffSession, requestId: str
     token: session.accessToken,
   });
 }
+
+// ------------------------------------------------------------------------------------------ saved carts & POS drafts
+
+/** The signed-in customer's cart on the server. version 0 = nothing saved. */
+export type SavedCartRecord<T = unknown> = { payload: T; version: number; updatedAt?: string | null };
+
+export async function getMyCart<T>(session: StaffSession): Promise<SavedCartRecord<T>> {
+  return apiRequest<SavedCartRecord<T>>("/cart", { token: session.accessToken });
+}
+
+/** 409 when another device saved since {@code version}. */
+export async function saveMyCart<T>(session: StaffSession, payload: T, version: number): Promise<SavedCartRecord<T>> {
+  return apiRequest<SavedCartRecord<T>>("/cart", { method: "PUT", token: session.accessToken, body: { payload, version } });
+}
+
+export type PosDraftSummary = {
+  id: string;
+  label: string;
+  itemCount: number;
+  version: number;
+  createdBy: string;
+  createdByName?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PosDraftRecord<T = unknown> = PosDraftSummary & { payload: T };
+
+export async function listPosDrafts(session: StaffSession): Promise<PosDraftSummary[]> {
+  return apiRequest<PosDraftSummary[]>("/pos/drafts", { token: session.accessToken });
+}
+
+export async function getPosDraft<T>(session: StaffSession, id: string): Promise<PosDraftRecord<T>> {
+  return apiRequest<PosDraftRecord<T>>(`/pos/drafts/${id}`, { token: session.accessToken });
+}
+
+export async function createPosDraft<T>(session: StaffSession, label: string, payload: T): Promise<PosDraftRecord<T>> {
+  return apiRequest<PosDraftRecord<T>>("/pos/drafts", { method: "POST", token: session.accessToken, body: { label, payload } });
+}
+
+export async function updatePosDraft<T>(
+  session: StaffSession,
+  id: string,
+  payload: T,
+  version: number,
+  label?: string,
+): Promise<PosDraftRecord<T>> {
+  return apiRequest<PosDraftRecord<T>>(`/pos/drafts/${id}`, {
+    method: "PUT",
+    token: session.accessToken,
+    body: { label: label ?? null, payload, version },
+  });
+}
+
+export async function deletePosDraft(session: StaffSession, id: string): Promise<void> {
+  return apiRequest<void>(`/pos/drafts/${id}`, { method: "DELETE", token: session.accessToken });
+}
+
+/** HTTP status of a failed apiRequest, if any. */
+export function errorStatus(error: unknown): number | undefined {
+  return typeof error === "object" && error !== null && "status" in error && typeof (error as { status: unknown }).status === "number"
+    ? (error as { status: number }).status
+    : undefined;
+}
+
