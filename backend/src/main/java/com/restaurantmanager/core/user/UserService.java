@@ -95,9 +95,14 @@ public class UserService {
     @Transactional
     public UserResponse updateMe(UserPrincipal principal, CustomerProfileUpdateRequest request) {
         UserEntity user = requireUser(principal.userId());
-        String phone = request.phone().trim();
-        if (!user.getPhone().equals(phone) && userRepository.existsByPhone(phone)) {
+        String phone = com.restaurantmanager.core.common.PhoneNormalizer.canonical(request.phone());
+        boolean phoneChanged = !com.restaurantmanager.core.common.PhoneNormalizer.canonical(user.getPhone()).equals(phone);
+        if (phoneChanged && userRepository.existsByPhoneAnyFormat(phone)) {
             throw new ApiException(409, "Phone already exists");
+        }
+        if (phoneChanged) {
+            // A new number has not been proven yet: stop it from claiming guest records until it is verified.
+            user.setPhoneVerifiedAt(null);
         }
         String email = request.email() == null || request.email().isBlank() ? null : request.email().trim();
         if (email != null && userRepository.existsByEmail(email)

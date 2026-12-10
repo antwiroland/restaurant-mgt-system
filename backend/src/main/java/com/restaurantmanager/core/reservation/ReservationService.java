@@ -1,6 +1,7 @@
 package com.restaurantmanager.core.reservation;
 
 import com.restaurantmanager.core.common.ApiException;
+import com.restaurantmanager.core.common.PhoneNormalizer;
 import com.restaurantmanager.core.common.Role;
 import com.restaurantmanager.core.notification.whatsapp.WhatsAppService;
 import com.restaurantmanager.core.reservation.dto.GuestReservationCancelRequest;
@@ -75,7 +76,7 @@ public class ReservationService {
                     .orElseThrow(() -> new ApiException(401, "User not found"));
             reservation.setCustomerUserId(customer.getId());
             reservation.setCustomerName(valueOrFallback(request.customerName(), customer.getName()));
-            reservation.setCustomerPhone(valueOrFallback(request.customerPhone(), customer.getPhone()));
+            reservation.setCustomerPhone(PhoneNormalizer.canonical(valueOrFallback(request.customerPhone(), customer.getPhone())));
         } else {
             if (request.customerName() == null || request.customerName().isBlank()) {
                 throw new ApiException(400, "customerName is required for guest reservation");
@@ -84,7 +85,7 @@ public class ReservationService {
                 throw new ApiException(400, "customerPhone is required for guest reservation");
             }
             reservation.setCustomerName(request.customerName().trim());
-            reservation.setCustomerPhone(request.customerPhone().trim());
+            reservation.setCustomerPhone(PhoneNormalizer.toE164(request.customerPhone()));
         }
 
         return toResponse(reservationRepository.save(reservation));
@@ -200,6 +201,6 @@ public class ReservationService {
     }
 
     private String normalizePhone(String phone) {
-        return phone == null ? "" : phone.trim();
+        return phone == null ? "" : PhoneNormalizer.canonical(phone);
     }
 }

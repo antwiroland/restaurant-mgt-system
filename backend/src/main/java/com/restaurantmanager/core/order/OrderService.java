@@ -3,6 +3,7 @@ package com.restaurantmanager.core.order;
 import com.restaurantmanager.core.common.ApiException;
 import com.restaurantmanager.core.common.OverrideActionType;
 import com.restaurantmanager.core.common.Pagination;
+import com.restaurantmanager.core.common.PhoneNormalizer;
 import com.restaurantmanager.core.common.Role;
 import com.restaurantmanager.core.common.TokenType;
 import com.restaurantmanager.core.config.CacheConfig;
@@ -141,7 +142,13 @@ public class OrderService {
 
     @Transactional
     public OrderResponse createOrder(OrderCreateRequest request, UserPrincipal principal) {
-        return createOrderInternal(request, principal, null);
+        return createOrder(request, principal, null);
+    }
+
+    /** {@code clientChannel} is the customer app's {@link OrderChannel#HEADER} value; see {@link OrderChannel#resolve}. */
+    @Transactional
+    public OrderResponse createOrder(OrderCreateRequest request, UserPrincipal principal, String clientChannel) {
+        return createOrderInternal(request, principal, null, OrderChannel.resolve(principal, clientChannel));
     }
 
     @Transactional
@@ -159,7 +166,7 @@ public class OrderService {
                 request.promoCode(),
                 null
         );
-        return createOrderInternal(internalRequest, null, null);
+        return createOrderInternal(internalRequest, null, null, OrderChannel.QR);
     }
 
     @Transactional(readOnly = true)
@@ -573,22 +580,35 @@ public class OrderService {
             participantByIndex.put(i, sessionItems.get(i).getParticipant().getId());
         }
 
-        OrderResponse response = createOrderInternal(createRequest, principal, participantByIndex);
+        OrderResponse response = createOrderInternal(createRequest, principal, participantByIndex,
+                OrderChannel.resolve(principal, null));
         session.setStatus(GroupSessionStatus.COMPLETED);
         groupOrderSessionRepository.save(session);
         return response;
     }
 
-    private OrderResponse createOrderInternal(OrderCreateRequest request, UserPrincipal principal, Map<Integer, UUID> participantByIndex) {
+    private OrderResponse createOrderInternal(OrderCreateRequest request, UserPrincipal principal,
+                                              Map<Integer, UUID> participantByIndex, OrderChannel channel) {
         OrderEntity order = new OrderEntity();
         order.setType(request.type());
         order.setStatus(OrderStatus.PENDING);
         order.setNotes(blankToNull(request.notes()));
+        order.setChannel(channel);
 
         if (principal != null) {
             if (principal.role() == Role.CUSTOMER) {
                 order.setCustomerUserId(principal.userId());
+                userRepository.findById(principal.userId()).ifPresent(customer -> {
+                    order.setCustomerName(customer.getName());
+                    order.setCustomerPhone(PhoneNormalizer.canonical(customer.getPhone()));
+                });
             } else {
+                // POS: the cashier may record who the order is for. The phone is not proven, so the order stays
+                // unlinked until the phone's owner verifies it by SMS (CustomerLinkService).
+                order.setCustomerName(blankToNull(request.customerName()));
+                if (request.customerPhone() != null && !request.customerPhone().isBlank()) {
+                    order.setCustomerPhone(PhoneNormalizer.toE164(request.customerPhone()));
+                }
                 order.setCreatedByUserId(principal.userId());
                 if (request.groupSessionId() == null && request.type() != OrderType.DINE_IN) {
                     order.setCustomerUserId(null);
@@ -953,7 +973,10 @@ public class OrderService {
                     order.getTaxTotal(),
                     order.isTaxInclusive(),
                     order.getTipAmount(),
-                    taxLinesByOrder.getOrDefault(order.getId(), List.of())
+                    taxLinesByOrder.getOrDefault(order.getId(), List.of()),
+                    order.getCustomerName(),
+                    order.getCustomerPhone(),
+                    order.getChannel()
             );
         }).toList();
     }

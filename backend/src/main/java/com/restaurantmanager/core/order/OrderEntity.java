@@ -29,6 +29,17 @@ public class OrderEntity {
     @Column(name = "created_by_user_id")
     private UUID createdByUserId;
 
+    /** Snapshot of who the order is for (E.164 phone); kept even when there is no customer account. */
+    @Column(name = "customer_name", length = 120)
+    private String customerName;
+
+    @Column(name = "customer_phone", length = 20)
+    private String customerPhone;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 10)
+    private OrderChannel channel;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private OrderType type;
@@ -175,6 +186,30 @@ public class OrderEntity {
 
     public void setCustomerUserId(UUID customerUserId) {
         this.customerUserId = customerUserId;
+    }
+
+    public String getCustomerName() {
+        return customerName;
+    }
+
+    public void setCustomerName(String customerName) {
+        this.customerName = customerName;
+    }
+
+    public String getCustomerPhone() {
+        return customerPhone;
+    }
+
+    public void setCustomerPhone(String customerPhone) {
+        this.customerPhone = customerPhone;
+    }
+
+    public OrderChannel getChannel() {
+        return channel;
+    }
+
+    public void setChannel(OrderChannel channel) {
+        this.channel = channel;
     }
 
     public UUID getCreatedByUserId() {

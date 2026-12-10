@@ -52,8 +52,9 @@ public class OrderController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CUSTOMER')")
     public OrderResponse createOrder(@Valid @RequestBody OrderCreateRequest request,
-                                     @AuthenticationPrincipal UserPrincipal principal) {
-        return orderService.createOrder(request, principal);
+                                     @AuthenticationPrincipal UserPrincipal principal,
+                                     @org.springframework.web.bind.annotation.RequestHeader(value = OrderChannel.HEADER, required = false) String clientChannel) {
+        return orderService.createOrder(request, principal, clientChannel);
     }
 
     @PostMapping("/quote")

@@ -6,6 +6,7 @@ import com.restaurantmanager.core.common.*;
 import com.restaurantmanager.core.auth.otp.OtpPurpose;
 import com.restaurantmanager.core.auth.otp.OtpService;
 import com.restaurantmanager.core.config.SecurityProps;
+import com.restaurantmanager.core.customer.CustomerLinkService;
 import com.restaurantmanager.core.security.SecurityGuardService;
 import com.restaurantmanager.core.security.JwtService;
 import com.restaurantmanager.core.security.UserPrincipal;
@@ -34,6 +35,7 @@ public class AuthService {
     private final SecurityGuardService securityGuardService;
     private final OtpService otpService;
     private final com.restaurantmanager.core.auth.account.AccountRecoveryService accountRecoveryService;
+    private final CustomerLinkService customerLinkService;
 
     public AuthService(UserRepository userRepository,
                        RefreshTokenRepository refreshTokenRepository,
@@ -43,7 +45,8 @@ public class AuthService {
                        AuditService auditService,
                        SecurityGuardService securityGuardService,
                        OtpService otpService,
-                       @org.springframework.context.annotation.Lazy com.restaurantmanager.core.auth.account.AccountRecoveryService accountRecoveryService) {
+                       @org.springframework.context.annotation.Lazy com.restaurantmanager.core.auth.account.AccountRecoveryService accountRecoveryService,
+                       CustomerLinkService customerLinkService) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.passwordEncoder = passwordEncoder;
@@ -53,6 +56,7 @@ public class AuthService {
         this.securityGuardService = securityGuardService;
         this.otpService = otpService;
         this.accountRecoveryService = accountRecoveryService;
+        this.customerLinkService = customerLinkService;
     }
 
     /** Verifies a registration OTP and returns a short-lived token proving ownership of the phone. */
@@ -67,18 +71,59 @@ public class AuthService {
     @Transactional
     public AuthResponse loginWithOtp(OtpVerifyRequest request, String ipAddress) {
         String phone = otpService.verify(request.phone(), request.code(), OtpPurpose.LOGIN);
-        UserEntity user = userRepository.findByPhone(phone)
+        UserEntity user = userRepository.findByPhoneAnyFormat(phone)
                 .filter(UserEntity::isActive)
                 .orElseThrow(() -> new ApiException(401, "Invalid or expired code"));
         if (user.getPhoneVerifiedAt() == null) {
             user.setPhoneVerifiedAt(Instant.now());
             userRepository.save(user);
         }
+        customerLinkService.claimGuestRecords(user);
+        return issueSession(user, ipAddress, "OTP");
+    }
+
+    /**
+     * Guest checkout / reservation: proves the phone with an SMS code, then signs the person in as the customer
+     * that owns it, creating a passwordless customer account when there is none. No app registration needed;
+     * the same number later logs in to the mobile app (OTP login or password reset) and sees the same history.
+     */
+    @Transactional
+    public AuthResponse checkoutWithOtp(CheckoutOtpRequest request, String ipAddress) {
+        String phone = otpService.verify(request.phone(), request.code(), OtpPurpose.CHECKOUT);
+        UserEntity user = userRepository.findByPhoneAnyFormat(phone).orElse(null);
+        if (user == null) {
+            user = new UserEntity();
+            user.setName(request.name() == null || request.name().isBlank() ? "Guest" : request.name().trim());
+            user.setPhone(phone);
+            user.setRole(Role.CUSTOMER);
+            // No usable password: the account signs in by SMS code until the customer sets one via reset.
+            user.setPasswordHash(passwordEncoder.encode(UUID.randomUUID() + ":" + UUID.randomUUID()));
+            user.setPhoneVerifiedAt(Instant.now());
+            user = userRepository.save(user);
+            auditService.log(user, AuditAction.CUSTOMER_ACCOUNT_CREATED, "User", user.getId(),
+                    "{\"source\":\"CHECKOUT\"}", ipAddress);
+        } else {
+            if (!user.isActive()) {
+                throw new ApiException(403, "This account is disabled");
+            }
+            if (user.getRole() != Role.CUSTOMER) {
+                throw new ApiException(409, "This number belongs to a staff account. Sign in with your password instead");
+            }
+            if (user.getPhoneVerifiedAt() == null) {
+                user.setPhoneVerifiedAt(Instant.now());
+                userRepository.save(user);
+            }
+        }
+        customerLinkService.claimGuestRecords(user);
+        return issueSession(user, ipAddress, "CHECKOUT_OTP");
+    }
+
+    private AuthResponse issueSession(UserEntity user, String ipAddress, String method) {
         UUID branchId = user.getBranch() == null ? null : user.getBranch().getId();
         String access = jwtService.generateAccessToken(user.getId(), user.getRole(), branchId);
         String refresh = jwtService.generateRefreshToken(user.getId(), user.getRole(), branchId);
         storeRefresh(user, refresh);
-        auditService.log(user, AuditAction.USER_LOGIN, "User", user.getId(), "{\"result\":\"SUCCESS\",\"method\":\"OTP\"}", ipAddress);
+        auditService.log(user, AuditAction.USER_LOGIN, "User", user.getId(), "{\"result\":\"SUCCESS\",\"method\":\"" + method + "\"}", ipAddress);
         return new AuthResponse(access, refresh, securityProps.getJwt().getAccessTtlSeconds(),
                 new UserView(user.getId(), user.getName(), user.getRole().name(),
                         user.getBranch() == null ? null : user.getBranch().getId(),
@@ -100,7 +145,8 @@ public class AuthService {
 
     @Transactional
     public RegisterResponse register(RegisterRequest request) {
-        if (userRepository.existsByPhone(request.phone())) {
+        String phone = PhoneNormalizer.canonical(request.phone());
+        if (userRepository.existsByPhoneAnyFormat(request.phone())) {
             throw new ApiException(409, "Phone already exists");
         }
         if (request.email() != null && !request.email().isBlank() && userRepository.existsByEmail(request.email())) {
@@ -112,13 +158,14 @@ public class AuthService {
         }
         UserEntity user = new UserEntity();
         user.setName(request.name());
-        user.setPhone(request.phone());
+        user.setPhone(phone);
         user.setPhoneVerifiedAt(verified ? Instant.now() : null);
         user.setEmail((request.email() == null || request.email().isBlank()) ? null : request.email());
         user.setRole(Role.CUSTOMER);
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         UserEntity saved = userRepository.save(user);
         accountRecoveryService.sendVerificationIfNeeded(saved);
+        customerLinkService.claimGuestRecords(saved);
 
         UUID branchId = saved.getBranch() == null ? null : saved.getBranch().getId();
         String access = jwtService.generateAccessToken(saved.getId(), saved.getRole(), branchId);
@@ -134,7 +181,7 @@ public class AuthService {
         if (securityGuardService.isLoginRateLimited(phone)) {
             throw new ApiException(429, "Too many failed login attempts");
         }
-        UserEntity user = userRepository.findByPhone(phone)
+        UserEntity user = userRepository.findByPhoneAnyFormat(phone)
                 .orElseThrow(() -> {
                     securityGuardService.registerLoginFailure(phone);
                     if (securityGuardService.isLoginRateLimited(phone)) {
@@ -150,6 +197,7 @@ public class AuthService {
             throw new ApiException(401, "Invalid credentials");
         }
         securityGuardService.clearLoginFailures(phone);
+        customerLinkService.claimGuestRecords(user); // no-op unless the phone was verified by SMS
 
         UUID branchId = user.getBranch() == null ? null : user.getBranch().getId();
         String access = jwtService.generateAccessToken(user.getId(), user.getRole(), branchId);

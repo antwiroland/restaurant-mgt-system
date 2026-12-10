@@ -16,6 +16,10 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
   if (authorization) {
     headers.set("authorization", authorization);
   }
+  const clientChannel = request.headers.get("x-client-channel");
+  if (clientChannel) {
+    headers.set("x-client-channel", clientChannel);
+  }
 
   const init: RequestInit = {
     method: request.method,

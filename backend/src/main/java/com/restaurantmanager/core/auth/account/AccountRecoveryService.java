@@ -78,7 +78,7 @@ public class AccountRecoveryService {
         String identifier = emailOrPhone == null ? "" : emailOrPhone.trim();
         Optional<UserEntity> user = identifier.contains("@")
                 ? userRepository.findByEmailIgnoreCase(identifier)
-                : userRepository.findByPhone(identifier);
+                : userRepository.findByPhoneAnyFormat(identifier);
         user.filter(UserEntity::isActive).ifPresentOrElse(
                 u -> sendReset(u, ipAddress, null),
                 () -> log.info("Password reset requested for unknown account"));
