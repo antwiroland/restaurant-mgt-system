@@ -39,17 +39,20 @@ public class ReservationService {
     private final ReservationNotifier notifier;
     private final SecureCodes secureCodes;
     private final AuditService auditService;
+    private final ReservationTableHolds tableHolds;
 
     public ReservationService(ReservationRepository reservationRepository,
                               UserRepository userRepository,
                               ReservationNotifier notifier,
                               SecureCodes secureCodes,
-                              AuditService auditService) {
+                              AuditService auditService,
+                              ReservationTableHolds tableHolds) {
         this.reservationRepository = reservationRepository;
         this.userRepository = userRepository;
         this.notifier = notifier;
         this.secureCodes = secureCodes;
         this.auditService = auditService;
+        this.tableHolds = tableHolds;
     }
 
     @Transactional
@@ -236,6 +239,7 @@ public class ReservationService {
         reservation.setCancelReason(blankToNull(reason));
         reservation.setCancelledVia(via);
         reservationRepository.save(reservation);
+        tableHolds.release(reservation, now);
         auditService.log(actor, AuditAction.RESERVATION_CANCELLED, "Reservation", reservation.getId(),
                 "{\"reference\":\"%s\",\"via\":\"%s\",\"from\":\"%s\"}".formatted(reservation.getReference(), via, previous),
                 ipAddress);

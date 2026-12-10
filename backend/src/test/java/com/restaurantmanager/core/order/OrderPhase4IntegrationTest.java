@@ -98,7 +98,7 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
         UserEntity customer = createUser("C3", "+233270000003", "c3@x.com", "secret123", Role.CUSTOMER);
         UserEntity cashier = createUser("K3", "+233270000013", "k3@x.com", "secret123", Role.CASHIER);
         MenuItemEntity item = createMenuItem("Dish3", "20.00");
-        UUID orderId = createPickupOrder(customer, item);
+        UUID orderId = createDeliveryOrder(customer, item);
         mockMvc.perform(patch("/orders/" + orderId + "/status")
                         .header("Authorization", "Bearer " + accessToken(cashier))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -136,7 +136,7 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
         UserEntity customer = createUser("C4A", "+2332700000041", "c4a@x.com", "secret123", Role.CUSTOMER);
         UserEntity cashier = createUser("K4A", "+2332700000141", "k4a@x.com", "secret123", Role.CASHIER);
         MenuItemEntity item = createMenuItem("Dish4A", "15.00");
-        UUID orderId = createPickupOrder(customer, item);
+        UUID orderId = createDeliveryOrder(customer, item);
         mockMvc.perform(patch("/orders/" + orderId + "/status")
                         .header("Authorization", "Bearer " + accessToken(cashier))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -156,7 +156,7 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
         UserEntity cashier = createUser("K5", "+233270000015", "k5@x.com", "secret123", Role.CASHIER);
         UserEntity manager = createUser("M5", "+233270000025", "m5@x.com", "secret123", Role.MANAGER);
         MenuItemEntity item = createMenuItem("Dish5", "18.00");
-        UUID orderId = createPickupOrder(customer, item);
+        UUID orderId = createDeliveryOrder(customer, item);
         mockMvc.perform(patch("/orders/" + orderId + "/status")
                 .header("Authorization", "Bearer " + accessToken(cashier))
                 .contentType(MediaType.APPLICATION_JSON)
@@ -244,6 +244,33 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
                         .header("Authorization", "Bearer " + accessToken(cashier)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pickupCode").value(code));
+    }
+
+    @Test
+    void givenOrderNumberFromTheBoard_whenCashierLooksUpPickup_thenOrderFound() throws Exception {
+        UserEntity customer = createUser("C6b", "+233270000007", "c6b@x.com", "secret123", Role.CUSTOMER);
+        UserEntity cashier = createUser("K6b", "+233270000017", "k6b@x.com", "secret123", Role.CASHIER);
+        MenuItemEntity item = createMenuItem("Dish6b", "19.00");
+        com.fasterxml.jackson.databind.JsonNode order = objectMapper.readTree(createPickupOrderRaw(customer, item));
+        String id = order.get("id").asText();
+        String number = id.substring(0, 8).toUpperCase();
+        String auth = "Bearer " + accessToken(cashier);
+
+        for (String typed : new String[]{number, "#" + number, number.toLowerCase(), order.get("pickupCode").asText().toLowerCase()}) {
+            mockMvc.perform(get("/orders/pickup/{code}", typed).header("Authorization", auth))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(id));
+        }
+        mockMvc.perform(get("/orders/pickup/not-a-code").header("Authorization", auth)).andExpect(status().isBadRequest());
+
+        // A delivery order's number is refused with a clear reason
+        String delivery = objectMapper.readTree(mockMvc.perform(post("/orders").header("Authorization", "Bearer " + accessToken(customer))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"DELIVERY\",\"deliveryAddress\":\"Tema\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":1}]}"))
+                .andReturn().getResponse().getContentAsString()).get("id").asText();
+        mockMvc.perform(get("/orders/pickup/" + delivery.substring(0, 8)).header("Authorization", auth))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("delivery order")));
     }
 
     @Test
@@ -539,7 +566,7 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
         UserEntity customer = createUser("C11", "+233270000011", "c11@x.com", "secret123", Role.CUSTOMER);
         UserEntity cashier = createUser("K11", "+233270000021", "k11@x.com", "secret123", Role.CASHIER);
         MenuItemEntity item = createMenuItem("Dish11", "16.00");
-        UUID orderId = createPickupOrder(customer, item);
+        UUID orderId = createDeliveryOrder(customer, item);
         mockMvc.perform(patch("/orders/" + orderId + "/status")
                         .header("Authorization", "Bearer " + accessToken(cashier))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -564,6 +591,17 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
 
     private UUID createPickupOrder(UserEntity customer, MenuItemEntity item) throws Exception {
         String body = createPickupOrderRaw(customer, item);
+        return UUID.fromString(objectMapper.readTree(body).get("id").asText());
+    }
+
+    /** Delivery orders have no pay-first rule, so staff can move them along without a payment. */
+    private UUID createDeliveryOrder(UserEntity customer, MenuItemEntity item) throws Exception {
+        String body = mockMvc.perform(post("/orders")
+                        .header("Authorization", "Bearer " + accessToken(customer))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"DELIVERY\",\"deliveryAddress\":\"12 Oxford St\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":1}]}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
         return UUID.fromString(objectMapper.readTree(body).get("id").asText());
     }
 

@@ -22,7 +22,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/hr")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','HR')")
 public class EmployeeController {
     private final EmployeeService employeeService;
 
@@ -44,6 +44,23 @@ public class EmployeeController {
                                                              @AuthenticationPrincipal UserPrincipal principal) {
         return employeeService.list(principal,
                 new EmployeeService.EmployeeFilter(q, branchId, departmentId, positionId, status, type, includeExited), page, size, sort);
+    }
+
+    @GetMapping(value = "/employees/export", produces = "text/csv")
+    public org.springframework.http.ResponseEntity<String> export(@RequestParam(required = false) String q,
+                                                                  @RequestParam(required = false) UUID branchId,
+                                                                  @RequestParam(required = false) UUID departmentId,
+                                                                  @RequestParam(required = false) UUID positionId,
+                                                                  @RequestParam(required = false) EmploymentStatus status,
+                                                                  @RequestParam(required = false) EmploymentType type,
+                                                                  @RequestParam(defaultValue = "false") boolean includeExited,
+                                                                  @AuthenticationPrincipal UserPrincipal principal) {
+        String csv = employeeService.exportCsv(principal,
+                new EmployeeService.EmployeeFilter(q, branchId, departmentId, positionId, status, type, includeExited));
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Content-Disposition", "attachment; filename=\"employees.csv\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=utf-8"))
+                .body("\uFEFF" + csv);
     }
 
     @GetMapping("/employees/linkable-users")
@@ -92,6 +109,12 @@ public class EmployeeController {
         return employeeService.linkUser(principal, id, request.userId());
     }
 
+    @PostMapping("/employees/{id}/create-login")
+    public EmployeeService.EmployeeDetail createLogin(@PathVariable UUID id, @Valid @RequestBody EmployeeService.CreateLoginRequest request,
+                                                      @AuthenticationPrincipal UserPrincipal principal) {
+        return employeeService.createLogin(principal, id, request);
+    }
+
     @DeleteMapping("/employees/{id}/link-user")
     public EmployeeService.EmployeeDetail unlinkUser(@PathVariable UUID id, @AuthenticationPrincipal UserPrincipal principal) {
         return employeeService.unlinkUser(principal, id);
@@ -100,5 +123,12 @@ public class EmployeeController {
     @GetMapping("/me/profile")
     public EmployeeService.EmployeeDetail myProfile(@AuthenticationPrincipal UserPrincipal principal) {
         return employeeService.myProfile(principal);
+    }
+
+    /** Self-service: own contact details and emergency contacts only. */
+    @PutMapping("/me/profile")
+    public EmployeeService.EmployeeDetail updateMyProfile(@Valid @RequestBody EmployeeService.MyProfileRequest request,
+                                                          @AuthenticationPrincipal UserPrincipal principal) {
+        return employeeService.updateMyProfile(principal, request);
     }
 }

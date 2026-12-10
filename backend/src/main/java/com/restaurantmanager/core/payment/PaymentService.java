@@ -44,6 +44,7 @@ import java.util.UUID;
 
 @Service
 public class PaymentService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PaymentService.class);
     private final PaymentRepository paymentRepository;
     private final PaymentWebhookEventRepository paymentWebhookEventRepository;
     private final OrderRepository orderRepository;
@@ -59,9 +60,12 @@ public class PaymentService {
     private final PaymentRefundRepository refundRepository;
     private final LoyaltyAccountService loyaltyAccountService;
     private final TableSessionService tableSessionService;
+    private final com.restaurantmanager.core.table.TableSittingService tableSitting;
     private final com.restaurantmanager.core.billing.BillingService billingService;
     private final com.restaurantmanager.core.payment.split.SplitService splitService;
+    private final com.restaurantmanager.core.shift.CashDrawer cashDrawer;
     private final com.restaurantmanager.core.notification.push.PushNotificationService pushNotifications;
+    private final com.restaurantmanager.core.order.OrderRealtimePublisher orderRealtimePublisher;
 
     public PaymentService(PaymentRepository paymentRepository,
                           PaymentWebhookEventRepository paymentWebhookEventRepository,
@@ -77,11 +81,15 @@ public class PaymentService {
                           UserRepository userRepository,
                           PaymentRefundRepository refundRepository,
                           LoyaltyAccountService loyaltyAccountService,
-                          TableSessionService tableSessionService,
+                          TableSessionService tableSessionService, com.restaurantmanager.core.table.TableSittingService tableSitting,
                           com.restaurantmanager.core.billing.BillingService billingService,
                           com.restaurantmanager.core.payment.split.SplitService splitService,
-            com.restaurantmanager.core.notification.push.PushNotificationService pushNotifications) {
+            com.restaurantmanager.core.notification.push.PushNotificationService pushNotifications,
+                          com.restaurantmanager.core.order.OrderRealtimePublisher orderRealtimePublisher,
+                          com.restaurantmanager.core.shift.CashDrawer cashDrawer) {
+        this.cashDrawer = cashDrawer;
         this.pushNotifications = pushNotifications;
+        this.orderRealtimePublisher = orderRealtimePublisher;
         this.paymentRepository = paymentRepository;
         this.paymentWebhookEventRepository = paymentWebhookEventRepository;
         this.orderRepository = orderRepository;
@@ -97,6 +105,7 @@ public class PaymentService {
         this.refundRepository = refundRepository;
         this.loyaltyAccountService = loyaltyAccountService;
         this.tableSessionService = tableSessionService;
+        this.tableSitting = tableSitting;
         this.billingService = billingService;
         this.splitService = splitService;
     }
@@ -127,6 +136,7 @@ public class PaymentService {
                 .orElseThrow(() -> new ApiException(404, "Order not found"));
         BigDecimal amount = order.getTotal();
         UUID splitId = null;
+        settleOrReplaceWaiting(order.getId(), request.splitId());
         var splits = splitService.activeSplits(order.getId());
         if (!splits.isEmpty()) {
             if (request.splitId() == null) {
@@ -149,12 +159,64 @@ public class PaymentService {
                 throw new ApiException(404, "Split not found for this order");
             }
             assertOrderAccess(order, principal);
+            amount = amountStillOwed(order);
         }
 
         if (cash) {
             return recordCash(order, amount, splitId, key, request.amountTendered(), principal);
         }
         return start(order, amount, splitId, request.method(), trimToNull(request.momoPhone()), key);
+    }
+
+    /** What is left to pay on an unsplit order; refuses an order that is already paid in full. */
+    private BigDecimal amountStillOwed(OrderEntity order) {
+        BigDecimal paid = paymentRepository.findByOrderIdAndStatus(order.getId(), PaymentStatus.SUCCESS).stream()
+                .map(PaymentEntity::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal owed = order.getTotal().subtract(paid);
+        if (owed.signum() <= 0) {
+            throw new ApiException(409, "Order #" + shortNumber(order.getId()) + " has already been paid");
+        }
+        return owed;
+    }
+
+    /**
+     * Before a new attempt on the same order (or share), each attempt still waiting is checked with the provider.
+     * One that went through is recorded, so the order then counts as paid and the new attempt is refused. One that
+     * did not is closed as replaced, so a late approval cannot go unnoticed as a second live payment.
+     */
+    private void settleOrReplaceWaiting(UUID orderId, UUID splitId) {
+        List<PaymentEntity> waiting = paymentRepository.findByOrderIdAndStatusIn(orderId, List.of(PaymentStatus.INITIATED, PaymentStatus.PENDING))
+                .stream()
+                .filter(p -> java.util.Objects.equals(p.getSplitId(), splitId))
+                .toList();
+        for (PaymentEntity payment : waiting) {
+            PaymentStatus previous = payment.getStatus();
+            PaymentStatus checked = previous;
+            String message = null;
+            if (payment.getMethod() != PaymentMethod.CASH) {
+                try {
+                    PaystackClient.VerifyResult result = paystackClient.verify(payment.getPaystackReference());
+                    checked = mapProviderStatus(result.providerStatus());
+                    message = result.message();
+                } catch (RuntimeException e) {
+                    log.warn("Could not check waiting payment {} before a new attempt", payment.getPaystackReference(), e);
+                }
+            }
+            if (checked == PaymentStatus.SUCCESS || checked == PaymentStatus.FAILED) {
+                applyStatusChange(payment, checked, message);
+            } else {
+                payment.setStatus(PaymentStatus.FAILED);
+                payment.setFailureReason("Replaced by a new payment attempt");
+            }
+            paymentRepository.save(payment);
+            realtimePublisher.publishPaymentStatusChanged(payment.getId(), orderId, previous, payment.getStatus(),
+                    payment.getAmount(), payment.getMethod());
+        }
+    }
+
+    private static String shortNumber(UUID id) {
+        return id.toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT);
     }
 
     /**
@@ -171,6 +233,7 @@ public class PaymentService {
             throw new ApiException(400, "Amount tendered is less than the amount due (" + amount + ")");
         }
         PaymentEntity payment = new PaymentEntity();
+        payment.setId(UUID.randomUUID());
         payment.setOrder(order);
         payment.setSplitId(splitId);
         payment.setAmount(amount);
@@ -180,13 +243,18 @@ public class PaymentService {
         payment.setPaystackReference("CASH-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
         payment.setIdempotencyKey(key);
         payment.setReceivedBy(principal.userId());
+        payment.setShiftId(cashDrawer.shiftForCash(principal.userId()));
         if (tendered != null) {
             payment.setAmountTendered(tendered);
             payment.setChangeDue(tendered.subtract(amount));
         }
-        payment = paymentRepository.save(payment);
+        // Mark it paid (and run the success side effects) before the single insert, so the row is never stored
+        // half-done as INITIATED.
         applyStatusChange(payment, PaymentStatus.SUCCESS, "Cash received");
-        PaymentEntity saved = paymentRepository.save(payment);
+        PaymentEntity saved = paymentRepository.saveAndFlush(payment);
+        // applyStatusChange checked the table before this payment existed: check again now that it is stored, so a
+        // table settled in cash is freed (and its sitting ended once the food is served).
+        refreshTableOccupancy(order);
         realtimePublisher.publishPaymentStatusChanged(saved.getId(), order.getId(), PaymentStatus.INITIATED,
                 PaymentStatus.SUCCESS, saved.getAmount(), saved.getMethod());
         return toInitiateResponse(saved);
@@ -222,6 +290,37 @@ public class PaymentService {
             throw new ApiException(409, "A payment for this share is already in progress");
         }
         return start(order, split.getAmount(), splitId, PaymentMethod.MOBILE_MONEY, momoPhone.trim(), key);
+    }
+
+    /**
+     * A dine-in guest (no account) pays a whole table order by Mobile Money from the table QR page. Only when the
+     * bill is not split, nothing has been paid on it yet and no other payment is waiting for approval.
+     */
+    @Transactional
+    public PaymentInitiateResponse initiateGuestFull(String tableToken, UUID orderId, String momoPhone, String idempotencyKey) {
+        ensureProviderConfigured();
+        OrderEntity order = splitService.requireTableOrder(tableToken, orderId);
+        String key = idempotencyKey.trim();
+        PaymentEntity existing = paymentRepository.findByIdempotencyKey(key).orElse(null);
+        if (existing != null) {
+            if (!existing.getOrder().getId().equals(orderId) || existing.getSplitId() != null) {
+                throw new ApiException(409, "Idempotency key already used for a different payment");
+            }
+            return toInitiateResponse(existing);
+        }
+        if (order.getVoidedAt() != null) {
+            throw new ApiException(409, "This order is closed");
+        }
+        if (!splitService.activeSplits(orderId).isEmpty()) {
+            throw new ApiException(409, "This bill is split; pay your share instead");
+        }
+        if (!paymentRepository.findByOrderIdAndStatusIn(orderId, List.of(PaymentStatus.INITIATED, PaymentStatus.PENDING)).isEmpty()) {
+            throw new ApiException(409, "A payment for this order is already waiting for approval");
+        }
+        if (!paymentRepository.findByOrderIdAndStatusIn(orderId, List.of(PaymentStatus.SUCCESS)).isEmpty()) {
+            throw new ApiException(409, "This order has already been paid");
+        }
+        return start(order, order.getTotal(), null, PaymentMethod.MOBILE_MONEY, momoPhone.trim(), key);
     }
 
     /** Lets the guest page refresh a share payment's status; the payment must belong to that table's order. */
@@ -392,6 +491,50 @@ public class PaymentService {
         return toReceipt(payment);
     }
 
+    private static final java.util.regex.Pattern RECEIPT_NUMBER = java.util.regex.Pattern.compile("^RCP-\\d{8}-([0-9A-F]{8})$");
+    private static final java.util.regex.Pattern FULL_ID = java.util.regex.Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+
+    /**
+     * Finds a receipt from whatever the cashier has: the order number on the ticket (7D63D7F5), the receipt number
+     * (RCP-20261112-2FE7D111), the payment reference (CASH-DADB89D6) or a full order or payment id.
+     */
+    @Transactional(readOnly = true)
+    public ReceiptResponse findReceipt(String query, UserPrincipal principal) {
+        String q = query == null ? "" : query.trim().replaceFirst("^#", "");
+        String upper = q.toUpperCase(java.util.Locale.ROOT);
+        String lower = q.toLowerCase(java.util.Locale.ROOT);
+        if (q.isEmpty()) {
+            throw new ApiException(400, "Enter an order number, receipt number or payment reference");
+        }
+        java.util.regex.Matcher receipt = RECEIPT_NUMBER.matcher(upper);
+        if (receipt.matches()) {
+            PaymentEntity payment = paymentRepository.findByIdPrefix(receipt.group(1).toLowerCase(java.util.Locale.ROOT) + "%",
+                            org.springframework.data.domain.PageRequest.of(0, 5)).stream()
+                    .filter(p -> p.getStatus() == PaymentStatus.SUCCESS)
+                    .findFirst()
+                    .orElseThrow(() -> new ApiException(404, "No receipt " + upper));
+            return receiptByPaymentId(payment.getId(), principal);
+        }
+        if (FULL_ID.matcher(lower).matches()) {
+            UUID id = UUID.fromString(lower);
+            return paymentRepository.existsById(id) ? receiptByPaymentId(id, principal) : receiptByOrderId(id, principal);
+        }
+        if (lower.matches("[0-9a-f]{6,8}")) {
+            List<OrderEntity> orders = orderRepository.findByIdPrefix(lower + "%", org.springframework.data.domain.PageRequest.of(0, 2));
+            if (orders.isEmpty()) {
+                throw new ApiException(404, "No order with number " + upper);
+            }
+            if (orders.size() > 1) {
+                throw new ApiException(409, "More than one order starts with " + upper + "; enter all 8 characters");
+            }
+            return receiptByOrderId(orders.get(0).getId(), principal);
+        }
+        PaymentEntity byReference = paymentRepository.findByPaystackReference(q)
+                .or(() -> paymentRepository.findByPaystackReference(upper))
+                .orElseThrow(() -> new ApiException(404, "Nothing found for " + q));
+        return receiptByPaymentId(byReference.getId(), principal);
+    }
+
     @Transactional(readOnly = true)
     public ReceiptResponse receiptByOrderId(UUID orderId, UserPrincipal principal) {
         OrderEntity order = orderRepository.findById(orderId)
@@ -419,6 +562,9 @@ public class PaymentService {
                 order.setStatus(OrderStatus.CONFIRMED);
                 orderRepository.save(order);
                 pushNotifications.orderStatusChanged(order, OrderStatus.CONFIRMED);
+                // A paid pickup order now goes to the kitchen: refresh the KDS and pickup board.
+                orderRealtimePublisher.publishOrderStatusChanged(order.getId(), OrderStatus.PENDING, OrderStatus.CONFIRMED,
+                        order.getTable() == null ? null : order.getTable().getQrToken());
             }
             refreshTableOccupancy(order);
             awardLoyaltyIfFullyPaid(order, payment);
@@ -454,6 +600,10 @@ public class PaymentService {
             throw new ApiException(400, "Refund amount exceeds refundable balance of " + refundable);
         }
 
+        // Cash handed back comes out of the drawer of whoever hands it over.
+        UUID refundShiftId = payment.getMethod() == PaymentMethod.CASH && requestedBy != null
+                ? cashDrawer.shiftForCash(requestedBy)
+                : null;
         PaystackClient.RefundResult result = payment.getMethod() == PaymentMethod.CASH
                 ? new PaystackClient.RefundResult(null, "processed", "Cash refund recorded")
                 : paystackClient.refund(payment.getPaystackReference(), amount, payment.getCurrency());
@@ -469,6 +619,7 @@ public class PaymentService {
         refund.setReason(reason);
         refund.setRequestedBy(requestedBy);
         refund.setApprovedBy(approvedBy);
+        refund.setShiftId(refundShiftId);
         refundRepository.save(refund);
 
         PaymentStatus previous = payment.getStatus();
@@ -554,6 +705,7 @@ public class PaymentService {
         boolean hasOutstanding = orderRepository.findByTableIdOrderByCreatedAtAsc(table.getId()).stream()
                 .filter(order -> order.getType() == OrderType.DINE_IN)
                 .filter(order -> order.getStatus() != OrderStatus.CANCELLED)
+                .filter(order -> !order.isWrittenOff())
                 .filter(order -> order.getTotal().signum() > 0)
                 .anyMatch(order -> {
                     BigDecimal paid = paymentRepository.findByOrderIdAndStatus(order.getId(), PaymentStatus.SUCCESS).stream()
@@ -567,6 +719,8 @@ public class PaymentService {
         tableRepository.save(table);
         if (newStatus == TableStatus.AVAILABLE) {
             tableSessionService.closeAll(table.getId());
+            // Paid in full: once the food is also served, the next party must not see this party's bill.
+            tableSitting.endSittingIfFinished(table.getId());
         }
         evictTableCache();
         tableRealtimePublisher.publishTableStatusChanged(table.getNumber(), newStatus);
@@ -719,6 +873,14 @@ public class PaymentService {
         for (PaymentEntity payment : candidates) {
             if (processed >= maxBatch) {
                 break;
+            }
+            if (payment.getMethod() == PaymentMethod.CASH) {
+                // Cash never goes through the provider; one not recorded as received was never taken.
+                payment.setStatus(PaymentStatus.FAILED);
+                payment.setFailureReason("Cash payment was not completed");
+                paymentRepository.save(payment);
+                processed++;
+                continue;
             }
 
             PaymentStatus previous = payment.getStatus();

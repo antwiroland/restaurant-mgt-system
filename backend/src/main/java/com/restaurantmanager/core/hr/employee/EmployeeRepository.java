@@ -35,6 +35,14 @@ public interface EmployeeRepository extends JpaRepository<EmployeeEntity, UUID>,
 
     boolean existsByPhone(String phone);
 
+    boolean existsBySsnitNumberAndIdNot(String ssnitNumber, UUID id);
+
+    boolean existsBySsnitNumber(String ssnitNumber);
+
+    boolean existsByNationalIdAndIdNot(String nationalId, UUID id);
+
+    boolean existsByNationalId(String nationalId);
+
     boolean existsByPhoneAndIdNot(String phone, UUID id);
 
     boolean existsByEmployeeNumberIgnoreCase(String employeeNumber);
@@ -50,6 +58,9 @@ public interface EmployeeRepository extends JpaRepository<EmployeeEntity, UUID>,
     Set<UUID> findAllLinkedUserIds();
 
     List<EmployeeEntity> findByIdIn(Collection<UUID> ids);
+
+    /** Employees linked to these user accounts (store module: staff numbers and departments of users). */
+    List<EmployeeEntity> findByUserIdIn(Collection<UUID> userIds);
 
     List<EmployeeEntity> findByPrimaryBranchId(UUID branchId);
 

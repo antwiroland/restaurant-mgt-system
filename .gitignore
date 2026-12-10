@@ -1,11 +1,17 @@
 # Backend
 backend/target/
+
+# Attendance gateway (build output, local queue, device logins)
+attendance-gateway/target/
+attendance-gateway/gateway-data/
+attendance-gateway/config/
 *.log
 
 # Node workspaces
 web/node_modules/
 web/.next/
 mobile/node_modules/
+mobile/.expo/
 
 # Environment files
 .env

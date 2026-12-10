@@ -157,9 +157,12 @@ public abstract class BasePostgresIntegrationTest {
 
     @Autowired
     protected com.restaurantmanager.core.hr.HrTestCleanup hrTestCleanup;
+    @Autowired
+    protected com.restaurantmanager.core.store.StoreTestCleanup storeTestCleanup;
 
     @BeforeEach
     void cleanupDb() {
+        storeTestCleanup.cleanTransactions();
         hrTestCleanup.cleanEmployees();
         paymentWebhookEventRepository.deleteAll();
         paymentRepository.deleteAll();

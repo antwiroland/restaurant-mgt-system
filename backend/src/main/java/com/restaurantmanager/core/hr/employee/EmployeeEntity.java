@@ -65,6 +65,32 @@ public class EmployeeEntity {
     @Column(length = 500)
     private String address;
 
+    /** How this employee is paid (payroll payment files); see V39. */
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(name = "payout_method", length = 20)
+    private com.restaurantmanager.core.hr.payroll.PaymentMethod payoutMethod;
+
+    @Column(name = "bank_name", length = 120)
+    private String bankName;
+
+    @Column(name = "bank_branch", length = 120)
+    private String bankBranch;
+
+    @Column(name = "bank_account_name", length = 160)
+    private String bankAccountName;
+
+    @Column(name = "bank_account_number", length = 40)
+    private String bankAccountNumber;
+
+    @Column(name = "momo_network", length = 30)
+    private String momoNetwork;
+
+    @Column(name = "momo_number", length = 20)
+    private String momoNumber;
+
+    @Column(name = "payout_updated_at")
+    private java.time.Instant payoutUpdatedAt;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "department_id")
     private DepartmentEntity department;
@@ -214,4 +240,53 @@ public class EmployeeEntity {
     public long getVersion() { return version; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
+
+    public com.restaurantmanager.core.hr.payroll.PaymentMethod getPayoutMethod() { return payoutMethod; }
+    public void setPayoutMethod(com.restaurantmanager.core.hr.payroll.PaymentMethod payoutMethod) { this.payoutMethod = payoutMethod; }
+    public String getBankName() { return bankName; }
+    public void setBankName(String bankName) { this.bankName = bankName; }
+    public String getBankBranch() { return bankBranch; }
+    public void setBankBranch(String bankBranch) { this.bankBranch = bankBranch; }
+    public String getBankAccountName() { return bankAccountName; }
+    public void setBankAccountName(String bankAccountName) { this.bankAccountName = bankAccountName; }
+    public String getBankAccountNumber() { return bankAccountNumber; }
+    public void setBankAccountNumber(String bankAccountNumber) { this.bankAccountNumber = bankAccountNumber; }
+    public String getMomoNetwork() { return momoNetwork; }
+    public void setMomoNetwork(String momoNetwork) { this.momoNetwork = momoNetwork; }
+    public String getMomoNumber() { return momoNumber; }
+    public void setMomoNumber(String momoNumber) { this.momoNumber = momoNumber; }
+    public java.time.Instant getPayoutUpdatedAt() { return payoutUpdatedAt; }
+    public void setPayoutUpdatedAt(java.time.Instant payoutUpdatedAt) { this.payoutUpdatedAt = payoutUpdatedAt; }
+
+    /** SSNIT number (social security). */
+    @Column(name = "ssnit_number", length = 20)
+    private String ssnitNumber;
+
+    /** Ghana Card number (national ID), e.g. GHA-123456789-0. */
+    @Column(name = "national_id", length = 20)
+    private String nationalId;
+
+    /** Taxpayer identification number (for individuals usually the Ghana Card number). */
+    @Column(name = "tin", length = 20)
+    private String tin;
+
+    /** HR switched the login off on a suspension or exit; it is switched back on when the employee returns. */
+    @Column(name = "login_disabled_by_hr", nullable = false)
+    private boolean loginDisabledByHr;
+
+    public String getSsnitNumber() { return ssnitNumber; }
+    public void setSsnitNumber(String ssnitNumber) { this.ssnitNumber = ssnitNumber; }
+    public String getNationalId() { return nationalId; }
+    public void setNationalId(String nationalId) { this.nationalId = nationalId; }
+    public String getTin() { return tin; }
+    public void setTin(String tin) { this.tin = tin; }
+    public boolean isLoginDisabledByHr() { return loginDisabledByHr; }
+    public void setLoginDisabledByHr(boolean loginDisabledByHr) { this.loginDisabledByHr = loginDisabledByHr; }
+
+    /** Status is ON_LEAVE because of approved leave; it returns to ACTIVE automatically when the leave ends. */
+    @Column(name = "status_from_leave", nullable = false)
+    private boolean statusFromLeave;
+
+    public boolean isStatusFromLeave() { return statusFromLeave; }
+    public void setStatusFromLeave(boolean statusFromLeave) { this.statusFromLeave = statusFromLeave; }
 }

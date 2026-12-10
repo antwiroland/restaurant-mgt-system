@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
-import { EmployeeForm, validateEmployee } from "@/features/hr/EmployeeForm";
+import { EmployeeForm, validateEmployee, validateIds } from "@/features/hr/EmployeeForm";
 import { hasHrRequirement } from "@/features/hr/HrAccessContext";
 import { canAccessPath, navForRole } from "@/lib/navigation";
 import type { HrAccess } from "@/lib/hrApi";
@@ -18,7 +18,7 @@ describe("HR navigation", () => {
     const unlinked = access([]);
     const linked = access([], "emp-1");
     expect(hrItems(navForRole("CASHIER", (...c) => hasHrRequirement(unlinked, c)))).toEqual([]);
-    expect(hrItems(navForRole("CASHIER", (...c) => hasHrRequirement(linked, c)))).toEqual(["/hr/my-schedule", "/hr/me"]);
+    expect(hrItems(navForRole("CASHIER", (...c) => hasHrRequirement(linked, c)))).toEqual(["/hr/my-schedule", "/hr/my-leave", "/hr/my-payslips", "/hr/me"]);
   });
 
   test("givenCashierGrantedEmployeeView_whenBuildingNav_thenDirectoryShownButNotAdminAccessPage", () => {
@@ -28,9 +28,19 @@ describe("HR navigation", () => {
 
   test("givenAdmin_whenBuildingNav_thenAccessPageShown", () => {
     const admin = access(["hr.employee.view", "hr.department.manage"], "emp-9");
-    expect(hrItems(navForRole("ADMIN", (...c) => hasHrRequirement(admin, c)))).toEqual(["/hr/employees", "/hr/branches", "/hr/organisation", "/hr/access", "/hr/my-schedule", "/hr/me"]);
+    expect(hrItems(navForRole("ADMIN", (...c) => hasHrRequirement(admin, c)))).toEqual(["/hr/employees", "/hr/branches", "/hr/organisation", "/hr/access", "/hr/my-schedule", "/hr/my-leave", "/hr/my-payslips", "/hr/me"]);
     expect(canAccessPath("MANAGER", "/hr/access")).toBe(false);
     expect(canAccessPath("CASHIER", "/hr/employees/123")).toBe(true); // the page itself enforces HR permissions
+  });
+
+  test("givenLeaveApprover_whenBuildingNav_thenLeavePageShown", () => {
+    const approver = access(["hr.leave.approve"]);
+    expect(hrItems(navForRole("MANAGER", (...c) => hasHrRequirement(approver, c)))).toEqual(["/hr/leave"]);
+  });
+
+  test("givenPayrollClerk_whenBuildingNav_thenTimesheetsPayrollAndTipsShownButNotLeave", () => {
+    const clerk = access(["hr.payroll.process"]);
+    expect(hrItems(navForRole("CASHIER", (...c) => hasHrRequirement(clerk, c)))).toEqual(["/hr/timesheets", "/hr/payroll", "/hr/tips"]);
   });
 
   test("givenExistingNavigation_whenBuildingWithoutHr_thenOtherGroupsUnchanged", () => {
@@ -86,5 +96,56 @@ describe("Employee form", () => {
     expect(payload.lastName).toBe("Mensah");
     expect(payload.employmentType).toBe("FULL_TIME");
     expect(payload.emergencyContacts).toEqual([{ name: "Esi", relationship: undefined, phone: "+233201234567", email: undefined }]);
+  });
+
+  test("givenBankDetailsWhenAdding_whenSubmitted_thenSentAsPayout", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <EmployeeForm formId="f" departments={[]} positions={[]} branches={[]} canChangeBranch submitting={false} onSubmit={onSubmit} onCancel={() => undefined} />,
+    );
+    await userEvent.type(screen.getByLabelText("First name *"), "Ama");
+    await userEvent.click(screen.getByRole("button", { name: "Bank transfer" }));
+    await userEvent.type(screen.getByLabelText("Bank"), "GCB");
+    await userEvent.click(screen.getByRole("button", { name: "Create employee" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Bank payments need the bank, account name and account number.");
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await userEvent.type(screen.getByLabelText("Account name"), "Ama Cook");
+    await userEvent.type(screen.getByLabelText("Account number"), "1234567890");
+    await userEvent.click(screen.getByRole("button", { name: "Create employee" }));
+    expect(onSubmit.mock.calls[0][0].payout).toEqual({
+      method: "BANK", bankName: "GCB", bankBranch: undefined, bankAccountName: "Ama Cook", bankAccountNumber: "1234567890",
+    });
+  });
+
+  test("givenMobileMoneyWhenAdding_thenTheirPhoneCanBeUsed", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <EmployeeForm formId="f" departments={[]} positions={[]} branches={[]} canChangeBranch submitting={false} onSubmit={onSubmit} onCancel={() => undefined} />,
+    );
+    await userEvent.type(screen.getByLabelText("First name *"), "Yaw");
+    await userEvent.type(screen.getByLabelText("Phone"), "0244000001");
+    await userEvent.click(screen.getByRole("button", { name: "Mobile Money" }));
+    await userEvent.selectOptions(screen.getByLabelText("Network"), "MTN");
+    await userEvent.click(screen.getByRole("button", { name: /Use their phone number/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Create employee" }));
+    expect(onSubmit.mock.calls[0][0].payout).toEqual({ method: "MOBILE_MONEY", momoNetwork: "MTN", momoNumber: "0244000001" });
+  });
+
+  test("givenNoPayoutChosen_whenAdding_thenNoPayoutSent", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <EmployeeForm formId="f" departments={[]} positions={[]} branches={[]} canChangeBranch submitting={false} onSubmit={onSubmit} onCancel={() => undefined} />,
+    );
+    await userEvent.type(screen.getByLabelText("First name *"), "Kofi");
+    await userEvent.click(screen.getByRole("button", { name: "Create employee" }));
+    expect(onSubmit.mock.calls[0][0].payout).toBeUndefined();
+  });
+});
+
+describe("validateIds", () => {
+  test("accepts Ghana formats in any case and spacing, and rejects others", () => {
+    expect(validateIds({ ssnitNumber: "c 123456789012", nationalId: "gha-123456789-0", tin: "" })).toEqual([]);
+    expect(validateIds({ ssnitNumber: "12345", nationalId: "GHA-1", tin: "x" })).toHaveLength(3);
   });
 });

@@ -1,6 +1,6 @@
 export type TokenPair = { accessToken: string; refreshToken: string; expiresAtEpochMs: number };
 
-export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "CUSTOMER" | "RIDER";
+export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "CUSTOMER" | "RIDER" | "HR";
 
 export type StaffUser = {
   id: string;
@@ -48,6 +48,9 @@ export type PublicOrderTrackingRecord = {
   cancelReason?: string;
   createdAt: string;
   updatedAt: string;
+  /** Order total and what has been paid on it so far. */
+  total?: string;
+  amountPaid?: string;
 };
 
 export type BranchRecord = {
@@ -254,6 +257,7 @@ export type ShiftRecord = {
   status: ShiftStatus;
   openingCash: string;
   closingCash?: string;
+  /** For an open shift: the live figure so far. For a closed one: as at closing. */
   expectedCash?: string;
   variance?: string;
   notes?: string;
@@ -275,8 +279,13 @@ export type MenuItemRecord = {
   description?: string;
   price: string;
   imageUrl?: string;
+  /** On the menu: switched on, and not sold out at every branch. */
   available: boolean;
   active: boolean;
+  /** Branches where an ingredient has run out. */
+  soldOutBranchIds?: (string | null)[];
+  /** From the category: beverages can be ordered at any time, outside the dining courses. */
+  beverage?: boolean;
 };
 
 export type CategoryRecord = {
@@ -285,6 +294,19 @@ export type CategoryRecord = {
   description?: string;
   displayOrder: number;
   active: boolean;
+  /** Beverages skip dining course holds and go straight to the bar. */
+  beverage?: boolean;
+  /** Where the category is prepared (e.g. KITCHEN, BAR); empty means the main kitchen. */
+  kitchenStation?: string | null;
+};
+
+export type CategoryPayload = {
+  name: string;
+  description?: string;
+  displayOrder: number;
+  active: boolean;
+  beverage?: boolean;
+  kitchenStation?: string;
 };
 
 export type MenuModifierOptionRecord = {
@@ -369,11 +391,15 @@ export type OrderRecord = {
   /** "TRK-XXXX-XXXX" for pickup/delivery orders. */
   trackingCode?: string | null;
   type: "DINE_IN" | "PICKUP" | "DELIVERY";
-  status: "PENDING" | "CONFIRMED" | "PREPARING" | "READY" | "OUT_FOR_DELIVERY" | "DELIVERED" | "COMPLETED" | "CANCELLED" | "VOIDED";
+  /** HELD: a dining course waiting for staff to release it to the kitchen (already on the table's bill). */
+  status: "PENDING" | "CONFIRMED" | "PREPARING" | "READY" | "OUT_FOR_DELIVERY" | "DELIVERED" | "COMPLETED" | "CANCELLED" | "VOIDED" | "HELD";
   tableId?: string;
   tableNumber?: string;
   deliveryAddress?: string;
   pickupCode?: string;
+  /** Name and phone a QR guest left with their order. */
+  guestName?: string | null;
+  guestPhone?: string | null;
   notes?: string;
   cancelReason?: string;
   subtotal: string;
@@ -421,6 +447,8 @@ export type GroupViewRecord = {
   sessionCode: string;
   status: "OPEN" | "COMPLETED" | "CANCELLED";
   groupTotal: string;
+  orderId?: string | null;
+  hostUserId?: string;
   participants: {
     participantId: string;
     userId?: string;
@@ -430,21 +458,33 @@ export type GroupViewRecord = {
       itemId: string;
       menuItemId: string;
       name: string;
+      /** Unit price including the chosen modifiers. */
       price: string;
       quantity: number;
       notes?: string;
+      modifiers?: { id: string; groupName: string; optionName: string; priceDelta: string }[];
     }[];
   }[];
 };
 
 export type KdsOrderCard = {
   orderId: string;
+  /** Pickups are handed over at the counter with the customer's code, not from the KDS. */
+  orderType?: "DINE_IN" | "PICKUP" | "DELIVERY";
   tableNumber: string;
   branchName?: string;
   status: "PENDING" | "CONFIRMED" | "PREPARING" | "READY";
   notes?: string;
   createdAt: string;
   items: { id?: string; name: string; quantity: number; notes?: string; modifiers: string[]; ready?: boolean }[];
+  /** The station preparing this ticket (e.g. BAR); empty means the main kitchen. */
+  kitchenStation?: string | null;
+  /** Course dining: the course of this ticket and who released it to the kitchen. */
+  courseName?: string | null;
+  diningOrderId?: string | null;
+  diningOrderCourseId?: string | null;
+  releasedByName?: string | null;
+  releasedAt?: string | null;
 };
 
 export type KdsBoardRecord = {
@@ -641,6 +681,56 @@ export async function getActiveShifts(session: StaffSession): Promise<ShiftRecor
   return apiRequest<ShiftRecord[]>("/shifts/active", { token: session.accessToken });
 }
 
+export type CashMovementType = "PAY_IN" | "PAY_OUT";
+
+export type CashMovementRecord = {
+  id: string;
+  type: CashMovementType;
+  amount: string;
+  reason: string;
+  createdBy: string;
+  createdByName?: string | null;
+  createdAt: string;
+};
+
+/** Expected cash = opening + cash sales - cash refunds + pay-ins - pay-outs. */
+export type ShiftDetailRecord = {
+  shift: ShiftRecord;
+  cashSalesCount: number;
+  cashSales: string;
+  cashRefundsCount: number;
+  cashRefunds: string;
+  payIns: string;
+  payOuts: string;
+  expectedCash: string;
+  movements: CashMovementRecord[];
+};
+
+/** Shifts opened in a period (default the last 30 days), newest first. */
+export async function getShiftHistory(
+  session: StaffSession,
+  params?: { from?: string; to?: string; branchId?: string; cashierId?: string },
+): Promise<ShiftRecord[]> {
+  const query = new URLSearchParams();
+  Object.entries(params ?? {}).forEach(([key, value]) => {
+    if (value) query.set(key, value);
+  });
+  const suffix = query.toString() ? `?${query}` : "";
+  return apiRequest<ShiftRecord[]>(`/shifts${suffix}`, { token: session.accessToken });
+}
+
+export async function getShiftDetail(session: StaffSession, shiftId: string): Promise<ShiftDetailRecord> {
+  return apiRequest<ShiftDetailRecord>(`/shifts/${shiftId}`, { token: session.accessToken });
+}
+
+export async function addCashMovement(
+  session: StaffSession,
+  shiftId: string,
+  payload: { type: CashMovementType; amount: number; reason: string },
+): Promise<ShiftDetailRecord> {
+  return apiRequest<ShiftDetailRecord>(`/shifts/${shiftId}/movements`, { method: "POST", token: session.accessToken, body: payload });
+}
+
 export async function openShift(
   session: StaffSession,
   payload: { openingCash: number; branchId?: string; notes?: string },
@@ -664,16 +754,27 @@ export async function closeShift(
   });
 }
 
-export async function getKdsBoard(session: StaffSession, branchId?: string): Promise<KdsBoardRecord> {
-  const query = branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
+export async function getKdsBoard(session: StaffSession, branchId?: string, station?: string): Promise<KdsBoardRecord> {
+  const params = new URLSearchParams();
+  if (branchId) params.set("branchId", branchId);
+  if (station) params.set("station", station);
+  const query = params.toString() ? `?${params.toString()}` : "";
   return apiRequest<KdsBoardRecord>(`/kds/board${query}`, { token: session.accessToken });
 }
 
-export async function updateOrderStatus(session: StaffSession, orderId: string, status: OrderRecord["status"]): Promise<OrderRecord> {
+/**
+ * Handing a READY pickup over (COMPLETED) needs the customer's pickup code; admins and managers may leave it out.
+ */
+export async function updateOrderStatus(
+  session: StaffSession,
+  orderId: string,
+  status: OrderRecord["status"],
+  pickupCode?: string,
+): Promise<OrderRecord> {
   return apiRequest<OrderRecord>(`/orders/${orderId}/status`, {
     method: "PATCH",
     token: session.accessToken,
-    body: { status },
+    body: pickupCode ? { status, pickupCode } : { status },
   });
 }
 
@@ -740,12 +841,11 @@ export async function getPublicTableStatus(): Promise<TablePublicStatusView[]> {
   return apiRequest<TablePublicStatusView[]>("/tables/public");
 }
 
+/** One paid pickup order on the public status board: its short number and status, nothing else. */
 export type OrderPublicStatusView = {
-  orderId: string;
-  tableNumber: string | null;
-  type: "DINE_IN" | "PICKUP" | "DELIVERY";
-  status: "PENDING" | "CONFIRMED" | "PREPARING" | "READY" | "OUT_FOR_DELIVERY" | "DELIVERED";
-  createdAt: string;
+  orderNumber: string;
+  type: "PICKUP" | "DELIVERY";
+  status: "CONFIRMED" | "PREPARING" | "READY";
   updatedAt: string;
 };
 
@@ -881,6 +981,8 @@ export async function updatePromoCodeStatus(
 export async function createPublicDineInOrder(payload: {
   tableToken: string;
   notes?: string;
+  guestName?: string;
+  guestPhone?: string;
   items: { menuItemId: string; quantity: number; notes?: string; modifierOptionIds?: string[] }[];
 }): Promise<OrderRecord> {
   return apiRequest<OrderRecord>("/orders/public/dine-in", {
@@ -899,7 +1001,7 @@ export async function getMenuCategories(): Promise<CategoryRecord[]> {
 
 export async function createMenuCategory(
   session: StaffSession,
-  payload: { name: string; description?: string; displayOrder: number; active: boolean },
+  payload: CategoryPayload,
 ): Promise<CategoryRecord> {
   return apiRequest<CategoryRecord>("/menu/categories", {
     method: "POST",
@@ -911,7 +1013,7 @@ export async function createMenuCategory(
 export async function updateMenuCategory(
   session: StaffSession,
   id: string,
-  payload: { name: string; description?: string; displayOrder: number; active: boolean },
+  payload: CategoryPayload,
 ): Promise<CategoryRecord> {
   return apiRequest<CategoryRecord>(`/menu/categories/${id}`, {
     method: "PUT",
@@ -1040,6 +1142,53 @@ export async function getPublicTableTracking(tableToken: string): Promise<Public
   return apiRequest<PublicOrderTrackingRecord[]>(`/orders/public/dine-in/tables/${encodeURIComponent(tableToken)}/tracking`);
 }
 
+/** Why a table that owes money needs staff now (guests are never prompted). */
+export type TablePaymentRisk = "NONE" | "SERVED_UNPAID" | "BILL_WAITING";
+
+/** A table that still owes money. */
+export type TablePaymentWatchRecord = {
+  tableId: string;
+  tableNumber: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  outstanding: string;
+  openOrders: number;
+  allServed: boolean;
+  lastServedAt?: string | null;
+  billRequestedAt?: string | null;
+  firstOrderAt?: string | null;
+  risk: TablePaymentRisk;
+  minutesWaiting: number;
+};
+
+export async function getTablePaymentWatch(session: StaffSession, branchId?: string): Promise<TablePaymentWatchRecord[]> {
+  return apiRequest<TablePaymentWatchRecord[]>(`/tables/payment-watch${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ""}`, {
+    token: session.accessToken,
+  });
+}
+
+export type WalkoutReason = "WALKED_OUT" | "REFUSED_TO_PAY" | "OTHER";
+
+export type WalkoutRecord = {
+  id: string;
+  tableId: string;
+  tableNumber: string;
+  branchName?: string | null;
+  amountOwed: string;
+  orderCount: number;
+  reason: WalkoutReason;
+  note?: string | null;
+  orderTakenBy?: string | null;
+  guestPhones?: string | null;
+  recordedByName?: string | null;
+  createdAt: string;
+};
+
+/** Manager: close out a table whose guests left without paying. */
+export async function recordWalkout(session: StaffSession, tableId: string, payload: { reason: WalkoutReason; note?: string }): Promise<WalkoutRecord> {
+  return apiRequest<WalkoutRecord>(`/tables/${tableId}/walkout`, { method: "POST", body: payload, token: session.accessToken });
+}
+
 export async function closeTableSession(session: StaffSession, tableId: string): Promise<void> {
   return apiRequest<void>(`/orders/dine-in/tables/${tableId}/close`, {
     method: "POST",
@@ -1086,6 +1235,40 @@ export async function addGroupItems(
     method: "POST",
     token: session.accessToken,
     body: payload,
+  });
+}
+
+export async function updateGroupItem(
+  session: StaffSession,
+  code: string,
+  itemId: string,
+  payload: { quantity: number; notes?: string },
+): Promise<GroupViewRecord> {
+  return apiRequest<GroupViewRecord>(`/orders/group/sessions/${encodeURIComponent(code)}/items/${itemId}`, {
+    method: "PATCH",
+    token: session.accessToken,
+    body: payload,
+  });
+}
+
+export async function removeGroupItem(session: StaffSession, code: string, itemId: string): Promise<GroupViewRecord> {
+  return apiRequest<GroupViewRecord>(`/orders/group/sessions/${encodeURIComponent(code)}/items/${itemId}`, {
+    method: "DELETE",
+    token: session.accessToken,
+  });
+}
+
+export async function leaveGroupSession(session: StaffSession, code: string): Promise<void> {
+  return apiRequest<void>(`/orders/group/sessions/${encodeURIComponent(code)}/leave`, {
+    method: "POST",
+    token: session.accessToken,
+  });
+}
+
+export async function cancelGroupSession(session: StaffSession, code: string): Promise<GroupViewRecord> {
+  return apiRequest<GroupViewRecord>(`/orders/group/sessions/${encodeURIComponent(code)}/cancel`, {
+    method: "POST",
+    token: session.accessToken,
   });
 }
 
@@ -1245,31 +1428,81 @@ export async function getFinancialAudit(session: StaffSession, action?: string):
   return apiRequest<FinancialAuditRecord[]>(`/financial/audit${suffix}`, { token: session.accessToken });
 }
 
+export type OfferType = "BUY_X_GET_Y" | "BUY_X_GET_OTHER" | "PERCENT_OFF" | "COMBO";
+
 export type MenuOfferRecord = {
   id: string;
   name: string;
   description?: string | null;
-  menuItemId: string;
-  menuItemName: string;
+  offerType: OfferType;
+  menuItemId?: string | null;
+  menuItemName?: string | null;
   buyQuantity: number;
   freeQuantity: number;
+  freeMenuItemId?: string | null;
+  freeMenuItemName?: string | null;
+  percentOff?: string | null;
+  comboPrice?: string | null;
+  comboItems: { menuItemId: string; menuItemName: string; quantity: number }[];
+  /** MON..SUN; empty = every day. */
+  daysOfWeek: string[];
+  /** "HH:mm[:ss]"; both null = all day. */
+  dailyStartTime?: string | null;
+  dailyEndTime?: string | null;
+  branchId?: string | null;
+  branchName?: string | null;
   startsAt?: string | null;
   endsAt?: string | null;
   active: boolean;
   running: boolean;
+  /** e.g. "Buy 2 Kelewele, get 1 free". */
+  summary: string;
+  /** e.g. "Mon, Fri · 16:00–18:00"; null = all day, every day. */
+  schedule?: string | null;
   createdAt: string;
 };
 
 export type MenuOfferUpsertRequest = {
   name: string;
   description?: string;
-  menuItemId: string;
-  buyQuantity: number;
-  freeQuantity: number;
+  offerType: OfferType;
+  menuItemId?: string;
+  buyQuantity?: number;
+  freeQuantity?: number;
+  freeMenuItemId?: string;
+  percentOff?: number;
+  comboPrice?: number;
+  comboItems?: { menuItemId: string; quantity: number }[];
   startsAt?: string;
   endsAt?: string;
+  daysOfWeek?: string[];
+  dailyStartTime?: string;
+  dailyEndTime?: string;
+  branchId?: string;
   active?: boolean;
 };
+
+/** An offer as customers see it (GET /promotions/offers/public). */
+export type PublicOfferRecord = {
+  id: string;
+  name: string;
+  description?: string | null;
+  offerType: OfferType;
+  summary: string;
+  schedule?: string | null;
+  /** False outside its days or hours (e.g. a happy hour later today). */
+  runningNow: boolean;
+  menuItemIds: string[];
+  branchId?: string | null;
+  branchName?: string | null;
+  startsAt?: string | null;
+  endsAt?: string | null;
+};
+
+export async function getPublicOffers(branchId?: string): Promise<PublicOfferRecord[]> {
+  const query = branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
+  return apiRequest<PublicOfferRecord[]>(`/promotions/offers/public${query}`);
+}
 
 export async function getMenuOffers(session: StaffSession): Promise<MenuOfferRecord[]> {
   return apiRequest<MenuOfferRecord[]>("/promotions/offers", { token: session.accessToken });
@@ -1353,6 +1586,11 @@ export async function cancelReservation(session: StaffSession, reservationId: st
   });
 }
 
+/** Find an order by the number on the ticket (e.g. 7D63D7F5, with or without #) or its full id. */
+export async function lookupOrder(session: StaffSession, number: string): Promise<OrderRecord> {
+  return apiRequest<OrderRecord>(`/orders/lookup?number=${encodeURIComponent(number.trim())}`, { token: session.accessToken });
+}
+
 export async function initiatePayment(
   session: StaffSession,
   payload: { orderId: string; method: PaymentMethod; momoPhone?: string; idempotencyKey: string; splitId?: string; amountTendered?: number },
@@ -1386,6 +1624,11 @@ export async function retryPayment(
 
 export async function getReceiptByPaymentId(session: StaffSession, paymentId: string): Promise<ReceiptRecord> {
   return apiRequest<ReceiptRecord>(`/payments/${paymentId}/receipt`, { token: session.accessToken });
+}
+
+/** One search for a receipt: order number (7D63D7F5), receipt number (RCP-…), payment reference (CASH-…) or a full id. */
+export async function findReceipt(session: StaffSession, query: string): Promise<ReceiptRecord> {
+  return apiRequest<ReceiptRecord>(`/payments/receipts/search?q=${encodeURIComponent(query.trim())}`, { token: session.accessToken });
 }
 
 export async function getReceiptByOrderId(session: StaffSession, orderId: string): Promise<ReceiptRecord> {
@@ -1732,12 +1975,21 @@ export type IngredientRecord = {
   id: string;
   name: string;
   unit: string;
+  /** At the branch asked for, or the total across branches when none was. */
   stockQuantity: string;
   lowStockThreshold: string;
   costPerUnit?: string | null;
   low: boolean;
   active: boolean;
   updatedAt: string;
+  /** False when this branch has never received or counted it: its orders use none of it. */
+  tracked: boolean;
+  branchId?: string | null;
+  branchName?: string | null;
+  /** Across every branch. */
+  totalStock: string;
+  /** Set when a store item supplies this ingredient: it is received in Store and reaches the kitchen on waybills. */
+  suppliedBy?: { storeItemId: string; sku: string; name: string; unit: string; factor: string | number; active: boolean } | null;
 };
 
 export type IngredientRequest = {
@@ -1749,7 +2001,7 @@ export type IngredientRequest = {
   active?: boolean;
 };
 
-export type StockMovementReason = "RESTOCK" | "ORDER" | "ORDER_CANCELLED" | "WASTE" | "ADJUSTMENT";
+export type StockMovementReason = "RESTOCK" | "ORDER" | "ORDER_CANCELLED" | "WASTE" | "ADJUSTMENT" | "FROM_STORE";
 
 export type StockMovementRecord = {
   id: string;
@@ -1760,44 +2012,118 @@ export type StockMovementRecord = {
   note?: string | null;
   actorUserId?: string | null;
   createdAt: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  /** Cost per unit at the time (the purchase price for a restock). */
+  unitCost?: string | null;
+  supplier?: string | null;
+  /** The store waybill a FROM_STORE movement came from. */
+  referenceNo?: string | null;
 };
 
-export type RecipeLineRecord = { ingredientId: string; ingredientName: string; unit: string; quantity: string };
+export type RecipeLineRecord = { ingredientId: string; ingredientName: string; unit: string; quantity: string; costPerUnit?: string | null };
 
-export async function getIngredients(session: StaffSession): Promise<IngredientRecord[]> {
-  return apiRequest<IngredientRecord[]>("/inventory/ingredients", { token: session.accessToken });
+export type FoodCostRecord = {
+  from: string;
+  to: string;
+  branchId?: string | null;
+  netSales: string;
+  usedCost: string;
+  wasteCost: string;
+  countDifferenceCost: string;
+  purchasesCost: string;
+  /** Ingredients used by orders / net sales; null without sales. */
+  foodCostPercent?: string | null;
+  ingredientsMissingCost: number;
+  ingredients: {
+    ingredientId: string;
+    name: string;
+    unit: string;
+    usedQuantity: string;
+    usedCost: string;
+    wasteQuantity: string;
+    wasteCost: string;
+    countDifference: string;
+    countDifferenceCost: string;
+    purchasedQuantity: string;
+    purchasesCost: string;
+    costMissing: boolean;
+  }[];
+  dishes: { menuItemId: string; name: string; price: string; recipeCost?: string | null; marginPercent?: string | null }[];
+};
+
+function branchQuery(branchId?: string | null): string {
+  return branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
 }
 
-export async function getLowStock(session: StaffSession): Promise<IngredientRecord[]> {
-  return apiRequest<IngredientRecord[]>("/inventory/low-stock", { token: session.accessToken });
+/** Stock at one branch, or (no branch, admins) the total across branches. Branch staff always get their branch. */
+export async function getIngredients(session: StaffSession, branchId?: string | null): Promise<IngredientRecord[]> {
+  return apiRequest<IngredientRecord[]>(`/inventory/ingredients${branchQuery(branchId)}`, { token: session.accessToken });
 }
 
-export async function createIngredient(session: StaffSession, payload: IngredientRequest): Promise<IngredientRecord> {
-  return apiRequest<IngredientRecord>("/inventory/ingredients", { method: "POST", token: session.accessToken, body: payload });
+export async function getLowStock(session: StaffSession, branchId?: string | null): Promise<IngredientRecord[]> {
+  return apiRequest<IngredientRecord[]>(`/inventory/low-stock${branchQuery(branchId)}`, { token: session.accessToken });
+}
+
+/** Opening stock (if any) goes to {@code branchId}. */
+export async function createIngredient(session: StaffSession, payload: IngredientRequest, branchId?: string | null): Promise<IngredientRecord> {
+  return apiRequest<IngredientRecord>(`/inventory/ingredients${branchQuery(branchId)}`, { method: "POST", token: session.accessToken, body: payload });
 }
 
 export async function updateIngredient(session: StaffSession, id: string, payload: IngredientRequest): Promise<IngredientRecord> {
   return apiRequest<IngredientRecord>(`/inventory/ingredients/${id}`, { method: "PUT", token: session.accessToken, body: payload });
 }
 
-export async function restockIngredient(session: StaffSession, id: string, quantity: number, note?: string): Promise<IngredientRecord> {
+/** A delivery. {@code unitCost} (price paid per unit) becomes the ingredient's cost from now on. */
+export async function restockIngredient(
+  session: StaffSession,
+  id: string,
+  quantity: number,
+  note?: string,
+  extra?: { unitCost?: number; supplier?: string; branchId?: string | null },
+): Promise<IngredientRecord> {
   return apiRequest<IngredientRecord>(`/inventory/ingredients/${id}/restock`, {
     method: "POST",
     token: session.accessToken,
-    body: { quantity, note },
+    body: { quantity, note, unitCost: extra?.unitCost, supplier: extra?.supplier, branchId: extra?.branchId ?? undefined },
   });
 }
 
 export async function adjustIngredient(
   session: StaffSession,
   id: string,
-  payload: { reason: "WASTE" | "ADJUSTMENT"; delta?: number; countedQuantity?: number; note?: string },
+  payload: { reason: "WASTE" | "ADJUSTMENT"; delta?: number; countedQuantity?: number; note?: string; branchId?: string | null },
 ): Promise<IngredientRecord> {
   return apiRequest<IngredientRecord>(`/inventory/ingredients/${id}/adjust`, { method: "POST", token: session.accessToken, body: payload });
 }
 
-export async function getStockMovements(session: StaffSession, id: string): Promise<StockMovementRecord[]> {
-  return apiRequest<StockMovementRecord[]>(`/inventory/ingredients/${id}/movements`, { token: session.accessToken });
+export async function getStockMovements(session: StaffSession, id: string, branchId?: string | null): Promise<StockMovementRecord[]> {
+  return apiRequest<StockMovementRecord[]>(`/inventory/ingredients/${id}/movements${branchQuery(branchId)}`, { token: session.accessToken });
+}
+
+/** Food cost for a period (default the last 30 days), at one branch or all of them. */
+export async function getFoodCostReport(
+  session: StaffSession,
+  params: { from?: string; to?: string; branchId?: string | null },
+): Promise<FoodCostRecord> {
+  const query = new URLSearchParams();
+  if (params.from) query.set("from", params.from);
+  if (params.to) query.set("to", params.to);
+  if (params.branchId) query.set("branchId", params.branchId);
+  return apiRequest<FoodCostRecord>(`/inventory/reports/food-cost${query.toString() ? `?${query}` : ""}`, { token: session.accessToken });
+}
+
+/** Ingredients a modifier option (e.g. "Large") uses per unit ordered, on top of the dish's recipe. */
+export async function getModifierRecipe(session: StaffSession, optionId: string): Promise<RecipeLineRecord[]> {
+  return apiRequest<RecipeLineRecord[]>(`/inventory/modifier-options/${optionId}/recipe`, { token: session.accessToken });
+}
+
+export async function setModifierRecipe(
+  session: StaffSession,
+  optionId: string,
+  lines: { ingredientId: string; quantity: number }[],
+): Promise<RecipeLineRecord[]> {
+  return apiRequest<RecipeLineRecord[]>(`/inventory/modifier-options/${optionId}/recipe`, { method: "PUT", token: session.accessToken, body: lines });
 }
 
 export async function getRecipe(session: StaffSession, menuItemId: string): Promise<RecipeLineRecord[]> {
@@ -1852,6 +2178,23 @@ export type FeedbackRecord = {
   response?: string | null;
   respondedAt?: string | null;
   createdAt: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  riderUserId?: string | null;
+  riderName?: string | null;
+  staffUserId?: string | null;
+  staffName?: string | null;
+  /** A signed-in customer, or a guest who left a phone number: a reply reaches them by WhatsApp. */
+  canReceiveReply?: boolean;
+};
+
+export type FeedbackScoreRecord = { userId: string; name?: string | null; count: number; average?: string | null; averageOverall?: string | null };
+
+/** Averages per rider (delivery), staff member (service) and dish (food). */
+export type FeedbackBreakdownRecord = {
+  riders: FeedbackScoreRecord[];
+  staff: FeedbackScoreRecord[];
+  dishes: { menuItemId: string; name?: string | null; count: number; averageFood?: string | null; averageOverall?: string | null }[];
 };
 
 export type FeedbackSummaryRecord = {
@@ -1872,17 +2215,35 @@ export type FeedbackRequest = {
   deliveryRating?: number;
   comment?: string;
   guestName?: string;
+  /** Guests only: where to send the manager's reply. */
+  guestPhone?: string;
 };
 
+/** Branch managers get their branch; admins everything, or {@code branchId}. */
 export async function getFeedback(
   session: StaffSession,
-  params: { from?: string; to?: string; maxRating?: number } = {},
+  params: { from?: string; to?: string; maxRating?: number; branchId?: string } = {},
 ): Promise<FeedbackRecord[]> {
   return apiRequest<FeedbackRecord[]>(`/feedback${query(params)}`, { token: session.accessToken });
 }
 
-export async function getFeedbackSummary(session: StaffSession, params: { from?: string; to?: string } = {}): Promise<FeedbackSummaryRecord> {
+export async function getFeedbackSummary(
+  session: StaffSession,
+  params: { from?: string; to?: string; branchId?: string } = {},
+): Promise<FeedbackSummaryRecord> {
   return apiRequest<FeedbackSummaryRecord>(`/feedback/summary${query(params)}`, { token: session.accessToken });
+}
+
+export async function getFeedbackBreakdown(
+  session: StaffSession,
+  params: { from?: string; to?: string; branchId?: string } = {},
+): Promise<FeedbackBreakdownRecord> {
+  return apiRequest<FeedbackBreakdownRecord>(`/feedback/breakdown${query(params)}`, { token: session.accessToken });
+}
+
+/** A signed-in customer rates their own completed or delivered order. */
+export async function submitOrderFeedback(session: StaffSession, orderId: string, payload: FeedbackRequest): Promise<FeedbackRecord> {
+  return apiRequest<FeedbackRecord>(`/orders/${orderId}/feedback`, { method: "POST", token: session.accessToken, body: payload });
 }
 
 export async function respondToFeedback(session: StaffSession, id: string, response: string): Promise<FeedbackRecord> {
@@ -1894,6 +2255,30 @@ export async function getOrderFeedback(session: StaffSession, orderId: string): 
 }
 
 /** Public: a dine-in guest rates their order from the table QR page. */
+/** Whether this phone may still rate an order it placed at the table (null: no longer, so forget it). */
+export type GuestRatingPromptRecord = {
+  orderId: string;
+  orderNumber: string;
+  status: PublicOrderTrackingRecord["status"];
+  rateable: boolean;
+  rated: boolean;
+  servedAt?: string | null;
+  rateUntil?: string | null;
+  /** The restaurant's reply to this guest's rating, once there is one. */
+  response?: string | null;
+  respondedAt?: string | null;
+};
+
+export async function getGuestRatingPrompt(tableToken: string, orderId: string): Promise<GuestRatingPromptRecord | null> {
+  const response = await fetch(
+    `${API_PREFIX}/orders/public/dine-in/tables/${encodeURIComponent(tableToken)}/orders/${encodeURIComponent(orderId)}/rating`,
+    { cache: "no-store" },
+  );
+  if (response.status === 404 || response.status === 410) return null;
+  if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
+  return (await response.json()) as GuestRatingPromptRecord;
+}
+
 export async function submitGuestFeedback(tableToken: string, orderId: string, payload: FeedbackRequest): Promise<FeedbackRecord> {
   return apiRequest<FeedbackRecord>(
     `/orders/public/dine-in/tables/${encodeURIComponent(tableToken)}/orders/${orderId}/feedback`,
@@ -1906,7 +2291,7 @@ export async function submitGuestFeedback(tableToken: string, orderId: string, p
 // ---------------------------------------------------------------------------
 
 export type ReportFormat = "CSV" | "PDF";
-export type ReportKind = "sales" | "reconciliation" | "audit" | "timesheet";
+export type ReportKind = "sales" | "reconciliation" | "audit" | "timesheet" | "walkouts";
 
 export async function downloadReport(
   session: StaffSession,
@@ -2084,6 +2469,19 @@ export async function payGuestSplit(
   });
 }
 
+/** Pay a whole (unsplit) table order by Mobile Money as a guest. */
+export async function payGuestOrder(
+  tableToken: string,
+  orderId: string,
+  momoPhone: string,
+  idempotencyKey: string,
+): Promise<PaymentInitiateRecord> {
+  return apiRequest<PaymentInitiateRecord>(`${guestOrderPath(tableToken, orderId)}/pay`, {
+    method: "POST",
+    body: { momoPhone, idempotencyKey },
+  });
+}
+
 export async function verifyGuestPayment(tableToken: string, orderId: string, paymentId: string): Promise<PaymentRecord> {
   return apiRequest<PaymentRecord>(`${guestOrderPath(tableToken, orderId)}/payments/${paymentId}/verify`, { method: "POST" });
 }
@@ -2181,6 +2579,9 @@ export type OrderQuoteRecord = {
   tipAmount?: string | null;
   discountTotal: string;
   total: string;
+  appliedOffers?: { offerId: string; name: string; discount: string }[];
+  /** Nudges to complete a deal, e.g. "Add 1 more Kelewele: it's free". */
+  offerHints?: { offerId: string; offerName: string; menuItemId: string; quantity: number; message: string }[];
 };
 
 export async function quoteOrder(
@@ -2339,7 +2740,7 @@ export async function registerCustomer(payload: { name: string; phone: string; e
   return loginStaff(payload.phone, payload.password);
 }
 
-export type CustomerProfileRecord = { id: string; name: string; phone: string; email?: string | null; role: StaffRole };
+export type CustomerProfileRecord = { id: string; name: string; phone: string; email?: string | null; role: StaffRole; branchId?: string | null; branchName?: string | null };
 
 export async function getMe(session: StaffSession): Promise<CustomerProfileRecord> {
   return apiRequest<CustomerProfileRecord>("/users/me", { token: session.accessToken });
@@ -2374,4 +2775,242 @@ export async function setFavourite(session: StaffSession, menuItemId: string, fa
 /** Guest cart estimate (no sign-in): same pricing rules as the authenticated quote. */
 export async function quoteOrderPublic(payload: Parameters<typeof createOrder>[1]): Promise<OrderQuoteRecord> {
   return apiRequest<OrderQuoteRecord>("/orders/public/quote", { method: "POST", body: payload });
+}
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * Course dining: guests order a meal in courses; waiters, cashiers and managers release each course to the kitchen.
+ * ---------------------------------------------------------------------------------------------------------------- */
+
+export type CourseStatus = "PENDING" | "ON_HOLD" | "RELEASED" | "PREPARING" | "READY" | "PARTIALLY_SERVED" | "SERVED" | "CANCELLED";
+
+export type DiningCourseRecord = {
+  id: string;
+  branchId?: string | null;
+  name: string;
+  description?: string | null;
+  displayOrder: number;
+  active: boolean;
+  defaultStation?: string | null;
+};
+
+export type DiningCoursePayload = {
+  name: string;
+  description?: string;
+  displayOrder?: number;
+  active?: boolean;
+  defaultStation?: string;
+  branchId?: string;
+};
+
+/** One dish. No courseId (or a beverage): sent to the kitchen straight away; otherwise held with its course. */
+export type DiningSubmitItem = {
+  menuItemId: string;
+  quantity: number;
+  notes?: string;
+  modifierOptionIds?: string[];
+  courseId?: string;
+};
+
+export type DiningItemRecord = {
+  itemId: string;
+  name: string;
+  quantity: number;
+  unitPrice: string;
+  notes?: string | null;
+  modifiers: string[];
+  ready: boolean;
+};
+
+export type DiningBatchRecord = {
+  orderId: string;
+  orderNumber: string;
+  status: OrderRecord["status"];
+  kitchenStation?: string | null;
+  createdAt: string;
+  releasedAt?: string | null;
+  total: string;
+  items: DiningItemRecord[];
+};
+
+export type DiningOrderCourseRecord = {
+  id: string;
+  courseId?: string | null;
+  courseName: string;
+  sequence: number;
+  status: CourseStatus;
+  releasedAt?: string | null;
+  releasedByName?: string | null;
+  releasedByRole?: string | null;
+  servedAt?: string | null;
+  itemCount: number;
+  pendingRequestId?: string | null;
+  batches: DiningBatchRecord[];
+};
+
+export type CourseRequestStatus = "PENDING" | "APPROVED" | "CANCELLED" | "EXPIRED";
+
+export type CourseReleaseRequestRecord = {
+  id: string;
+  diningOrderId: string;
+  diningOrderNumber: string;
+  diningOrderCourseId: string;
+  courseName?: string | null;
+  courseStatus?: CourseStatus | null;
+  tableId: string;
+  tableNumber?: string | null;
+  branchId?: string | null;
+  status: CourseRequestStatus;
+  requestedAt: string;
+  handledBy?: string | null;
+  handledByName?: string | null;
+  handledByRole?: string | null;
+  handledAt?: string | null;
+  items: DiningItemRecord[];
+};
+
+export type DiningOrderRecord = {
+  id: string;
+  number: string;
+  tableId: string;
+  tableNumber: string;
+  branchId?: string | null;
+  status: "OPEN" | "CLOSED";
+  openedAt: string;
+  courses: DiningOrderCourseRecord[];
+  sentNow: DiningBatchRecord[];
+  nextCourseId?: string | null;
+  pendingRequest?: CourseReleaseRequestRecord | null;
+};
+
+export type ReleaseResultRecord = {
+  course: DiningOrderCourseRecord;
+  releasedOrders: number;
+  message: string;
+};
+
+export type PublicDiningCourseRecord = {
+  id: string;
+  courseId?: string | null;
+  courseName: string;
+  sequence: number;
+  status: CourseStatus;
+  releasedAt?: string | null;
+  items: { name: string; quantity: number; modifiers: string[]; notes?: string | null }[];
+};
+
+export type PublicDiningRecord = {
+  tableNumber: string;
+  courses: DiningCourseRecord[];
+  diningOrderId?: string | null;
+  mealCourses: PublicDiningCourseRecord[];
+  canRequestNextCourse: boolean;
+  nextCourseName?: string | null;
+  pendingRequest?: { id: string; courseName?: string | null; status: CourseRequestStatus; requestedAt: string } | null;
+};
+
+export type NextCourseRecord = {
+  outcome: "REQUESTED" | "ALREADY_PENDING" | "NO_PENDING_COURSE" | "ON_HOLD";
+  message: string;
+  requestId?: string | null;
+  courseName?: string | null;
+};
+
+// ---- Guest (table QR)
+
+export async function getPublicDining(tableToken: string): Promise<PublicDiningRecord> {
+  return apiRequest<PublicDiningRecord>(`/dining/public/tables/${encodeURIComponent(tableToken)}`);
+}
+
+export async function submitPublicDining(
+  tableToken: string,
+  payload: { items: DiningSubmitItem[]; notes?: string; guestName?: string; guestPhone?: string; sessionRef?: string },
+): Promise<PublicDiningRecord> {
+  return apiRequest<PublicDiningRecord>(`/dining/public/tables/${encodeURIComponent(tableToken)}/items`, { method: "POST", body: payload });
+}
+
+export async function requestNextCourse(tableToken: string, sessionRef?: string): Promise<NextCourseRecord> {
+  return apiRequest<NextCourseRecord>(`/dining/public/tables/${encodeURIComponent(tableToken)}/request-next-course`, {
+    method: "POST",
+    body: { sessionRef },
+  });
+}
+
+// ---- Staff
+
+export async function getDiningCourses(
+  session: StaffSession,
+  options: { includeInactive?: boolean; branchId?: string } = {},
+): Promise<DiningCourseRecord[]> {
+  const params = new URLSearchParams();
+  if (options.includeInactive) params.set("includeInactive", "true");
+  if (options.branchId) params.set("branchId", options.branchId);
+  const query = params.toString() ? `?${params.toString()}` : "";
+  return apiRequest<DiningCourseRecord[]>(`/dining/courses${query}`, { token: session.accessToken });
+}
+
+export async function createDiningCourse(session: StaffSession, payload: DiningCoursePayload): Promise<DiningCourseRecord> {
+  return apiRequest<DiningCourseRecord>("/dining/courses", { method: "POST", token: session.accessToken, body: payload });
+}
+
+export async function updateDiningCourse(session: StaffSession, id: string, payload: DiningCoursePayload): Promise<DiningCourseRecord> {
+  return apiRequest<DiningCourseRecord>(`/dining/courses/${id}`, { method: "PUT", token: session.accessToken, body: payload });
+}
+
+export async function setDiningCourseActive(session: StaffSession, id: string, active: boolean): Promise<DiningCourseRecord> {
+  return apiRequest<DiningCourseRecord>(`/dining/courses/${id}/status`, { method: "PATCH", token: session.accessToken, body: { active } });
+}
+
+export async function reorderDiningCourses(session: StaffSession, courseIds: string[]): Promise<DiningCourseRecord[]> {
+  return apiRequest<DiningCourseRecord[]>("/dining/courses/order", { method: "PUT", token: session.accessToken, body: { courseIds } });
+}
+
+export async function getOpenMeals(session: StaffSession): Promise<DiningOrderRecord[]> {
+  return apiRequest<DiningOrderRecord[]>("/dining/orders", { token: session.accessToken });
+}
+
+export async function submitDiningForTable(
+  session: StaffSession,
+  tableId: string,
+  payload: { items: DiningSubmitItem[]; notes?: string },
+): Promise<DiningOrderRecord> {
+  return apiRequest<DiningOrderRecord>(`/dining/tables/${tableId}/items`, { method: "POST", token: session.accessToken, body: payload });
+}
+
+export type CourseAction = "hold" | "resume" | "serve" | "cancel";
+
+export async function releaseDiningCourse(session: StaffSession, orderCourseId: string): Promise<ReleaseResultRecord> {
+  return apiRequest<ReleaseResultRecord>(`/dining/order-courses/${orderCourseId}/release`, { method: "POST", token: session.accessToken });
+}
+
+export async function changeDiningCourse(
+  session: StaffSession,
+  orderCourseId: string,
+  action: CourseAction,
+  reason?: string,
+): Promise<DiningOrderCourseRecord> {
+  return apiRequest<DiningOrderCourseRecord>(`/dining/order-courses/${orderCourseId}/${action}`, {
+    method: "POST",
+    token: session.accessToken,
+    body: action === "cancel" ? { reason } : undefined,
+  });
+}
+
+export async function getCourseRequests(session: StaffSession, pendingOnly = true): Promise<CourseReleaseRequestRecord[]> {
+  return apiRequest<CourseReleaseRequestRecord[]>(`/dining/course-release-requests${pendingOnly ? "/pending" : ""}`, {
+    token: session.accessToken,
+  });
+}
+
+export async function releaseCourseRequest(session: StaffSession, requestId: string): Promise<ReleaseResultRecord> {
+  return apiRequest<ReleaseResultRecord>(`/dining/course-release-requests/${requestId}/release`, {
+    method: "POST",
+    token: session.accessToken,
+  });
+}
+
+export async function dismissCourseRequest(session: StaffSession, requestId: string): Promise<CourseReleaseRequestRecord> {
+  return apiRequest<CourseReleaseRequestRecord>(`/dining/course-release-requests/${requestId}/dismiss`, {
+    method: "POST",
+    token: session.accessToken,
+  });
 }

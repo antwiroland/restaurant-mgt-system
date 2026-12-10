@@ -13,7 +13,8 @@ Payments use the Paystack stub. They are confirmed by sending the same
 signed `charge.success` webhook Paystack would send, signed with the
 local development secret (PAYSTACK_SECRET_KEY default).
 
-HR data (departments, employees, contracts, documents, branch assignments) is added by seed_hr.py.
+HR data (departments, employees, contracts, documents, scheduling, attendance, leave, timesheets,
+payroll, tip pools and recruitment) is added by seed_hr.py.
 
 Usage (backend started with scripts/dev/run-backend-local.sh):
   python scripts/dev/seed_local.py                    # http://localhost:8080
@@ -50,6 +51,7 @@ STAFF = [
     ("+233200000004", "Abena Asante", "CASHIER", None),
     ("+233200000005", "Kwame Darko", "RIDER", None),
     ("+233200000006", "Esi Appiah", "RIDER", None),
+    ("+233200000007", "Efua Nyarko", "HR", "efua.hr@example.test"),  # HR officer: HR module only, every branch
 ]
 CUSTOMERS = [
     ("+233240000001", "Efua Quaye"),
@@ -114,6 +116,11 @@ INGREDIENTS = [
     ("Black-eyed beans", "kg", 4, 20, 25),
     ("Garden eggs", "pcs", 15, 2, 90),
 ]
+# dish, modifier group, option, ingredient, extra quantity per portion (on top of the recipe)
+OPTION_RECIPES = [
+    ("Charcoal Chicken", "Portion", "Whole chicken", "Chicken", "1"),
+    ("Sobolo", "Size", "Large", "Hibiscus leaves", "0.01"),
+]
 RECIPES = {
     "Jollof & Grilled Tilapia": [("Rice", "0.25"), ("Tilapia", "1")],
     "Charcoal Chicken": [("Chicken", "1")],
@@ -165,11 +172,14 @@ class Api:
             return {"_error": err.code, "_detail": detail}
 
     def webhook_success(self, reference: str, amount: str):
-        payload = json.dumps({
-            "event": "charge.success",
-            "data": {"id": f"seed-{reference}", "reference": reference, "status": "success",
-                     "amount": int(round(float(amount) * 100)), "currency": "GHS"},
-        }, separators=(",", ":"))
+        self.webhook_event(reference, amount, "charge.success", "success")
+
+    def webhook_event(self, reference: str, amount: str, event: str, status: str, gateway_response: str | None = None):
+        data = {"id": f"seed-{event}-{reference}", "reference": reference, "status": status,
+                "amount": int(round(float(amount) * 100)), "currency": "GHS"}
+        if gateway_response:
+            data["gateway_response"] = gateway_response
+        payload = json.dumps({"event": event, "data": data}, separators=(",", ":"))
         signature = hmac.new(self.secret.encode(), payload.encode(), hashlib.sha512).hexdigest()
         self.call("POST", "/payments/webhook", raw=payload.encode(), headers={"X-Paystack-Signature": signature})
 
@@ -182,7 +192,28 @@ def find_h2_jar() -> str:
     return jars[-1]
 
 
+PG_PREFIX = "docker-postgres:"
+
+
+def database_target(pg_container: str | None, h2_path: str) -> str:
+    """Where direct SQL goes: PostgreSQL in a Docker container, or the local H2 file database."""
+    if pg_container:
+        return PG_PREFIX + pg_container
+    return f"jdbc:h2:file:{os.path.abspath(h2_path).replace(os.sep, '/')};MODE=PostgreSQL;AUTO_SERVER=TRUE"
+
+
 def h2_sql(db_url: str, sql: str) -> str:
+    """Runs SQL directly against the dev database (H2 shell, or psql inside the Postgres container)."""
+    if db_url.startswith(PG_PREFIX):
+        container = db_url[len(PG_PREFIX):]
+        out = subprocess.run(
+            ["docker", "exec", "-i", container, "psql", "-v", "ON_ERROR_STOP=1", "-q", "-U", os.environ.get("DB_USERNAME", "postgres"),
+             "-d", os.environ.get("DB_NAME", "restaurant_manager")],
+            input=sql + ";\n", capture_output=True, text=True,
+        )
+        if out.returncode != 0:
+            raise SystemExit("psql failed: " + (out.stderr or out.stdout)[:400])
+        return out.stdout
     out = subprocess.run(
         ["java", "-cp", find_h2_jar(), "org.h2.tools.Shell", "-url", db_url, "-user", "sa", "-password", "", "-sql", sql],
         capture_output=True, text=True,
@@ -230,6 +261,8 @@ def main():
     parser.add_argument("--base", default="http://localhost:8080")
     parser.add_argument("--log", default=os.path.join(ROOT, "backend", "target", "dev-backend.log"))
     parser.add_argument("--db", default=os.path.join(ROOT, "backend", "target", "dev-db", "rm"), help="H2 file path (without .mv.db)")
+    parser.add_argument("--pg", metavar="CONTAINER", nargs="?", const="restaurant_postgres",
+                        help="Use PostgreSQL in this Docker container (default restaurant_postgres) instead of H2")
     parser.add_argument("--secret", default=os.environ.get("PAYSTACK_SECRET_KEY", "test_paystack_secret"))
     parser.add_argument("--no-backdate", action="store_true")
     parser.add_argument("--reset", action="store_true",
@@ -238,9 +271,12 @@ def main():
 
     random.seed(7)
     api = Api(args.base, args.secret)
-    db_url = f"jdbc:h2:file:{args.db.replace(os.sep, '/')};MODE=PostgreSQL;AUTO_SERVER=TRUE"
+    db_url = database_target(args.pg, args.db)
     now = datetime.now(timezone.utc)
 
+    if args.reset and args.pg:
+        raise SystemExit("--reset is for H2 only. For PostgreSQL recreate the database: "
+                         "docker compose down postgres && docker volume rm restaurant-mgt-system_postgres_data")
     if args.reset:
         step("Resetting data (keeping user accounts)")
         listing = h2_sql(db_url, "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='PUBLIC'")
@@ -272,7 +308,8 @@ def main():
 
     users = {u["phone"]: u for u in api.call("GET", "/users", token=A)}
     for phone, _name, role, _email in STAFF[1:]:
-        api.call("PATCH", f"/users/{users[phone]['id']}/role", {"role": role, "branchId": osu["id"]}, A)
+        # an HR login without a branch is central HR; everyone else works at Osu
+        api.call("PATCH", f"/users/{users[phone]['id']}/role", {"role": role, "branchId": None if role == "HR" else osu["id"]}, A)
     api.call("POST", f"/users/{users[STAFF[1][0]]['id']}/pin", {"pin": "2468"}, A)
 
     tokens = {}
@@ -289,8 +326,9 @@ def main():
     step("Billing & tax")
     api.call("PUT", "/billing/settings", {"serviceChargePercent": 5, "serviceChargeDineInOnly": True,
                                            "pricesIncludeTax": False, "taxDeliveryFee": False, "tipsEnabled": True}, A)
-    for order_, (code, name, rate, compound) in enumerate([("NHIL", "NHIL", 2.5, False), ("GETF", "GETFund levy", 2.5, False), ("VAT", "VAT", 15, True)]):
-        api.call("POST", "/billing/taxes", {"code": code, "name": name, "rate": rate, "compound": compound, "displayOrder": order_, "active": True}, A)
+    for order_, (code, name, rate, compound) in enumerate([("NHIL", "NHIL", 2.5, False), ("GETFUND", "GETFund Levy", 2.5, False), ("VAT", "VAT", 15, True)]):
+        # ok=False: on PostgreSQL, Flyway already seeds these tax codes
+        api.call("POST", "/billing/taxes", {"code": code, "name": name, "rate": rate, "compound": compound, "displayOrder": order_, "active": True}, A, ok=False)
 
     # ---------------------------------------------------------------- menu
     step("Menu, modifiers")
@@ -311,12 +349,31 @@ def main():
 
     # ---------------------------------------------------------------- inventory
     step("Inventory & recipes")
+    # Stock is per branch: the opening stock is Osu's; East Legon gets its own (smaller) delivery.
     ingredients = {}
     for name, unit, low, cost, stock in INGREDIENTS:
-        ingredients[name] = api.call("POST", "/inventory/ingredients", {"name": name, "unit": unit, "lowStockThreshold": low, "costPerUnit": cost, "initialStock": stock, "active": True}, A)
+        ingredients[name] = api.call("POST", f"/inventory/ingredients?branchId={osu['id']}",
+                                     {"name": name, "unit": unit, "lowStockThreshold": low, "costPerUnit": cost, "initialStock": stock, "active": True}, A)
+    for name, unit, low, cost, stock in INGREDIENTS:
+        if name == "Palm oil":
+            continue  # East Legon does not stock palm oil: it is not tracked there
+        api.call("POST", f"/inventory/ingredients/{ingredients[name]['id']}/restock",
+                 {"quantity": round(stock / 2, 3), "unitCost": round(cost * 1.05, 2), "supplier": "Makola Market (test)",
+                  "note": "Opening delivery", "branchId": legon["id"]}, A)
     for dish, lines in RECIPES.items():
         api.call("PUT", f"/inventory/menu-items/{items[dish]['id']}/recipe",
                  [{"ingredientId": ingredients[i]["id"], "quantity": q} for i, q in lines], A)
+
+    # Options that use more than the base recipe.
+    def option_id(dish, group_name, option_name):
+        for g_index, (gname, *_rest, options) in enumerate(MODIFIERS[dish]):
+            if gname == group_name:
+                return modifier_groups[dish][g_index]["options"][[o for o, _p in options].index(option_name)]
+        raise KeyError((dish, group_name, option_name))
+
+    for dish, group_name, option_name, ingredient, quantity in OPTION_RECIPES:
+        api.call("PUT", f"/inventory/modifier-options/{option_id(dish, group_name, option_name)}/recipe",
+                 [{"ingredientId": ingredients[ingredient]["id"], "quantity": quantity}], A)
 
     # ---------------------------------------------------------------- tables, zones, promos
     step("Tables, delivery zones, promotions")
@@ -325,24 +382,17 @@ def main():
         api.call("POST", "/tables", {"number": n, "capacity": c, "zone": z, "branchId": legon["id"]}, A)
     zones = [api.call("POST", "/delivery/zones", {"name": n, "description": d, "branchId": osu["id"], "fee": f, "minOrderAmount": m, "estimatedMinutes": e, "active": True}, A)
              for n, d, f, m, e in [("Osu & Labone", "Within 3 km", 15, 50, 30), ("Airport & Cantonments", "3-8 km", 25, 80, 40), ("Spintex & Tema", "8-20 km", 40, 120, 60)]]
-    api.call("POST", "/promotions/codes", {"code": "WELCOME10", "description": "10% off your first order", "discountType": "PERCENTAGE", "discountValue": 10, "minOrderAmount": 0, "maxDiscount": 50, "usageLimit": 500, "active": True}, A)
-    api.call("POST", "/promotions/codes", {"code": "FEAST20", "description": "GHS 20 off orders over GHS 200", "discountType": "FLAT", "discountValue": 20, "minOrderAmount": 200, "active": True}, A)
-    api.call("POST", "/promotions/codes", {"code": "EXPIRED5", "description": "Expired test code", "discountType": "FLAT", "discountValue": 5, "minOrderAmount": 0, "expiryDate": iso(now - timedelta(days=3)), "active": True}, A)
+    # ok=False: on PostgreSQL, Flyway (V7) already seeds some promo codes
+    api.call("POST", "/promotions/codes", {"code": "WELCOME10", "description": "10% off your first order", "discountType": "PERCENTAGE", "discountValue": 10, "minOrderAmount": 0, "maxDiscount": 50, "usageLimit": 500, "active": True}, A, ok=False)
+    api.call("POST", "/promotions/codes", {"code": "FEAST20", "description": "GHS 20 off orders over GHS 200", "discountType": "FLAT", "discountValue": 20, "minOrderAmount": 200, "active": True}, A, ok=False)
+    api.call("POST", "/promotions/codes", {"code": "EXPIRED5", "description": "Expired test code", "discountType": "FLAT", "discountValue": 5, "minOrderAmount": 0, "expiryDate": iso(now - timedelta(days=3)), "active": True}, A, ok=False)
     api.call("POST", "/promotions/offers", {"name": "Kelewele 2 + 1", "description": "Buy two Kelewele, get one free", "menuItemId": items["Kelewele"]["id"], "buyQuantity": 2, "freeQuantity": 1, "active": True}, A)
 
     # ---------------------------------------------------------------- cash shift + schedule
-    step("Cash shifts & rota")
+    step("Cash shift and clock-ins")
     api.call("POST", "/shifts/open", {"openingCash": 300, "branchId": osu["id"], "notes": "Morning float"}, C1)
     base_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    rota = [("+233200000002", "Manager", 9, 18), ("+233200000003", "Cashier", 9, 17), ("+233200000004", "Cashier", 14, 22),
-            ("+233200000005", "Rider", 11, 20), ("+233200000006", "Rider", 16, 23)]
-    for day in range(0, 7):
-        for phone, position, start, end in rota:
-            if (day + len(phone)) % 6 == 0:
-                continue  # a day off now and then
-            api.call("POST", "/scheduling/shifts", {"userId": users[phone]["id"], "branchId": osu["id"],
-                                                    "startsAt": iso(base_day + timedelta(days=day, hours=start)),
-                                                    "endsAt": iso(base_day + timedelta(days=day, hours=end)), "position": position}, M)
+    # The week's rota is built by seed_hr.py through HR scheduling (staff need employee records, which it creates).
     for token in (C1, M):
         api.call("POST", "/timeclock/clock-in", {}, token, ok=False)
 
@@ -378,8 +428,26 @@ def main():
     def zone_min(zone):
         return float(zone.get("minOrderAmount") or 0)
 
+    # Cash needs an open shift (the drawer it goes into). Staff who take test-data cash without one of their own get
+    # a seed drawer, closed balanced before the extras run.
+    auto_shifts = {}
+
+    def ensure_shift(token):
+        if token in auto_shifts:
+            return
+        opened = api.call("POST", "/shifts/open", {"openingCash": 0, "notes": "Seed drawer for test-data cash sales"}, token, ok=False)
+        auto_shifts[token] = opened.get("id") if isinstance(opened, dict) and "_error" not in opened else None
+
+    def close_auto_shifts():
+        for token, shift_id in auto_shifts.items():
+            if shift_id:
+                expected = api.call("GET", f"/shifts/{shift_id}", token=token)["expectedCash"]
+                api.call("POST", f"/shifts/{shift_id}/close", {"closingCash": expected, "notes": "Seed drawer, balanced"}, token)
+
     def pay(order, token, method=None):
         method = method or random.choice(["MOBILE_MONEY", "MOBILE_MONEY", "CASH", "CARD"])
+        if method == "CASH":
+            ensure_shift(token)
         init = api.call("POST", "/payments/initiate", {"orderId": order["id"], "method": method, "momoPhone": "+233244000111",
                                                        "idempotencyKey": f"seed-{order['id']}"}, token)
         payment = api.call("GET", f"/payments/{init['paymentId']}", token=token)
@@ -387,7 +455,13 @@ def main():
 
     def advance(order_id, token, stops):
         for status in stops:
-            api.call("PATCH", f"/orders/{order_id}/status", {"status": status}, token)
+            body = {"status": status}
+            if status == "COMPLETED":
+                # Handing over a pickup needs the customer's pickup code, as at the real counter.
+                code = api.call("GET", f"/orders/{order_id}", None, token).get("pickupCode")
+                if code:
+                    body["pickupCode"] = code
+            api.call("PATCH", f"/orders/{order_id}/status", body, token)
 
     finished, counts = [], {"completed": 0, "active": 0, "cancelled": 0}
     # Historical orders (back-dated later): mostly completed.
@@ -398,6 +472,8 @@ def main():
         body = {"type": kind, "items": basket(minimum=zone_min(zone) if kind == "DELIVERY" else 0)}
         if kind == "DINE_IN":
             body["tableId"] = random.choice(tables)["id"]
+            if random.random() < 0.6:
+                body["tipAmount"] = random.choice([5, 10, 10, 15, 20, 30])  # shared later through HR tip pools
         if kind == "DELIVERY":
             body.update({"deliveryAddress": random.choice(["12 Oxford St, Osu", "4 Liberation Rd, Airport", "Spintex Rd, near Palace Mall"]),
                          "deliveryZoneId": zone["id"]})
@@ -517,9 +593,22 @@ def main():
         for chunk in range(0, len(statements), 40):
             h2_sql(db_url, ";".join(statements[chunk:chunk + 40]))
 
+    close_auto_shifts()
+
     # ---------------------------------------------------------------- HR
     from seed_hr import print_hr_summary, seed_hr
-    hr_summary = seed_hr(api, A, {"OSU": osu, "ELG": legon}, users, step=step)
+    hr_summary = seed_hr(api, A, {"OSU": osu, "ELG": legon}, users, step=step, db_url=db_url)
+
+    # ---------------------------------------------------------------- biometric attendance devices
+    from seed_devices import print_devices_summary, seed_devices
+    devices_summary = seed_devices(api, A, {"OSU": osu, "ELG": legon}, step=step)
+
+    # ---------------------------------------------------------------- everything else (financial, splits, photos…)
+    from seed_extras import print_extras_summary, seed_extras
+    extras_summary = seed_extras(api, {
+        "tokens": tokens, "customers": CUSTOMERS, "items": items, "tables": tables, "zones": zones, "osu": osu, "legon": legon,
+        "basket": basket, "pay": pay, "advance": advance, "h2_sql": h2_sql, "db_url": db_url, "road_order_id": road["id"], "iso": iso, "password": PASSWORD,
+    }, step=step)
 
     print("\nDone.")
     print(f"  Orders: {counts['completed']} finished (history), {counts['active']} live today, {counts['cancelled']} cancelled")
@@ -531,6 +620,8 @@ def main():
     print(f"  Promo codes: WELCOME10, FEAST20 (expired: EXPIRED5)   Open group session: {code}")
     print(f"  Guest QR link: /scan/{guest_table['qrToken']}")
     print_hr_summary(hr_summary)
+    print_devices_summary(devices_summary)
+    print_extras_summary(extras_summary)
 
 
 def step(label):

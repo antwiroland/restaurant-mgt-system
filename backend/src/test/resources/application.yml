@@ -1,6 +1,9 @@
 app:
   rate-limit:
     enabled: false
+  shifts:
+    # Most tests take cash without opening a shift; CashShiftIntegrationTest turns this on.
+    require-open-shift-for-cash: false
 
 media:
   local-dir: target/test-uploads
@@ -8,3 +11,8 @@ media:
 hr:
   documents:
     dir: target/test-hr-documents
+
+# Same as production (main application.yml): no session in the view, so lazy-loading bugs show up in tests.
+spring:
+  jpa:
+    open-in-view: false

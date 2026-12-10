@@ -1,5 +1,5 @@
 // Server-only module: imported exclusively from Server Components.
-import type { CategoryRecord, MenuItemRecord, MenuModifierGroupRecord, RestaurantProfileRecord, TablePublicStatusView } from "@/lib/apiClient";
+import type { CategoryRecord, MenuItemRecord, MenuModifierGroupRecord, PublicOfferRecord, RestaurantProfileRecord, TablePublicStatusView } from "@/lib/apiClient";
 import { brandFromProfile, type Brand } from "@/lib/brand";
 
 /**
@@ -50,12 +50,40 @@ export async function fetchPublicMenuItem(id: string) {
   return item ? { item, modifiers: modifiers ?? [] } : null;
 }
 
+/** Offers customers can see, with the dishes they involve. Empty when the backend is unreachable. */
+export async function fetchPublicOffers(): Promise<PublicOfferRecord[]> {
+  return (await getJson<PublicOfferRecord[]>("/promotions/offers/public")) ?? [];
+}
+
 export async function fetchPublicTables(): Promise<TablePublicStatusView[] | null> {
   return getJson<TablePublicStatusView[]>("/tables/public");
 }
 
 export async function fetchRestaurantProfile(): Promise<RestaurantProfileRecord | null> {
   return getJson<RestaurantProfileRecord>("/restaurant/profile");
+}
+
+export type PublicVacancy = {
+  id: string;
+  reference: string;
+  title: string;
+  branchName: string;
+  department: string | null;
+  employmentType: "FULL_TIME" | "PART_TIME" | "CASUAL" | "CONTRACT" | "TEMPORARY" | "INTERN" | "SEASONAL";
+  openings: number;
+  closingDate: string | null;
+  postedAt: string | null;
+  description: string | null;
+  requirements: string | null;
+};
+
+/** Open jobs for the careers page; null when the backend can't be reached. */
+export async function fetchCareers(): Promise<PublicVacancy[] | null> {
+  return getJson<PublicVacancy[]>("/careers");
+}
+
+export async function fetchCareer(id: string): Promise<PublicVacancy | null> {
+  return getJson<PublicVacancy>(`/careers/${encodeURIComponent(id)}`);
 }
 
 /** Restaurant identity for server components: the profile from the API, with env values as fallback. */

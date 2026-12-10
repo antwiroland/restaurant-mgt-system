@@ -12,6 +12,7 @@ import {
   cartTotal,
   lineKey,
   removeFromCart,
+  setLineCourse,
   setLineNotes,
   setQuantity,
   type CartLine,
@@ -20,12 +21,17 @@ import { useStaffSession } from "@/components/SessionProvider";
 import {
   createOrder,
   getBillingConfig,
+  getDiningCourses,
+  submitDiningForTable,
+  type DiningCourseRecord,
   getDeliveryZones,
   getMenuItemModifiers,
+  getMe,
   getMenuItems,
   getPayment,
   getTables,
   initiatePayment,
+  lookupOrder,
   quoteOrder,
   sendOrderToPrinter,
   verifyPayment,
@@ -39,6 +45,7 @@ import {
   type TableRecord,
 } from "@/lib/apiClient";
 import { formatMoney } from "@/lib/brand";
+import { SEND_NOW, effectiveCourseId, hasCourseLines, orderedCourses } from "@/features/dining/dining";
 import { StaffClockPanel } from "@/features/hr/attendance/StaffClockPanel";
 
 const ORDER_TYPES = [
@@ -86,6 +93,7 @@ export default function PosPage() {
   const [message, setMessage] = useState<{ tone: "info" | "success" | "danger"; text: string } | null>(null);
   const [orderFieldErrors, setOrderFieldErrors] = useState<{ cart?: string; tableId?: string; deliveryAddress?: string }>({});
   const [editingNote, setEditingNote] = useState<string | null>(null);
+  const [courses, setCourses] = useState<DiningCourseRecord[]>([]);
 
   const [quote, setQuote] = useState<OrderQuoteRecord | null>(null);
   const [quoteState, setQuoteState] = useState<"idle" | "loading" | "error">("idle");
@@ -120,8 +128,15 @@ export default function PosPage() {
   useEffect(() => {
     if (!session) return;
     authenticatedFetch(async (activeSession) => {
-      const [nextMenuItems, nextTables] = await Promise.all([getMenuItems(activeSession), getTables(activeSession)]);
-      setMenuItems(nextMenuItems.filter((item) => item.active && item.available));
+      const [nextMenuItems, nextTables, me] = await Promise.all([
+        getMenuItems(activeSession),
+        getTables(activeSession),
+        getMe(activeSession).catch(() => null),
+      ]);
+      // A dish sold out at this till's branch (an ingredient ran out here) is not offered, even if other branches have it.
+      const myBranch = me?.branchId ?? null;
+      setMenuItems(nextMenuItems.filter((item) =>
+        item.active && item.available && !(myBranch && (item.soldOutBranchIds ?? []).includes(myBranch))));
       setTables(nextTables);
       // Deep link from the floor plan: /pos?table=<id> preselects a dine-in table.
       const linkedTable = new URLSearchParams(window.location.search).get("table");
@@ -251,6 +266,57 @@ export default function PosPage() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
+  // Course dining: the courses a dine-in dish can be held for (none offered: everything goes now, as before).
+  useEffect(() => {
+    if (!session) return;
+    authenticatedFetch((activeSession) => getDiningCourses(activeSession))
+      .then((next) => setCourses(orderedCourses(next)))
+      .catch(() => setCourses([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per signed-in user
+  }, [session?.user.id]);
+
+  const beverageIds = useMemo(() => new Set(menuItems.filter((item) => item.beverage).map((item) => item.id)), [menuItems]);
+  const offerCourses = orderType === "DINE_IN" && courses.length > 0;
+  const usesCourses = offerCourses && hasCourseLines(cart.map((line) => ({ courseId: line.courseId, beverage: beverageIds.has(line.item.id) })));
+
+  /** Dine-in with dishes held for later courses: goes through course dining instead of a single order. */
+  async function submitCourses() {
+    if (promoCode.trim() || Number(tipAmount) > 0) {
+      setMessage({ tone: "danger", text: "Promo codes and tips can't be added to an order with courses. Remove them, or send everything now." });
+      return;
+    }
+    setSubmittingOrder(true);
+    setMessage(null);
+    setOrderFieldErrors({});
+    try {
+      const meal = await authenticatedFetch((activeSession) => submitDiningForTable(activeSession, tableId, {
+        notes: orderNotes.trim() || undefined,
+        items: cart.map((line) => ({
+          menuItemId: line.item.id,
+          quantity: line.quantity,
+          notes: line.notes?.trim() || undefined,
+          modifierOptionIds: line.item.modifierOptionIds?.length ? line.item.modifierOptionIds : undefined,
+          courseId: effectiveCourseId(line.courseId, beverageIds.has(line.item.id)),
+        })),
+      }));
+      setCart([]);
+      setOrderNotes("");
+      setShowExtras(false);
+      setTables((current) => current.map((table) => (table.id === tableId ? { ...table, status: "OCCUPIED" } : table)));
+      setTableId("");
+      void authenticatedFetch((activeSession) => getTables(activeSession)).then(setTables).catch(() => undefined);
+      const held = meal.courses.filter((course) => course.status === "PENDING" || course.status === "ON_HOLD").map((course) => course.courseName);
+      setMessage({
+        tone: "success",
+        text: `Table ${meal.tableNumber}: anything for now is on its way to the kitchen.${held.length > 0 ? ` ${held.join(", ")} will wait until released from Courses.` : ""} The table pays from its bill.`,
+      });
+    } catch (err) {
+      setMessage({ tone: "danger", text: err instanceof Error ? err.message : "Could not send the order" });
+    } finally {
+      setSubmittingOrder(false);
+    }
+  }
+
   /* ---------------------------- Submit ---------------------------- */
   async function handleCreateOrder() {
     if (!session) return;
@@ -264,6 +330,10 @@ export default function PosPage() {
 
     if (Object.keys(nextFieldErrors).length > 0) {
       setOrderFieldErrors(nextFieldErrors);
+      return;
+    }
+    if (usesCourses) {
+      await submitCourses();
       return;
     }
 
@@ -284,15 +354,21 @@ export default function PosPage() {
       setShowExtras(false);
       setDeliveryAddress("");
       setDeliveryZoneId("");
-      if (orderType !== "DINE_IN") setTableId("");
+      if (created.tableId) {
+        // The table now has an open order: stop offering it for a new dine-in order.
+        const occupiedId = created.tableId;
+        setTables((current) => current.map((table) => (table.id === occupiedId ? { ...table, status: "OCCUPIED" } : table)));
+      }
+      setTableId("");
+      void authenticatedFetch((activeSession) => getTables(activeSession)).then(setTables).catch(() => undefined);
       const discount = Number(created.discountTotal ?? 0);
-      setMessage({
-        tone: "success",
-        text:
-          discount > 0
-            ? `Order #${created.id.slice(0, 8).toUpperCase()} sent to the kitchen with ${formatMoney(discount)} off.`
-            : `Order #${created.id.slice(0, 8).toUpperCase()} sent to the kitchen.`,
-      });
+      const number = `Order #${created.id.slice(0, 8).toUpperCase()}`;
+      const off = discount > 0 ? ` with ${formatMoney(discount)} off` : "";
+      setMessage(
+        created.type === "PICKUP"
+          ? { tone: "info", text: `${number} created${off}. Take payment to send it to the kitchen. Unpaid pickup orders are cancelled after 30 minutes.` }
+          : { tone: "success", text: `${number} sent to the kitchen${off}.` },
+      );
       setStage("payment");
     } catch (err) {
       setMessage({ tone: "danger", text: err instanceof Error ? err.message : "Could not create order" });
@@ -304,7 +380,7 @@ export default function PosPage() {
   async function handleInitiatePayment() {
     if (!session) return;
     const nextFieldErrors: { createdOrderId?: string; momoPhone?: string } = {};
-    if (!createdOrderId.trim()) nextFieldErrors.createdOrderId = "Order ID is required";
+    if (!createdOrderId.trim()) nextFieldErrors.createdOrderId = "Enter the order number";
     const cash = paymentMethod === "CASH";
     // Cash is recorded at the counter; MoMo and card go through the provider and need the payer's phone.
     if (!cash && !momoPhone.trim()) nextFieldErrors.momoPhone = paymentMethod === "MOBILE_MONEY" ? "Enter the customer's MoMo number" : "Enter the customer's phone number";
@@ -321,13 +397,25 @@ export default function PosPage() {
     setMessage(null);
     setPaymentFieldErrors({});
     try {
+      // "Pay existing": staff type the number on the ticket (e.g. 7D63D7F5); resolve it to the order first.
+      let target = createdOrder;
+      if (!target || target.id !== createdOrderId.trim()) {
+        target = await authenticatedFetch((activeSession) => lookupOrder(activeSession, createdOrderId));
+        setCreatedOrder(target);
+        setCreatedOrderId(target.id);
+        if (tenderedAmount !== undefined && tenderedAmount < Number(target.total)) {
+          setPaymentFieldErrors({ momoPhone: `Amount received is less than ${formatMoney(target.total)}` });
+          return;
+        }
+      }
+      const orderId = target.id;
       const initiated = await authenticatedFetch((activeSession) =>
         initiatePayment(activeSession, {
-          orderId: createdOrderId.trim(),
+          orderId,
           method: paymentMethod,
           momoPhone: cash ? undefined : momoPhone.trim(),
           amountTendered: tenderedAmount,
-          idempotencyKey: `pos-${createdOrderId}-${Date.now()}`,
+          idempotencyKey: `pos-${orderId}-${Date.now()}`,
         }),
       );
       setChangeDue(initiated.changeDue == null ? null : Number(initiated.changeDue));
@@ -570,27 +658,37 @@ export default function PosPage() {
                     <p className="text-sm text-ink-soft">No tables set up yet.</p>
                   ) : (
                     <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Table" aria-describedby={orderFieldErrors.tableId ? "pos-table-error" : undefined}>
-                      {dineInTables.map((table) => (
-                        <button
-                          key={table.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={tableId === table.id}
-                          aria-label={`Table ${table.number}, ${table.status.toLowerCase()}`}
-                          title={`${table.zone} · ${table.capacity} seats · ${table.status.toLowerCase()}`}
-                          onClick={() => {
-                            setTableId(table.id);
-                            setOrderFieldErrors((errors) => ({ ...errors, tableId: undefined }));
-                          }}
-                          className={`relative grid h-12 place-items-center rounded-lg border font-display text-base font-bold transition-[box-shadow] ${TABLE_TONE[table.status]} ${
-                            tableId === table.id ? "ring-2 ring-espresso ring-offset-1" : ""
-                          }`}
-                        >
-                          {table.number}
-                        </button>
-                      ))}
+                      {dineInTables.map((table) => {
+                        // Only free tables can take a new order. A table opened from the floor plan
+                        // (/pos?table=...) stays selected so staff can add a round to it.
+                        const unavailable = table.status !== "AVAILABLE" && tableId !== table.id;
+                        return (
+                          <button
+                            key={table.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={tableId === table.id}
+                            aria-disabled={unavailable || undefined}
+                            disabled={unavailable}
+                            aria-label={`Table ${table.number}, ${table.status.toLowerCase()}`}
+                            title={`${table.zone} · ${table.capacity} seats · ${table.status.toLowerCase()}`}
+                            onClick={() => {
+                              setTableId(table.id);
+                              setOrderFieldErrors((errors) => ({ ...errors, tableId: undefined }));
+                            }}
+                            className={`relative grid h-12 place-items-center rounded-lg border font-display text-base font-bold transition-[box-shadow] ${TABLE_TONE[table.status]} ${
+                              tableId === table.id ? "ring-2 ring-espresso ring-offset-1" : ""
+                            } ${unavailable ? "cursor-not-allowed opacity-45" : ""}`}
+                          >
+                            {table.number}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
+                  {dineInTables.length > 0 && !dineInTables.some((table) => table.status === "AVAILABLE" || table.id === tableId) ? (
+                    <p className="mt-1.5 text-xs text-ink-soft">Every table is taken. Open a table from the floor plan to add to its order.</p>
+                  ) : null}
                   {orderFieldErrors.tableId ? <span id="pos-table-error" className="field-error mt-1.5 block" role="alert">{orderFieldErrors.tableId}</span> : null}
                 </fieldset>
               ) : null}
@@ -646,6 +744,17 @@ export default function PosPage() {
                               <p className="font-semibold leading-snug text-ink">{line.item.name}</p>
                               {line.item.modifierLabel ? <p className="text-xs text-ink-soft">{line.item.modifierLabel}</p> : null}
                               <p className="text-xs text-ink-muted">{formatMoney(line.item.price)} each</p>
+                              {offerCourses && !beverageIds.has(line.item.id) ? (
+                                <select
+                                  className="select mt-1 h-8 min-h-0 w-auto py-0 text-xs"
+                                  value={line.courseId ?? SEND_NOW}
+                                  onChange={(event) => setCart((c) => setLineCourse(c, key, event.target.value))}
+                                  aria-label={`When to serve ${line.item.name}`}
+                                >
+                                  <option value={SEND_NOW}>Send now</option>
+                                  {courses.map((course) => <option key={course.id} value={course.id}>Hold for {course.name.toLowerCase()}</option>)}
+                                </select>
+                              ) : null}
                             </div>
                             <p className="money shrink-0 text-ink">{formatMoney(line.item.price * line.quantity)}</p>
                           </div>
@@ -714,6 +823,38 @@ export default function PosPage() {
                   <Row key={tax.code} label={`${tax.name}${quote.taxInclusive ? " (incl.)" : ""}`} value={formatMoney(tax.amount)} muted={quote.taxInclusive} />
                 ))}
               </dl>
+              {quote?.offerHints && quote.offerHints.length > 0 ? (
+                <ul className="mt-2 grid gap-1.5" aria-label="Deals to offer the customer">
+                  {quote.offerHints.map((hint) => {
+                    // More of a line already on the ticket keeps its options; otherwise add the dish (opens its options).
+                    const existing = cart.find((line) => line.item.id === hint.menuItemId);
+                    const menuItem = menuItems.find((item) => item.id === hint.menuItemId);
+                    return (
+                      <li key={`${hint.offerId}-${hint.menuItemId}`} className="flex items-center justify-between gap-2 rounded-lg border border-brand/30 bg-brand-subtle px-2.5 py-2">
+                        <span className="flex items-start gap-1.5 text-xs font-semibold text-ink">
+                          <Icon name="tag" size={14} className="mt-0.5 shrink-0 text-brand" />
+                          {hint.message}
+                        </span>
+                        {existing || (menuItem && menuItem.available) ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm shrink-0"
+                            onClick={() => {
+                              if (existing) {
+                                setCart((current) => addToCart(current, existing.item, hint.quantity));
+                              } else if (menuItem) {
+                                void addItem(menuItem);
+                              }
+                            }}
+                          >
+                            Add
+                          </button>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
               {promoCode && quote && !quote.promoCode ? <p className="mt-1 text-xs text-warning-on">Promo code not applied — check it&apos;s valid for this order.</p> : null}
               {quoteState === "error" ? <p className="mt-1 text-xs text-ink-muted">Live pricing unavailable — final total is confirmed when the order is placed.</p> : null}
 
@@ -725,7 +866,7 @@ export default function PosPage() {
               >
                 <span className="flex items-center gap-2">
                   {submittingOrder ? <Spinner className="text-current" /> : <Icon name="chef" size={20} />}
-                  {submittingOrder ? "Sending…" : "Send to kitchen"}
+                  {submittingOrder ? "Sending…" : usesCourses ? "Send & hold courses" : "Send to kitchen"}
                 </span>
                 <span className="money flex items-center gap-2">
                   {quoteState === "loading" ? <Spinner size={14} className="opacity-70" /> : null}
@@ -749,12 +890,12 @@ export default function PosPage() {
                 </div>
               ) : (
                 <label className="field">
-                  <span className="field-label">Order ID</span>
+                  <span className="field-label">Order number</span>
                   <input
-                    className="input font-mono"
+                    className="input font-mono uppercase"
                     value={createdOrderId}
                     onChange={(event) => setCreatedOrderId(event.target.value)}
-                    placeholder="Paste the order ID to charge"
+                    placeholder="e.g. 7D63D7F5 (on the ticket)"
                     aria-invalid={paymentFieldErrors.createdOrderId ? true : undefined}
                     aria-describedby={paymentFieldErrors.createdOrderId ? "pos-order-id-error" : undefined}
                   />

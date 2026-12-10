@@ -15,6 +15,7 @@ import com.restaurantmanager.core.menu.MenuItemEntity;
 import com.restaurantmanager.core.menu.MenuItemRepository;
 import com.restaurantmanager.core.menu.ModifierSelectionType;
 import com.restaurantmanager.core.order.dto.GroupAddItemsRequest;
+import com.restaurantmanager.core.order.dto.GroupUpdateItemRequest;
 import com.restaurantmanager.core.order.dto.GroupCartItemResponse;
 import com.restaurantmanager.core.order.dto.GroupCreateSessionRequest;
 import com.restaurantmanager.core.order.dto.GroupFinalizeRequest;
@@ -42,6 +43,7 @@ import com.restaurantmanager.core.security.JwtService;
 import com.restaurantmanager.core.security.UserPrincipal;
 import com.restaurantmanager.core.table.RestaurantTableEntity;
 import com.restaurantmanager.core.table.RestaurantTableRepository;
+import com.restaurantmanager.core.table.TableRealtimePublisher;
 import com.restaurantmanager.core.table.TableStatus;
 import com.restaurantmanager.core.table.qr.TableSessionService;
 import com.restaurantmanager.core.delivery.DeliveryService;
@@ -49,6 +51,7 @@ import com.restaurantmanager.core.user.UserEntity;
 import com.restaurantmanager.core.user.UserRepository;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -62,14 +65,17 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class OrderService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OrderService.class);
     private static final Instant MIN_FILTER_INSTANT = Instant.EPOCH;
     private static final Instant MAX_FILTER_INSTANT = Instant.parse("9999-12-31T23:59:59Z");
 
@@ -92,10 +98,15 @@ public class OrderService {
     private final OrderPricingService pricingService;
     private OrderTrackingService trackingService;
     private final TableSessionService tableSessionService;
+    private final com.restaurantmanager.core.table.TableSittingService tableSitting;
     private final DeliveryService deliveryService;
     private final com.restaurantmanager.core.inventory.InventoryService inventoryService;
     private final OrderBranchResolver branchResolver;
+    private final CacheManager cacheManager;
+    private final TableRealtimePublisher tableRealtimePublisher;
     private final com.restaurantmanager.core.notification.push.PushNotificationService pushNotifications;
+    private final com.restaurantmanager.core.reservation.ReservationTableHolds reservationTableHolds;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     public OrderService(OrderRepository orderRepository,
                         OrderItemRepository orderItemRepository,
@@ -113,11 +124,19 @@ public class OrderService {
                         PaymentRepository paymentRepository,
                         WhatsAppService whatsAppService,
                         OrderPricingService pricingService,
-                        TableSessionService tableSessionService,
+                        TableSessionService tableSessionService, com.restaurantmanager.core.table.TableSittingService tableSitting,
                         DeliveryService deliveryService,
                         com.restaurantmanager.core.inventory.InventoryService inventoryService,
                         OrderBranchResolver branchResolver,
-            com.restaurantmanager.core.notification.push.PushNotificationService pushNotifications) {
+            com.restaurantmanager.core.notification.push.PushNotificationService pushNotifications,
+                        CacheManager cacheManager,
+                        TableRealtimePublisher tableRealtimePublisher,
+                        com.restaurantmanager.core.reservation.ReservationTableHolds reservationTableHolds,
+                        org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
+        this.reservationTableHolds = reservationTableHolds;
+        this.cacheManager = cacheManager;
+        this.tableRealtimePublisher = tableRealtimePublisher;
         this.pushNotifications = pushNotifications;
         this.branchResolver = branchResolver;
         this.orderRepository = orderRepository;
@@ -137,6 +156,7 @@ public class OrderService {
         this.whatsAppService = whatsAppService;
         this.pricingService = pricingService;
         this.tableSessionService = tableSessionService;
+        this.tableSitting = tableSitting;
         this.deliveryService = deliveryService;
         this.inventoryService = inventoryService;
     }
@@ -154,7 +174,19 @@ public class OrderService {
     /** {@code clientChannel} is the customer app's {@link OrderChannel#HEADER} value; see {@link OrderChannel#resolve}. */
     @Transactional
     public OrderResponse createOrder(OrderCreateRequest request, UserPrincipal principal, String clientChannel) {
-        return createOrderInternal(request, principal, null, OrderChannel.resolve(principal, clientChannel));
+        return createOrderInternal(request, principal, null, null, null, null, OrderChannel.resolve(principal, clientChannel));
+    }
+        
+    /**
+     * Course dining: places one batch of a meal (one course at one station, or dishes sent straight away) through the
+     * normal order path, so pricing, stock, taxes, the table's bill and the kitchen work exactly as for any order.
+     * A held batch is created in {@link OrderStatus#HELD} and only reaches the kitchen when its course is released.
+     */
+    @Transactional
+    public OrderResponse createDiningOrder(OrderCreateRequest request, UserPrincipal principal, String guestName,
+                                           String guestPhone, DiningPlacement placement) {
+        return createOrderInternal(request, principal, null, blankToNull(guestName), normalizePhone(guestPhone), placement,
+                OrderChannel.resolve(principal, null));
     }
 
     @Transactional
@@ -172,7 +204,18 @@ public class OrderService {
                 request.promoCode(),
                 null
         );
-        return createOrderInternal(internalRequest, null, null, OrderChannel.QR);
+        return createOrderInternal(internalRequest, null, null, blankToNull(request.guestName()), normalizePhone(request.guestPhone()), null,
+                OrderChannel.QR);
+    }
+
+    /** Digits with an optional leading +, so staff can dial it and MoMo accepts it. */
+    private static String normalizePhone(String phone) {
+        if (phone == null || phone.isBlank()) {
+            return null;
+        }
+        String trimmed = phone.trim();
+        String digits = trimmed.replaceAll("[^0-9]", "");
+        return trimmed.startsWith("+") ? "+" + digits : digits;
     }
 
     @Transactional(readOnly = true)
@@ -187,6 +230,27 @@ public class OrderService {
         org.springframework.data.domain.Page<OrderEntity> page =
                 orderRepository.findVisibleOrdersPage(customerId, branchId, status, type, fromInstant, toInstant, pageable);
         return new Pagination.PagedResult<>(toResponses(page.getContent()), page.getTotalElements());
+    }
+
+    /** An order by its full id or the short number staff see (at least 6 of the id's leading characters). */
+    @Transactional(readOnly = true)
+    public OrderResponse lookupByNumber(String number, UserPrincipal principal) {
+        String cleaned = number == null ? "" : number.trim().replaceFirst("^#", "").toLowerCase(java.util.Locale.ROOT);
+        if (cleaned.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+            return getOrder(UUID.fromString(cleaned), principal);
+        }
+        if (!cleaned.matches("[0-9a-f]{6,8}")) {
+            throw new ApiException(400, "Enter the order number, e.g. 7D63D7F5");
+        }
+        List<OrderEntity> matches = orderRepository.findByIdPrefix(cleaned + "%", PageRequest.of(0, 2));
+        if (matches.isEmpty()) {
+            throw new ApiException(404, "No order with number " + cleaned.toUpperCase(java.util.Locale.ROOT));
+        }
+        if (matches.size() > 1) {
+            throw new ApiException(409, "More than one order starts with " + cleaned.toUpperCase(java.util.Locale.ROOT) + "; enter all 8 characters");
+        }
+        assertOrderAccess(matches.get(0), principal);
+        return toResponse(matches.get(0));
     }
 
     @Transactional(readOnly = true)
@@ -209,6 +273,9 @@ public class OrderService {
         OrderEntity order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ApiException(404, "Order not found"));
         assertOrderAccess(order, principal);
+        if (order.getStatus() == OrderStatus.HELD) {
+            throw new ApiException(409, "This course has not been released to the kitchen yet");
+        }
         if (order.getStatus() == OrderStatus.PENDING) {
             throw new ApiException(409, "Accept the order before marking items ready");
         }
@@ -246,10 +313,23 @@ public class OrderService {
         if (!isValidTransition(order.getStatus(), request.status(), order.getType())) {
             throw new ApiException(400, "Invalid status transition");
         }
+        if (order.getType() == OrderType.PICKUP && order.getStatus() == OrderStatus.PENDING
+                && request.status() == OrderStatus.CONFIRMED && !isFullyPaid(order)) {
+            throw new ApiException(409, "Pickup orders go to the kitchen once they are paid");
+        }
+        if (order.getType() == OrderType.PICKUP && order.getStatus() == OrderStatus.READY
+                && request.status() == OrderStatus.COMPLETED) {
+            assertPickupCodeForHandover(order, request.pickupCode(), principal);
+        }
         OrderStatus previous = order.getStatus();
         order.setStatus(request.status());
+        if (request.status() == OrderStatus.COMPLETED && order.getType() == OrderType.DINE_IN && order.getServedAt() == null) {
+            order.setServedAt(Instant.now());
+        }
         OrderEntity saved = orderRepository.save(order);
+        endSittingIfFinished(saved);
         realtimePublisher.publishOrderStatusChanged(saved.getId(), previous, saved.getStatus(), tableToken(saved));
+        events.publishEvent(new OrderStatusChangedEvent(saved.getId(), previous, saved.getStatus()));
         notifyReadyForPickup(saved, previous);
         pushNotifications.orderStatusChanged(saved, saved.getStatus());
         return toResponse(saved);
@@ -269,7 +349,8 @@ public class OrderService {
         if (order.getStatus() == OrderStatus.CANCELLED) {
             return new CancelResult(false, toResponse(order));
         }
-        if (order.getStatus() != OrderStatus.PENDING) {
+        // A held course has not reached the kitchen: like a new order, it can be cancelled without a manager.
+        if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.HELD) {
             validateOverrideToken(request == null ? null : request.overrideToken(), OverrideActionType.VOID);
         }
 
@@ -281,11 +362,44 @@ public class OrderService {
         }
         inventoryService.restoreForOrder(order, previous);
         OrderEntity saved = orderRepository.save(order);
+        endSittingIfFinished(saved);
         realtimePublisher.publishOrderStatusChanged(saved.getId(), previous, saved.getStatus(), tableToken(saved));
+        events.publishEvent(new OrderStatusChangedEvent(saved.getId(), previous, saved.getStatus()));
         pushNotifications.orderStatusChanged(saved, OrderStatus.CANCELLED);
 
-        boolean returnBody = previous != OrderStatus.PENDING;
+        boolean returnBody = previous != OrderStatus.PENDING && previous != OrderStatus.HELD;
         return new CancelResult(returnBody, toResponse(saved));
+    }
+
+    /**
+     * Pickup is paid before it goes to the kitchen. An unpaid pickup order that is not paid within the window (and has
+     * no payment waiting for approval) is cancelled, so its stock and any promo code are released.
+     */
+    @Transactional
+    public int expireUnpaidPickups(int olderThanMinutes) {
+        Instant cutoff = Instant.now().minus(Math.max(1, olderThanMinutes), java.time.temporal.ChronoUnit.MINUTES);
+        int expired = 0;
+        for (OrderEntity order : orderRepository.findByTypeAndStatusAndCreatedAtBefore(OrderType.PICKUP, OrderStatus.PENDING, cutoff)) {
+            boolean paymentStarted = !paymentRepository.findByOrderIdAndStatusIn(order.getId(),
+                    List.of(PaymentStatus.INITIATED, PaymentStatus.PENDING, PaymentStatus.SUCCESS)).isEmpty();
+            if (paymentStarted) {
+                continue;
+            }
+            order.setStatus(OrderStatus.CANCELLED);
+            order.setCancelReason("Not paid within " + olderThanMinutes + " minutes");
+            pricingService.releaseDiscounts(order);
+            inventoryService.restoreForOrder(order, OrderStatus.PENDING);
+            OrderEntity saved = orderRepository.save(order);
+            realtimePublisher.publishOrderStatusChanged(saved.getId(), OrderStatus.PENDING, OrderStatus.CANCELLED, null);
+            pushNotifications.orderStatusChanged(saved, OrderStatus.CANCELLED);
+            expired++;
+        }
+        return expired;
+    }
+
+    private boolean isFullyPaid(OrderEntity order) {
+        BigDecimal paid = paymentTotalsByOrderIds(List.of(order.getId())).getOrDefault(order.getId(), BigDecimal.ZERO);
+        return paid.compareTo(order.getTotal()) >= 0;
     }
 
     /** Adds or changes the tip before the order is paid. */
@@ -334,28 +448,67 @@ public class OrderService {
         if (request.type() == OrderType.DELIVERY) {
             deliveryService.applyZone(draft, request.deliveryZoneId());
         }
+        draft.setBranch(quoteBranch(request, principal, draft.getDeliveryZoneId()));
         if (request.tipAmount() != null && request.tipAmount().signum() > 0) {
             pricingService.setTip(draft, request.tipAmount(), null);
         }
-        var breakdown = pricingService.quote(draft, items, request.promoCode(), request.loyaltyPointsToRedeem());
+        OrderPricingService.Quote quote = pricingService.quote(draft, items, request.promoCode(), request.loyaltyPointsToRedeem());
         return new OrderQuoteResponse(draft.getSubtotal(), draft.getOfferDiscount(), draft.getPromoCode(), draft.getPromoDiscount(),
                 draft.getLoyaltyPointsRedeemed(), draft.getLoyaltyDiscount(), draft.getDeliveryFee(), draft.getServiceCharge(),
-                draft.getTaxTotal(), draft.isTaxInclusive(), breakdown.taxLines(), draft.getTipAmount(), draft.totalDiscount(),
-                draft.getTotal());
+                draft.getTaxTotal(), draft.isTaxInclusive(), quote.breakdown().taxLines(), draft.getTipAmount(), draft.totalDiscount(),
+                draft.getTotal(), quote.appliedOffers(), quote.offerHints());
+    }
+
+    /** The branch the order would get (as at order creation), so branch-only offers are quoted correctly. */
+    private com.restaurantmanager.core.branch.BranchEntity quoteBranch(OrderCreateRequest request, UserPrincipal principal, UUID deliveryZoneId) {
+        if (request.type() == OrderType.DINE_IN) {
+            Optional<RestaurantTableEntity> table = request.tableId() != null
+                    ? tableRepository.findById(request.tableId())
+                    : request.tableToken() == null || request.tableToken().isBlank()
+                            ? Optional.empty()
+                            : tableRepository.findByQrToken(request.tableToken().trim());
+            if (table.isPresent()) {
+                return table.get().getBranch();
+            }
+        } else if (principal != null && principal.role() != Role.CUSTOMER) {
+            var staffBranch = userRepository.findById(principal.userId()).map(UserEntity::getBranch).orElse(null);
+            if (staffBranch != null) {
+                return staffBranch;
+            }
+        }
+        return branchResolver.resolve(request.branchId(), deliveryZoneId).orElse(null);
     }
 
     public record OrderQuoteResponse(BigDecimal subtotal, BigDecimal offerDiscount, String promoCode, BigDecimal promoDiscount,
                                      int loyaltyPointsRedeemed, BigDecimal loyaltyDiscount, BigDecimal deliveryFee,
                                      BigDecimal serviceCharge, BigDecimal taxTotal, boolean taxInclusive,
                                      List<com.restaurantmanager.core.billing.BillingService.TaxLine> taxLines,
-                                     BigDecimal tipAmount, BigDecimal discountTotal, BigDecimal total) {
+                                     BigDecimal tipAmount, BigDecimal discountTotal, BigDecimal total,
+                                     List<com.restaurantmanager.core.promotion.OfferEngine.AppliedOffer> appliedOffers,
+                                     List<com.restaurantmanager.core.promotion.OfferEngine.Hint> offerHints) {
     }
 
+    /**
+     * Finds a pickup order from what the customer shows or says: the pickup code (PK123456) or the order number on
+     * the receipt and the order board (AC724F02, with or without "#", any case).
+     */
     @Transactional(readOnly = true)
-    public OrderResponse findByPickupCode(String pickupCode) {
-        OrderEntity order = orderRepository.findByPickupCode(pickupCode)
-                .orElseThrow(() -> new ApiException(404, "Pickup code not found"));
-        return toResponses(List.of(order)).get(0);
+    public OrderResponse findByPickupCode(String input, UserPrincipal principal) {
+        String cleaned = input == null ? "" : input.trim().replaceFirst("^#", "");
+        if (cleaned.toUpperCase(java.util.Locale.ROOT).matches("PK\\d{6}")) {
+            OrderEntity order = orderRepository.findByPickupCode(cleaned.toUpperCase(java.util.Locale.ROOT))
+                    .orElseThrow(() -> new ApiException(404, "Pickup code not found"));
+            return toResponses(List.of(order)).get(0);
+        }
+        if (!cleaned.toLowerCase(java.util.Locale.ROOT).matches("[0-9a-f]{6,8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+            throw new ApiException(400, "Enter the pickup code (PK123456) or the order number (e.g. 7D63D7F5)");
+        }
+        OrderResponse order = lookupByNumber(cleaned, principal);
+        if (order.type() != OrderType.PICKUP) {
+            throw new ApiException(409, "Order " + orderNumber(order.id()) + " is a "
+                    + (order.type() == OrderType.DELIVERY ? "delivery" : "dine-in") + " order, not a pickup");
+        }
+        return order;
     }
 
     @Transactional
@@ -367,8 +520,14 @@ public class OrderService {
         if (tableHasOutstandingBalance(tableId)) {
             throw new ApiException(409, "Table has outstanding balance. Settle bills or reverse table");
         }
+        boolean heldCourses = tableSitting.visibleToGuests(table, orderRepository.findByTableIdOrderByCreatedAtAsc(tableId)).stream()
+                .anyMatch(order -> order.getStatus() == OrderStatus.HELD);
+        if (heldCourses) {
+            throw new ApiException(409, "This table still has courses waiting to be released. Release or cancel them first");
+        }
         table.setStatus(TableStatus.AVAILABLE);
         tableRepository.save(table);
+        tableSitting.endSitting(table);
         tableSessionService.closeAll(tableId);
     }
 
@@ -397,10 +556,12 @@ public class OrderService {
             inventoryService.restoreForOrder(order, previous);
             OrderEntity savedOrder = orderRepository.save(order);
             realtimePublisher.publishOrderStatusChanged(savedOrder.getId(), previous, savedOrder.getStatus(), tableToken(savedOrder));
+            events.publishEvent(new OrderStatusChangedEvent(savedOrder.getId(), previous, savedOrder.getStatus()));
         }
 
         table.setStatus(TableStatus.AVAILABLE);
         tableRepository.save(table);
+        tableSitting.endSitting(table);
         tableSessionService.closeAll(tableId);
     }
 
@@ -416,30 +577,52 @@ public class OrderService {
     public TableBillResponse tableBillByTableToken(String tableToken) {
         RestaurantTableEntity table = tableRepository.findByQrToken(tableToken)
                 .orElseThrow(() -> new ApiException(404, "Table token not found"));
-        return toTableBillResponse(table, orderRepository.findByTable_QrTokenOrderByCreatedAtAsc(tableToken));
+        // Guests only see the current sitting: never what the previous party at this table ordered or paid.
+        return toTableBillResponse(table, tableSitting.visibleToGuests(table, orderRepository.findByTable_QrTokenOrderByCreatedAtAsc(tableToken)));
     }
 
     @Transactional(readOnly = true)
     public List<OrderPublicStatusView> listPublicOrders() {
-        return orderRepository.findActiveForPublicDisplay(List.of(OrderStatus.COMPLETED, OrderStatus.CANCELLED))
+        // Order board: pickup and delivery orders the kitchen has accepted, until they leave the counter. A pickup
+        // leaves when it is collected (COMPLETED), a delivery when the rider takes it (OUT_FOR_DELIVERY). Unpaid
+        // pickups are not the kitchen's yet (still PENDING), so they are not shown; dine-in guests are at their table.
+        Set<OrderStatus> shown = EnumSet.of(OrderStatus.CONFIRMED, OrderStatus.PREPARING, OrderStatus.READY);
+        Set<OrderType> types = EnumSet.of(OrderType.PICKUP, OrderType.DELIVERY);
+        return orderRepository.findActiveForPublicDisplay(List.of(OrderStatus.COMPLETED, OrderStatus.CANCELLED,
+                        OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED))
                 .stream()
+                .filter(order -> types.contains(order.getType()) && shown.contains(order.getStatus()))
                 .map(order -> new OrderPublicStatusView(
-                        order.getId(),
-                        order.getTable() != null ? order.getTable().getNumber() : null,
+                        orderNumber(order.getId()),
                         order.getType(),
                         order.getStatus(),
-                        order.getCreatedAt(),
                         order.getUpdatedAt()
                 ))
                 .toList();
+    }
+
+    /** A dine-in order finished or was cancelled: if the table now has nothing open, the sitting is over. */
+    private void endSittingIfFinished(OrderEntity order) {
+        if (order.getType() == OrderType.DINE_IN && order.getTable() != null
+                && (order.getStatus() == OrderStatus.COMPLETED || order.getStatus() == OrderStatus.CANCELLED)) {
+            orderRepository.flush();
+            tableSitting.endSittingIfFinished(order.getTable().getId());
+        }
+    }
+
+    /** The short number shown on the POS and receipts ("Order #1A2B3C4D"). */
+    static String orderNumber(UUID orderId) {
+        return orderId.toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT);
     }
 
     @Transactional(readOnly = true)
     public List<PublicOrderTrackingResponse> publicTableTracking(String tableToken) {
         RestaurantTableEntity table = tableRepository.findByQrToken(tableToken)
                 .orElseThrow(() -> new ApiException(404, "Table token not found"));
-        return orderRepository.findByTable_QrTokenOrderByCreatedAtAsc(table.getQrToken()).stream()
-                .filter(order -> order.getType() == OrderType.DINE_IN)
+        List<OrderEntity> orders = tableSitting.visibleToGuests(table,
+                orderRepository.findByTable_QrTokenOrderByCreatedAtAsc(table.getQrToken()));
+        Map<UUID, BigDecimal> paidByOrderId = paymentTotalsByOrderIds(orders.stream().map(OrderEntity::getId).toList());
+        return orders.stream()
                 .map(order -> new PublicOrderTrackingResponse(
                         order.getId(),
                         table.getNumber(),
@@ -447,7 +630,9 @@ public class OrderService {
                         order.getNotes(),
                         order.getCancelReason(),
                         order.getCreatedAt(),
-                        order.getUpdatedAt()
+                        order.getUpdatedAt(),
+                        order.getTotal(),
+                        paidByOrderId.getOrDefault(order.getId(), BigDecimal.ZERO)
                 ))
                 .toList();
     }
@@ -490,6 +675,8 @@ public class OrderService {
                     p.setSession(session);
                     p.setUserId(principal.userId());
                     p.setDisplayName(resolveDisplayName(principal.userId(), request == null ? null : request.displayName()));
+                    session.setUpdatedAt(Instant.now());
+                    groupOrderSessionRepository.save(session);
                     return groupSessionParticipantRepository.save(p);
                 });
 
@@ -530,18 +717,117 @@ public class OrderService {
             item.setMenuItem(menuItem);
             item.setQuantity(itemRequest.quantity());
             item.setNotes(blankToNull(itemRequest.notes()));
+            item.setModifierOptions(validateAndResolveModifiers(menuItem, itemRequest.modifierOptionIds()));
             groupSessionItemRepository.save(item);
         }
 
+        return groupCartChanged(session, participant.getId());
+    }
+
+    /** Changes the quantity or notes of one of your own lines in an open group cart. */
+    @Transactional
+    public GroupViewResponse updateGroupItem(String code, UUID itemId, GroupUpdateItemRequest request, UserPrincipal principal) {
+        GroupOrderSessionEntity session = openGroupSession(code);
+        GroupSessionItemEntity item = groupItemInSession(session, itemId);
+        if (!item.getParticipant().getUserId().equals(principal.userId())) {
+            throw new ApiException(403, "You can only change your own items");
+        }
+        item.setQuantity(request.quantity());
+        item.setNotes(blankToNull(request.notes()));
+        item.setUpdatedAt(Instant.now());
+        groupSessionItemRepository.save(item);
+        return groupCartChanged(session, item.getParticipant().getId());
+    }
+
+    /** Removes a line from an open group cart: your own, or anyone's if you are the host. */
+    @Transactional
+    public GroupViewResponse removeGroupItem(String code, UUID itemId, UserPrincipal principal) {
+        GroupOrderSessionEntity session = openGroupSession(code);
+        GroupSessionItemEntity item = groupItemInSession(session, itemId);
+        boolean owner = item.getParticipant().getUserId().equals(principal.userId());
+        boolean host = session.getHostUserId().equals(principal.userId());
+        if (!owner && !host) {
+            throw new ApiException(403, "You can only remove your own items");
+        }
+        UUID participantId = item.getParticipant().getId();
+        groupSessionItemRepository.delete(item);
+        return groupCartChanged(session, participantId);
+    }
+
+    /** A participant (not the host) leaves an open session; their items leave the cart with them. */
+    @Transactional
+    public void leaveGroupSession(String code, UserPrincipal principal) {
+        GroupOrderSessionEntity session = openGroupSession(code);
+        if (session.getHostUserId().equals(principal.userId())) {
+            throw new ApiException(409, "The host cannot leave the group; cancel the session instead");
+        }
+        GroupSessionParticipantEntity participant = groupSessionParticipantRepository
+                .findBySessionIdAndUserId(session.getId(), principal.userId())
+                .orElseThrow(() -> new ApiException(404, "You are not in this group session"));
+        groupSessionItemRepository.deleteAll(groupSessionItemRepository.findByParticipantId(participant.getId()));
+        groupSessionParticipantRepository.delete(participant);
+        groupCartChanged(session, participant.getId());
+    }
+
+    /** The host (or a manager) cancels an open session. Nothing is ordered. */
+    @Transactional
+    public GroupViewResponse cancelGroupSession(String code, UserPrincipal principal) {
+        GroupOrderSessionEntity session = openGroupSession(code);
+        boolean host = session.getHostUserId().equals(principal.userId());
+        boolean manager = principal.role() == Role.ADMIN || principal.role() == Role.MANAGER;
+        if (!host && !manager) {
+            throw new ApiException(403, "Only the host can cancel the group session");
+        }
+        session.setStatus(GroupSessionStatus.CANCELLED);
+        return groupCartChanged(session, null);
+    }
+
+    /** Cancels open sessions with no activity (join or cart change) since {@code cutoff}. Returns how many. */
+    @Transactional
+    public int expireIdleGroupSessions(Instant cutoff) {
+        List<GroupOrderSessionEntity> idle = groupOrderSessionRepository.findByStatusAndUpdatedAtBefore(GroupSessionStatus.OPEN, cutoff);
+        for (GroupOrderSessionEntity session : idle) {
+            session.setStatus(GroupSessionStatus.CANCELLED);
+            groupOrderSessionRepository.save(session);
+            realtimePublisher.publishGroupCartUpdated(session.getSessionCode(), null, BigDecimal.ZERO);
+        }
+        return idle.size();
+    }
+
+    private GroupOrderSessionEntity openGroupSession(String code) {
+        GroupOrderSessionEntity session = groupOrderSessionRepository.findBySessionCodeIgnoreCase(code)
+                .orElseThrow(() -> new ApiException(404, "Group session not found"));
+        if (session.getStatus() != GroupSessionStatus.OPEN) {
+            throw new ApiException(409, "Group session is not open");
+        }
+        return session;
+    }
+
+    private GroupSessionItemEntity groupItemInSession(GroupOrderSessionEntity session, UUID itemId) {
+        return groupSessionItemRepository.findById(itemId)
+                .filter(item -> item.getSession().getId().equals(session.getId()))
+                .orElseThrow(() -> new ApiException(404, "Item not found in this group session"));
+    }
+
+    /** Records activity on the session, then tells everyone watching the cart to refresh. */
+    private GroupViewResponse groupCartChanged(GroupOrderSessionEntity session, UUID participantId) {
+        session.setUpdatedAt(Instant.now());
+        groupOrderSessionRepository.save(session);
         GroupViewResponse response = toGroupViewResponse(session);
-        realtimePublisher.publishGroupCartUpdated(session.getSessionCode(), participant.getId(), response.groupTotal());
+        realtimePublisher.publishGroupCartUpdated(session.getSessionCode(), participantId, response.groupTotal());
         return response;
     }
 
     @Transactional(readOnly = true)
-    public GroupViewResponse viewGroupSession(String code) {
+    public GroupViewResponse viewGroupSession(String code, UserPrincipal principal) {
         GroupOrderSessionEntity session = groupOrderSessionRepository.findBySessionCodeIgnoreCase(code)
                 .orElseThrow(() -> new ApiException(404, "Group session not found"));
+        boolean floorStaff = principal.role() == Role.ADMIN || principal.role() == Role.MANAGER || principal.role() == Role.CASHIER;
+        boolean member = session.getHostUserId().equals(principal.userId())
+                || groupSessionParticipantRepository.findBySessionIdAndUserId(session.getId(), principal.userId()).isPresent();
+        if (!floorStaff && !member) {
+            throw new ApiException(403, "Join the group session to see its cart");
+        }
         return toGroupViewResponse(session);
     }
 
@@ -569,7 +855,7 @@ public class OrderService {
                         item.getMenuItem().getId(),
                         item.getQuantity(),
                         item.getNotes(),
-                        null
+                        item.getModifierOptions().stream().map(MenuModifierOptionEntity::getId).toList()
                 )).toList(),
                 request.deliveryAddress(),
                 request.pickupTime(),
@@ -586,20 +872,32 @@ public class OrderService {
             participantByIndex.put(i, sessionItems.get(i).getParticipant().getId());
         }
 
-        OrderResponse response = createOrderInternal(createRequest, principal, participantByIndex,
+        OrderResponse response = createOrderInternal(createRequest, principal, participantByIndex, null, null, null,
                 OrderChannel.resolve(principal, null));
         session.setStatus(GroupSessionStatus.COMPLETED);
         groupOrderSessionRepository.save(session);
         return response;
     }
 
-    private OrderResponse createOrderInternal(OrderCreateRequest request, UserPrincipal principal,
-                                              Map<Integer, UUID> participantByIndex, OrderChannel channel) {
+    private OrderResponse createOrderInternal(OrderCreateRequest request, UserPrincipal principal, Map<Integer, UUID> participantByIndex,
+                                              String guestName, String guestPhone, DiningPlacement placement,
+                                              OrderChannel channel) {
         OrderEntity order = new OrderEntity();
         order.setType(request.type());
-        order.setStatus(OrderStatus.PENDING);
+        order.setStatus(placement != null && placement.held() ? OrderStatus.HELD : OrderStatus.PENDING);
+        if (placement != null) {
+            order.setDiningOrderId(placement.diningOrderId());
+            order.setDiningOrderCourseId(placement.diningOrderCourseId());
+            order.setKitchenStation(placement.kitchenStation());
+            if (!placement.held() && placement.diningOrderCourseId() != null) {
+                order.setReleasedAt(Instant.now());
+                order.setReleasedBy(placement.releasedBy());
+            }
+        }
         order.setNotes(blankToNull(request.notes()));
         order.setChannel(channel);
+        order.setGuestName(guestName);
+        order.setGuestPhone(guestPhone);
 
         if (principal != null) {
             if (principal.role() == Role.CUSTOMER) {
@@ -648,8 +946,20 @@ public class OrderService {
             order.setPickupCode(generatePickupCode());
         } else if (request.type() == OrderType.DINE_IN) {
             RestaurantTableEntity table = resolveTable(request.tableId(), request.tableToken(), principal);
+            tableSitting.startSittingIfIdle(table);
+            if (table.getStatus() == TableStatus.RESERVED) {
+                // The party the table was held for has arrived: the reservation's hold is used up.
+                reservationTableHolds.markSeated(table.getId(), Instant.now());
+            }
+            boolean newlyOccupied = table.getStatus() != TableStatus.OCCUPIED;
             table.setStatus(TableStatus.OCCUPIED);
             tableRepository.save(table);
+            if (newlyOccupied) {
+                // The table list is cached per user: clear it once this commits so the POS and floor plan stop
+                // offering the table as free, and tell open screens to refresh.
+                com.restaurantmanager.core.common.AfterCommit.run(this::evictTableCaches);
+                tableRealtimePublisher.publishTableStatusChanged(table.getNumber(), TableStatus.OCCUPIED);
+            }
             order.setTable(table);
             order.setBranch(table.getBranch());
         }
@@ -725,6 +1035,15 @@ public class OrderService {
 
         realtimePublisher.publishOrderCreated(saved.getId(), saved.getType(), saved.getStatus(), saved.getTotal(), tableToken(saved));
         return toResponse(saved);
+    }
+
+    private void evictTableCaches() {
+        for (String name : List.of(CacheConfig.TABLES, CacheConfig.TABLE_SCAN)) {
+            var cache = cacheManager.getCache(name);
+            if (cache != null) {
+                cache.clear();
+            }
+        }
     }
 
     private String tableToken(OrderEntity order) {
@@ -822,7 +1141,7 @@ public class OrderService {
     }
 
     private boolean isOrderSettled(OrderEntity order, BigDecimal paidTotal) {
-        return paidTotal.compareTo(order.getTotal()) >= 0;
+        return order.isWrittenOff() || paidTotal.compareTo(order.getTotal()) >= 0;
     }
 
     private Map<UUID, BigDecimal> paymentTotalsByOrderIds(List<UUID> orderIds) {
@@ -842,7 +1161,7 @@ public class OrderService {
         Map<UUID, BigDecimal> paidByOrderId = paymentTotalsByOrderIds(orders.stream().map(OrderEntity::getId).toList());
 
         for (OrderEntity order : orders) {
-            if (order.getType() != OrderType.DINE_IN || order.getStatus() == OrderStatus.CANCELLED) {
+            if (order.getType() != OrderType.DINE_IN || order.getStatus() == OrderStatus.CANCELLED || order.isWrittenOff()) {
                 continue;
             }
             activeOrders++;
@@ -890,6 +1209,8 @@ public class OrderService {
     private boolean isValidTransition(OrderStatus previous, OrderStatus next, OrderType orderType) {
         return switch (previous) {
             case PENDING -> next == OrderStatus.CONFIRMED || next == OrderStatus.CANCELLED;
+            // A held course goes to the kitchen only through a course release (DiningService), never a status update.
+            case HELD -> next == OrderStatus.CANCELLED;
             case CONFIRMED -> next == OrderStatus.PREPARING || next == OrderStatus.CANCELLED;
             case PREPARING -> next == OrderStatus.READY;
             case READY -> next == OrderStatus.COMPLETED
@@ -983,6 +1304,11 @@ public class OrderService {
                     order.isTaxInclusive(),
                     order.getTipAmount(),
                     taxLinesByOrder.getOrDefault(order.getId(), List.of()),
+                    order.getGuestName(),
+                    order.getGuestPhone(),
+                    order.getDiningOrderId(),
+                    order.getDiningOrderCourseId(),
+                    order.getKitchenStation(),
                     order.getCustomerName(),
                     order.getCustomerPhone(),
                     order.getChannel(),
@@ -1008,13 +1334,20 @@ public class OrderService {
                                     item.getId(),
                                     item.getMenuItem().getId(),
                                     item.getMenuItem().getName(),
-                                    item.getMenuItem().getPrice(),
+                                    groupItemUnitPrice(item),
                                     item.getQuantity(),
-                                    item.getNotes()
+                                    item.getNotes(),
+                                    item.getModifierOptions().stream()
+                                            .map(option -> new OrderItemModifierResponse(
+                                                    option.getId(),
+                                                    option.getGroup().getName(),
+                                                    option.getName(),
+                                                    option.getPriceDelta()))
+                                            .toList()
                             ))
                             .toList();
                     BigDecimal subtotal = participantItems.stream()
-                            .map(item -> item.getMenuItem().getPrice().multiply(BigDecimal.valueOf(item.getQuantity())))
+                            .map(item -> groupItemUnitPrice(item).multiply(BigDecimal.valueOf(item.getQuantity())))
                             .reduce(BigDecimal.ZERO, BigDecimal::add);
                     return new GroupParticipantCartResponse(
                             participant.getId(),
@@ -1036,8 +1369,15 @@ public class OrderService {
                 session.getStatus(),
                 groupTotal,
                 participantResponses,
-                orderRepository.findFirstByGroupSession_IdOrderByCreatedAtDesc(session.getId()).map(OrderEntity::getId).orElse(null)
+                orderRepository.findFirstByGroupSession_IdOrderByCreatedAtDesc(session.getId()).map(OrderEntity::getId).orElse(null),
+                session.getHostUserId()
         );
+    }
+
+    private BigDecimal groupItemUnitPrice(GroupSessionItemEntity item) {
+        return item.getModifierOptions().stream()
+                .map(MenuModifierOptionEntity::getPriceDelta)
+                .reduce(item.getMenuItem().getPrice(), BigDecimal::add);
     }
 
     private GroupParticipantResponse toParticipantResponse(GroupSessionParticipantEntity participant) {
@@ -1085,6 +1425,25 @@ public class OrderService {
         return principal != null
                 && (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER)
                 && principal.branchId() != null;
+    }
+
+    /**
+     * Handing over a pickup needs the code the customer shows: the order number is on the public board, so it
+     * alone must not be enough to collect someone's food. Admins and managers may override (customer lost the code).
+     */
+    private void assertPickupCodeForHandover(OrderEntity order, String pickupCode, UserPrincipal principal) {
+        if (pickupCode == null || pickupCode.isBlank()) {
+            if (principal.role() == Role.ADMIN || principal.role() == Role.MANAGER) {
+                log.info("Pickup order {} handed over without a pickup code by {} ({})",
+                        order.getId(), principal.userId(), principal.role());
+                return;
+            }
+            throw new ApiException(400, "Ask the customer for their pickup code to hand this order over");
+        }
+        String entered = pickupCode.trim().replaceFirst("^#", "").toUpperCase(java.util.Locale.ROOT);
+        if (!entered.equals(order.getPickupCode())) {
+            throw new ApiException(409, "That pickup code does not match this order");
+        }
     }
 
     private void notifyReadyForPickup(OrderEntity order, OrderStatus previous) {

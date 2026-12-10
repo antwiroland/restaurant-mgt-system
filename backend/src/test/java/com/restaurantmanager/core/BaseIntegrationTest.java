@@ -86,6 +86,12 @@ public abstract class BaseIntegrationTest {
     @Autowired
     protected OrderItemRepository orderItemRepository;
     @Autowired
+    protected com.restaurantmanager.core.shift.CashierShiftRepository cashierShiftRepository;
+    @Autowired
+    protected com.restaurantmanager.core.shift.CashMovementRepository cashMovementRepository;
+    @Autowired
+    protected com.restaurantmanager.core.order.OrderItemModifierRepository orderItemModifierRepository;
+    @Autowired
     protected GroupOrderSessionRepository groupOrderSessionRepository;
     @Autowired
     protected GroupSessionParticipantRepository groupSessionParticipantRepository;
@@ -113,6 +119,12 @@ public abstract class BaseIntegrationTest {
     protected com.restaurantmanager.core.inventory.StockMovementRepository stockMovementRepository;
     @Autowired
     protected com.restaurantmanager.core.inventory.RecipeLineRepository recipeLineRepository;
+    @Autowired
+    protected com.restaurantmanager.core.inventory.IngredientStockRepository ingredientStockRepository;
+    @Autowired
+    protected com.restaurantmanager.core.inventory.ModifierRecipeLineRepository modifierRecipeLineRepository;
+    @Autowired
+    protected com.restaurantmanager.core.inventory.MenuItemStockoutRepository menuItemStockoutRepository;
     @Autowired
     protected com.restaurantmanager.core.inventory.IngredientRepository ingredientRepositoryForCleanup;
     @Autowired
@@ -149,9 +161,25 @@ public abstract class BaseIntegrationTest {
 
     @Autowired
     protected com.restaurantmanager.core.hr.HrTestCleanup hrTestCleanup;
+    @Autowired
+    protected com.restaurantmanager.core.store.StoreTestCleanup storeTestCleanup;
+    @Autowired
+    protected com.restaurantmanager.core.table.payment.WalkoutRepository walkoutRepository;
+
+    @Autowired
+    protected com.restaurantmanager.core.dining.CourseStatusHistoryRepository courseStatusHistoryRepository;
+    @Autowired
+    protected com.restaurantmanager.core.dining.CourseReleaseRequestRepository courseReleaseRequestRepository;
+    @Autowired
+    protected com.restaurantmanager.core.dining.DiningOrderCourseRepository diningOrderCourseRepository;
+    @Autowired
+    protected com.restaurantmanager.core.dining.DiningOrderRepository diningOrderRepository;
+    @Autowired
+    protected com.restaurantmanager.core.dining.DiningCourseRepository diningCourseRepository;
 
     @BeforeEach
     void cleanupDb() {
+        storeTestCleanup.clean();
         hrTestCleanup.clean();
         serviceRequestRepository.deleteAll();
         printerRepository.deleteAll();
@@ -166,6 +194,9 @@ public abstract class BaseIntegrationTest {
         orderFeedbackRepository.deleteAll();
         stockMovementRepository.deleteAll();
         recipeLineRepository.deleteAll();
+        modifierRecipeLineRepository.deleteAll();
+        ingredientStockRepository.deleteAll();
+        menuItemStockoutRepository.deleteAll();
         ingredientRepositoryForCleanup.deleteAll();
         orderTaxLineRepository.deleteAll();
         taxRateRepositoryForCleanup.deleteAll();
@@ -178,8 +209,15 @@ public abstract class BaseIntegrationTest {
         paymentWebhookEventRepository.deleteAll();
         paymentRepository.deleteAll();
         paymentSplitRepository.deleteAll();
+        orderItemModifierRepository.deleteAll();
         orderItemRepository.deleteAll();
         orderRepository.deleteAll();
+        courseStatusHistoryRepository.deleteAll();
+        courseReleaseRequestRepository.deleteAll();
+        diningOrderCourseRepository.deleteAll();
+        diningOrderRepository.deleteAll();
+        diningCourseRepository.deleteAll();
+        walkoutRepository.deleteAll();
         deliveryZoneRepository.deleteAll();
         groupSessionItemRepository.deleteAll();
         groupSessionParticipantRepository.deleteAll();
@@ -192,6 +230,8 @@ public abstract class BaseIntegrationTest {
         categoryRepository.deleteAll();
         auditLogRepository.deleteAll();
         refreshTokenRepository.deleteAll();
+        cashMovementRepository.deleteAll();
+        cashierShiftRepository.deleteAll();
         userRepository.deleteAll();
         securityGuardService.clearAllLoginFailures();
     }

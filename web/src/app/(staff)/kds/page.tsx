@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Client } from "@stomp/stompjs";
+import { createRealtimeClient, useAccessTokenGetter } from "@/lib/realtime";
+import { useEffect, useRef, useState } from "react";
+import { playAlertSound } from "@/lib/alertSound";
 import { Icon } from "@/components/Icon";
 import { Spinner } from "@/components/Spinner";
 import { useStaffSession } from "@/components/SessionProvider";
-import { getBranches, getKdsBoard, sendOrderToPrinter, setOrderItemReady, updateOrderStatus, type BranchRecord, type KdsBoardRecord, type KdsOrderCard } from "@/lib/apiClient";
+import { stationLabel } from "@/features/dining/dining";
+import { getBranches, getKdsBoard, getMenuCategories, sendOrderToPrinter, setOrderItemReady, updateOrderStatus, type BranchRecord, type KdsBoardRecord, type KdsOrderCard } from "@/lib/apiClient";
 
 const COLUMNS: Array<keyof KdsBoardRecord["columns"]> = ["PENDING", "CONFIRMED", "PREPARING", "READY"];
 const POLL_INTERVAL_MS = 15000;
@@ -26,9 +28,13 @@ type KdsAdvanceStatus = "CONFIRMED" | "PREPARING" | "READY" | "COMPLETED";
 
 export default function KdsPage() {
   const { session, loading, authenticatedFetch } = useStaffSession();
+  const getToken = useAccessTokenGetter();
   const [board, setBoard] = useState<KdsBoardRecord | null>(null);
   const [branches, setBranches] = useState<BranchRecord[]>([]);
   const [branchId, setBranchId] = useState<string>("");
+  // Station screens (e.g. the bar) show only their own tickets; empty shows every station.
+  const [station, setStation] = useState<string>("");
+  const [stations, setStations] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
@@ -48,10 +54,16 @@ export default function KdsPage() {
     else void document.documentElement.requestFullscreen?.().catch(() => {});
   }
 
+  // Tickets already on the board; a ding plays when a new one arrives (not for those there on first load).
+  const knownTickets = useRef<Set<string> | null>(null);
+
   async function loadBoard() {
     if (!session) return;
     await authenticatedFetch(async (activeSession) => {
-      const next = await getKdsBoard(activeSession, branchId || undefined);
+      const next = await getKdsBoard(activeSession, branchId || undefined, station || undefined);
+      const ids = Object.values(next.columns).flat().map((card) => card.orderId);
+      if (knownTickets.current && ids.some((id) => !knownTickets.current!.has(id))) playAlertSound("order");
+      knownTickets.current = new Set([...(knownTickets.current ?? []), ...ids]);
       setBoard(next);
       setLastUpdated(new Date());
     });
@@ -66,12 +78,22 @@ export default function KdsPage() {
   }
 
   useEffect(() => {
+    getMenuCategories()
+      .then((categories) => {
+        const named = categories.map((category) => category.kitchenStation?.trim().toUpperCase()).filter((value): value is string => !!value);
+        setStations(Array.from(new Set(["KITCHEN", ...named])).sort());
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     if (!session) return;
     loadBranches().catch((err) => setError(err instanceof Error ? err.message : "Could not load branches"));
   }, [authenticatedFetch, session]);
 
   useEffect(() => {
     if (!session) return;
+    knownTickets.current = null; // another branch: its current tickets are not "new"
     loadBoard().catch((err) => setError(err instanceof Error ? err.message : "Could not load KDS board"));
 
     const timer = window.setInterval(() => {
@@ -81,14 +103,11 @@ export default function KdsPage() {
     }, POLL_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
-  }, [authenticatedFetch, session, branchId]);
+  }, [authenticatedFetch, session, branchId, station]);
 
   useEffect(() => {
     if (!session) return;
-    const wsUrl = process.env.NEXT_PUBLIC_BACKEND_WS_URL ?? "ws://localhost:8080/ws";
-    const client = new Client({
-      brokerURL: wsUrl,
-      reconnectDelay: 5000,
+    const client = createRealtimeClient({
       onConnect: () => {
         setRealtimeConnected(true);
         client.subscribe("/topic/orders.new", () => {
@@ -104,14 +123,14 @@ export default function KdsPage() {
       onStompError: () => {
         setRealtimeConnected(false);
       },
-    });
+    }, getToken);
     client.activate();
 
     return () => {
       setRealtimeConnected(false);
       client.deactivate();
     };
-  }, [session, authenticatedFetch, branchId]);
+  }, [session, authenticatedFetch, branchId, station, getToken]);
 
   async function toggleItem(orderId: string, itemId: string, ready: boolean) {
     setBusyOrderId(orderId);
@@ -216,6 +235,19 @@ export default function KdsPage() {
               ))}
             </select>
           ) : null}
+          {stations.length > 1 ? (
+            <select
+              value={station}
+              onChange={(event) => setStation(event.target.value)}
+              className="h-11 rounded-[10px] border border-night-line bg-night-card px-3 text-[15px] text-night-ink focus:border-brand focus:outline-none"
+              aria-label="Station"
+            >
+              <option value="">All stations</option>
+              {stations.map((value) => (
+                <option key={value} value={value}>{stationLabel(value)}</option>
+              ))}
+            </select>
+          ) : null}
           <button type="button" className={kdsBtn} aria-pressed={compactMode} onClick={() => setCompactMode((value) => !value)}>
             {compactMode ? "Detailed" : "Compact"}
           </button>
@@ -305,10 +337,13 @@ function matchesCardQuery(card: KdsOrderCard, query: string): boolean {
     || card.items.some((item) => item.name.toLowerCase().includes(normalizedQuery));
 }
 
-function nextAction(status: KdsOrderCard["status"]): { label: string; status: KdsAdvanceStatus } | null {
+function nextAction(card: KdsOrderCard): { label: string; status: KdsAdvanceStatus } | null {
+  const { status } = card;
   if (status === "PENDING") return { label: "Accept", status: "CONFIRMED" };
   if (status === "CONFIRMED") return { label: "Start cooking", status: "PREPARING" };
   if (status === "PREPARING") return { label: "Mark ready", status: "READY" };
+  // A ready pickup is handed over at the counter, where the customer shows their pickup code.
+  if (status === "READY" && card.orderType === "PICKUP") return null;
   if (status === "READY") return { label: "Served", status: "COMPLETED" };
   return null;
 }
@@ -328,7 +363,7 @@ function OrderCard({
   onToggleItem: (orderId: string, itemId: string, ready: boolean) => void;
   onPrint: (orderId: string) => void;
 }) {
-  const action = nextAction(card.status);
+  const action = nextAction(card);
   const age = ageMeta(card.createdAt);
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
   const [touchStartY, setTouchStartY] = useState<number | null>(null);
@@ -381,6 +416,19 @@ function OrderCard({
           <Icon name="timer" size={16} /> {age.label}
         </span>
       </header>
+      {card.courseName || (card.kitchenStation && card.kitchenStation !== "KITCHEN") ? (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {card.courseName ? (
+            <span className="rounded-md bg-brand px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-white">{card.courseName}</span>
+          ) : null}
+          {card.kitchenStation && card.kitchenStation !== "KITCHEN" ? (
+            <span className="rounded-md bg-night-raised px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-night-ink">{stationLabel(card.kitchenStation)}</span>
+          ) : null}
+          {card.releasedByName && !compact ? (
+            <span className="px-1 py-0.5 text-xs text-night-soft">Sent by {card.releasedByName}</span>
+          ) : null}
+        </div>
+      ) : null}
       <div className="mt-2 flex justify-end">
         <button type="button" onClick={() => onPrint(card.orderId)} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-night-soft hover:bg-night-raised hover:text-night-ink">
           <Icon name="print" size={14} /> Print ticket
@@ -439,6 +487,10 @@ function OrderCard({
           {busy ? <Spinner className="text-current" /> : <Icon name={card.status === "READY" ? "checkCircle" : "arrowRight"} size={20} />}
           {action.label}
         </button>
+      ) : card.status === "READY" && card.orderType === "PICKUP" ? (
+        <p className="mt-4 flex items-center gap-2 rounded-lg bg-night-raised px-3 py-2 text-sm font-semibold text-night-ink">
+          <Icon name="bag" size={16} /> Pickup: hand over at the counter with the customer&apos;s code
+        </p>
       ) : null}
     </article>
   );

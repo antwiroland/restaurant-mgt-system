@@ -40,9 +40,54 @@ public enum AuditAction {
     HR_AVAILABILITY_CHANGED,
     HR_ATTENDANCE_RECORDED,
     HR_ATTENDANCE_CORRECTION,
+    HR_ATTENDANCE_DEVICE_CHANGED,
+    HR_ATTENDANCE_DEVICE_EVENT_RESOLVED,
     HR_CLOCK_PIN_CHANGED,
     HR_OVERTIME_DECIDED,
     HR_TIMESHEET_CHANGED,
+    HR_LEAVE_REQUESTED,
+    HR_LEAVE_DECIDED,
+    HR_LEAVE_CANCELLED,
+    HR_LEAVE_BALANCE_ADJUSTED,
+    HR_PAYROLL_CHANGED,
+    HR_TIPS_CHANGED,
+    HR_RECRUITMENT_CHANGED,
+    HR_REPORT_EXPORTED,
+    /** A payslip was downloaded as PDF. */
+    HR_PAYSLIP_DOWNLOADED,
+    /** An employee's bank or Mobile Money payout details were changed. */
+    HR_PAYOUT_DETAILS_CHANGED,
+    /** A payroll payment file (bank or Mobile Money) was exported. */
+    HR_PAYMENT_FILE_EXPORTED,
+    /** A manager closed out a table whose guests left without paying. */
+    WALKOUT_RECORDED,
+    /** Course dining: a waiter, cashier or manager released a course to the kitchen. */
+    COURSE_RELEASED,
+    /** Course dining: a course was put on hold, resumed or cancelled before reaching the kitchen. */
+    COURSE_HELD,
+    COURSE_CANCELLED,
+    /** Course dining: the list of courses (names, order, stations) was changed. */
+    COURSE_CONFIG_CHANGED,
+    /** Store module: stores, categories, units or settings were created or changed. */
+    STORE_CONFIG_CHANGED,
+    STORE_ITEM_CHANGED,
+    STORE_PERMISSIONS_CHANGED,
+    /** Opening balance, adjustment, wastage or quarantine release recorded against a store's stock. */
+    STORE_STOCK_ADJUSTED,
+    /** A requisition was created, submitted, endorsed, approved, rejected, cancelled or closed. */
+    STORE_REQUISITION_CHANGED,
+    /** A requisition line's returnable/non-returnable classification differs from the item's default. */
+    STORE_CLASSIFICATION_OVERRIDDEN,
+    STORE_STOCK_ISSUED,
+    STORE_WAYBILL_ACKNOWLEDGED,
+    STORE_WAYBILL_PRINTED,
+    STORE_WAYBILL_REVERSED,
+    STORE_SIGNATURE_VIEWED,
+    STORE_RETURN_RECORDED,
+    STORE_WRITE_OFF_REQUESTED,
+    STORE_WRITE_OFF_DECIDED,
+    STORE_GOODS_RECEIVED,
+    STORE_KITCHEN_SUPPLIED,
     CUSTOMER_RECORDS_LINKED,
     CUSTOMER_ACCOUNT_CREATED,
     RESERVATION_CANCELLED,

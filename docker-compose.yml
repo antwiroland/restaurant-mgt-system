@@ -79,6 +79,22 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_BACKEND_WS_URL: ${NEXT_PUBLIC_BACKEND_WS_URL:-ws://localhost:8080/ws}
+    container_name: restaurant_web
+    environment:
+      RESTAURANT_MANAGER_BACKEND_URL: http://backend:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_started
+    restart: unless-stopped
+
   zipkin:
     image: openzipkin/zipkin:3
     container_name: restaurant_zipkin

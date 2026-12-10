@@ -42,10 +42,15 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 - Web: code on confirmation, `/reserve/manage`, code in My account; staff page shows reference, all statuses and "Resend code". Mobile: code lookup/cancel, code shown on owner's cards.
 
 ### Step 3 — order tracking codes
-- `TRK-XXXX-XXXX` (40 bits) on every PICKUP/DELIVERY order (`OrderTrackingService.assignCode`), HMAC + sealed copy (V35). `OrderResponse.trackingCode` for owner/staff.
+- `TRK-XXXX-XXXX` (40 bits) on every PICKUP/DELIVERY order (`OrderTrackingService.assignCode`), HMAC + sealed copy (V56). `OrderResponse.trackingCode` for owner/staff.
 - `POST /orders/public/track {code, accessToken?}`: progress, items, totals, payment status. No ids, names, address, pickup code or rider position unless `accessToken` is valid.
 - `POST /orders/public/track/verify/request {code}` texts an `ORDER_TRACKING` OTP to the phone on the order; `POST /orders/public/track/verify {code, otp}` returns a 12-hour HMAC token bound to that order.
 - `CustomerOrderProgress` maps the existing `OrderStatus` (+ paid flag) to customer steps; no new status machine. Delivery READY means "waiting for rider".
 - All `/orders/public/track*` paths are in the `codes` rate-limit bucket.
 - Web: tracking code on `/my-orders/[id]`, public `/track` page (polls every 15 s while active; token kept in sessionStorage), footer links. Mobile: tracking code and server progress on the order screen (existing STOMP topic + polling refresh).
-- Orders placed before V35 have no tracking code.
+- Orders placed before V56 have no tracking code.
+
+### Merge with main (2026-12-10)
+- `origin/main` was merged into `feature/customer-enhancements`. main already used V33–V53, so this work's migrations were renumbered: V33→**V54** customer identity, V34→**V55** reservation codes, V35→**V56** tracking codes. Step 4 onwards starts at V57.
+- Conflicts resolved: reservation cancellation now also releases main's table hold (inside `markCancelled`); main's separate WhatsApp confirmation is dropped because `ReservationNotifier` already sends WhatsApp; `createOrderInternal` carries both main's QR guest name/phone + course-dining placement and this work's channel.
+- Web Docker image (`web/Dockerfile`, Next `output: "standalone"`) and a `web` service in `docker-compose.yml` were added.

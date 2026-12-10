@@ -19,6 +19,8 @@ export type NavItem = {
    * ("self" = the account is linked to an employee record). Checked against /hr/me/access.
    */
   hr?: string[];
+  /** Store items: shown only when the user holds one of these store permission codes (from /store/me/access). */
+  store?: string[];
 };
 
 export type NavGroup = { title: string; items: NavItem[] };
@@ -26,6 +28,8 @@ export type NavGroup = { title: string; items: NavItem[] };
 const OPS: StaffRole[] = ["ADMIN", "MANAGER", "CASHIER"];
 const MGMT: StaffRole[] = ["ADMIN", "MANAGER"];
 const STAFF: StaffRole[] = ["ADMIN", "MANAGER", "CASHIER", "RIDER"];
+/** HR screens: every staff role (filtered further by HR permission) plus the HR role, which sees nothing else. */
+const HR_STAFF: StaffRole[] = [...STAFF, "HR"];
 
 export const navGroups: NavGroup[] = [
   {
@@ -34,6 +38,7 @@ export const navGroups: NavGroup[] = [
       { label: "Dashboard", href: "/dashboard", icon: "dashboard", roles: MGMT, description: "Today's performance" },
       { label: "Point of Sale", href: "/pos", icon: "register", roles: OPS, description: "Take orders and payments" },
       { label: "Orders", href: "/orders", icon: "receipt", roles: OPS, description: "Track every order" },
+      { label: "Courses", href: "/dining", icon: "flame", roles: OPS, description: "Release courses to the kitchen" },
       { label: "Kitchen Display", href: "/kds", icon: "chef", roles: OPS, description: "Live kitchen tickets" },
       { label: "Floor & Tables", href: "/tables", icon: "table", roles: OPS, description: "Seating and bills" },
       { label: "Reservations", href: "/reservations", icon: "calendar", roles: OPS, description: "Bookings" },
@@ -59,22 +64,45 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Menu Builder", href: "/menu", icon: "book", roles: MGMT },
       { label: "Offers", href: "/offers", icon: "tag", roles: MGMT },
-      { label: "Inventory", href: "/inventory", icon: "box", roles: OPS },
+      { label: "Kitchen Stock & Recipes", href: "/inventory", icon: "box", roles: OPS, description: "What the kitchen holds and uses" },
       { label: "Guest Feedback", href: "/feedback", icon: "star", roles: MGMT },
+    ],
+  },
+  {
+    title: "Store",
+    items: [
+      { label: "Store Dashboard", href: "/store", icon: "chart", roles: STAFF, store: ["store.view", "store.reports.view", "store.audit.view"], description: "Stock, requests and returnables" },
+      { label: "Items & Stock", href: "/store/items", icon: "box", roles: STAFF, store: ["store.view"], description: "Catalogue, balances, opening stock" },
+      { label: "Goods Received", href: "/store/receiving", icon: "download", roles: STAFF, store: ["store.stock.receive", "store.audit.view"], description: "Deliveries from suppliers" },
+      { label: "Requisitions", href: "/store/requisitions", icon: "clipboard", roles: STAFF, store: ["store.requisition.create", "store.requisition.approve", "store.requisition.endorse", "store.issue", "store.requisition.view_all"], description: "Request, approve and issue" },
+      { label: "Waybills", href: "/store/waybills", icon: "note", roles: STAFF, store: ["store.requisition.create", "store.issue", "store.audit.view", "store.requisition.view_all"], description: "Issue documents and signatures" },
+      { label: "Returns & Write-offs", href: "/store/returns", icon: "refresh", roles: STAFF, store: ["store.requisition.create", "store.return.process", "store.writeoff.request", "store.writeoff.approve", "store.view"], description: "Outstanding returnables, overdue, quarantine" },
+      { label: "Stock Ledger", href: "/store/movements", icon: "book", roles: STAFF, store: ["store.view", "store.audit.view"], description: "Every stock movement" },
+      { label: "Store Reports", href: "/store/reports", icon: "download", roles: STAFF, store: ["store.reports.view", "store.audit.view"], description: "CSV, Excel and PDF exports" },
+      { label: "Store Setup", href: "/store/setup", icon: "settings", roles: STAFF, store: ["store.settings.manage"], description: "Stores, units, categories, access" },
     ],
   },
   {
     title: "Human Resources",
     items: [
-      { label: "Employees", href: "/hr/employees", icon: "users", roles: STAFF, hr: ["hr.employee.view"], description: "Employee directory" },
-      { label: "Shift Schedule", href: "/hr/schedule", icon: "calendar", roles: STAFF, hr: ["hr.schedule.view"], description: "Build and publish rotas" },
-      { label: "Attendance", href: "/hr/attendance", icon: "clock", roles: STAFF, hr: ["hr.attendance.view"], description: "Clock-ins, lateness, corrections" },
-      { label: "Timesheets", href: "/hr/timesheets", icon: "note", roles: STAFF, hr: ["hr.timesheet.review", "hr.payroll.view", "hr.payroll.process"], description: "Review, approve, lock" },
-      { label: "Branch Workforce", href: "/hr/branches", icon: "store", roles: STAFF, hr: ["hr.branch.view", "hr.employee.view"], description: "Headcount by branch" },
-      { label: "Departments & Positions", href: "/hr/organisation", icon: "clipboard", roles: STAFF, hr: ["hr.employee.view", "hr.department.manage", "hr.position.manage"] },
+      { label: "HR Dashboard", href: "/hr", icon: "chart", roles: HR_STAFF, hr: ["hr.reports.view"], description: "Workforce at a glance" },
+      { label: "HR Reports", href: "/hr/reports", icon: "download", roles: HR_STAFF, hr: ["hr.reports.view"], description: "Registers and exports (CSV)" },
+      { label: "Employees", href: "/hr/employees", icon: "users", roles: HR_STAFF, hr: ["hr.employee.view"], description: "Employee directory" },
+      { label: "Shift Schedule", href: "/hr/schedule", icon: "calendar", roles: HR_STAFF, hr: ["hr.schedule.view"], description: "Build and publish rotas" },
+      { label: "Attendance", href: "/hr/attendance", icon: "clock", roles: HR_STAFF, hr: ["hr.attendance.view"], description: "Clock-ins, lateness, corrections" },
+      { label: "Attendance Devices", href: "/hr/attendance/devices", icon: "shield", roles: HR_STAFF, hr: ["hr.attendance.view", "hr.settings.manage"], description: "Biometric terminals, gateways, scan review" },
+      { label: "Leave", href: "/hr/leave", icon: "calendar", roles: HR_STAFF, hr: ["hr.leave.approve", "hr.leave.manage"], description: "Requests, balances, entitlements" },
+      { label: "Timesheets", href: "/hr/timesheets", icon: "note", roles: HR_STAFF, hr: ["hr.timesheet.review", "hr.payroll.view", "hr.payroll.process"], description: "Review, approve, lock" },
+      { label: "Payroll", href: "/hr/payroll", icon: "cash", roles: HR_STAFF, hr: ["hr.payroll.view", "hr.payroll.process", "hr.payroll.approve", "hr.payroll.finalize", "hr.payroll.pay"], description: "Runs, payslips, deductions" },
+      { label: "Tips & Service Charge", href: "/hr/tips", icon: "star", roles: HR_STAFF, hr: ["hr.tips.manage", "hr.service_charge.manage", "hr.payroll.view", "hr.payroll.process"], description: "Share tips and service charge" },
+      { label: "Recruitment", href: "/hr/recruitment", icon: "user", roles: HR_STAFF, hr: ["hr.recruitment.manage"], description: "Vacancies and candidates" },
+      { label: "Branch Workforce", href: "/hr/branches", icon: "store", roles: HR_STAFF, hr: ["hr.branch.view", "hr.employee.view"], description: "Headcount by branch" },
+      { label: "Departments & Positions", href: "/hr/organisation", icon: "clipboard", roles: HR_STAFF, hr: ["hr.employee.view", "hr.department.manage", "hr.position.manage"] },
       { label: "HR Access", href: "/hr/access", icon: "shield", roles: ["ADMIN"], description: "Grant HR permissions" },
-      { label: "My Schedule", href: "/hr/my-schedule", icon: "timer", roles: STAFF, hr: ["self"], description: "Shifts, swaps, availability" },
-      { label: "My HR Profile", href: "/hr/me", icon: "user", roles: STAFF, hr: ["self"], description: "Your employment record" },
+      { label: "My Schedule", href: "/hr/my-schedule", icon: "timer", roles: HR_STAFF, hr: ["self"], description: "Shifts, swaps, availability" },
+      { label: "My Leave", href: "/hr/my-leave", icon: "calendar", roles: HR_STAFF, hr: ["self"], description: "Balances and leave requests" },
+      { label: "My Payslips", href: "/hr/my-payslips", icon: "receipt", roles: HR_STAFF, hr: ["self"], description: "Your pay" },
+      { label: "My HR Profile", href: "/hr/me", icon: "user", roles: HR_STAFF, hr: ["self"], description: "Your employment record" },
     ],
   },
   {
@@ -91,7 +119,7 @@ export const navGroups: NavGroup[] = [
   },
   {
     title: "You",
-    items: [{ label: "My Account", href: "/account", icon: "user", roles: STAFF, description: "Password and profile" }],
+    items: [{ label: "My Account", href: "/account", icon: "user", roles: HR_STAFF, description: "Password and profile" }],
   },
 ];
 
@@ -101,12 +129,18 @@ const allItems = navGroups.flatMap((group) => group.items);
  * Navigation for a role. HR items additionally require a matching HR permission; pass the checker from
  * useHrAccess(). Without a checker (access not loaded yet) HR items stay hidden.
  */
-export function navForRole(role: StaffRole | undefined, canHr?: (...anyOf: string[]) => boolean): NavGroup[] {
+export function navForRole(
+  role: StaffRole | undefined,
+  canHr?: (...anyOf: string[]) => boolean,
+  canStore?: (...anyOf: string[]) => boolean,
+): NavGroup[] {
   if (!role) return [];
   return navGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => item.roles.includes(role) && (!item.hr || (canHr ? canHr(...item.hr) : false))),
+      items: group.items.filter((item) => item.roles.includes(role)
+        && (!item.hr || (canHr ? canHr(...item.hr) : false))
+        && (!item.store || (canStore ? canStore(...item.store) : false))),
     }))
     .filter((group) => group.items.length > 0);
 }
@@ -126,6 +160,8 @@ export function navItemForPath(pathname: string): NavItem | undefined {
 export function canAccessPath(role: StaffRole | undefined, pathname: string): boolean {
   if (!role) return false;
   const item = navItemForPath(pathname);
+  // the HR role works only in HR (and its own account), even on pages that are not in the menu
+  if (role === "HR" && !isActivePath(pathname, "/hr") && !isActivePath(pathname, "/account")) return false;
   if (!item) return role !== "RIDER" && role !== "CUSTOMER";
   return item.roles.includes(role);
 }
@@ -136,6 +172,7 @@ const bottomByRole: Partial<Record<StaffRole, string[]>> = {
   MANAGER: ["/dashboard", "/pos", "/orders", "/kds", "/tables"],
   CASHIER: ["/pos", "/orders", "/kds", "/tables", "/orders/pickup"],
   RIDER: ["/rider", "/schedule", "/account"],
+  HR: ["/hr", "/hr/employees", "/hr/leave", "/hr/attendance", "/hr/payroll"],
 };
 
 export function bottomNavForRole(role: StaffRole | undefined): NavItem[] {
@@ -151,4 +188,5 @@ export const roleLabel: Record<StaffRole, string> = {
   CASHIER: "Cashier",
   RIDER: "Rider",
   CUSTOMER: "Customer",
+  HR: "HR Officer",
 };

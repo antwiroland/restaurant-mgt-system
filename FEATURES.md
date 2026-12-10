@@ -16,7 +16,7 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
 
 ### Authentication & Access Control
 - JWT access and refresh tokens: register, login, refresh, logout, and refresh-token revocation
-- Five roles: `ADMIN`, `MANAGER`, `CASHIER`, `CUSTOMER`, `RIDER` (method security; riders only reach delivery endpoints and their own web page)
+- Six roles: `ADMIN`, `MANAGER`, `CASHIER`, `CUSTOMER`, `RIDER`, `HR` (method security; riders only reach delivery endpoints and their own web page; HR officers only reach the HR module)
 - **SMS OTP**: `/auth/otp/request`, `/auth/otp/verify`, `/auth/otp/login`
   - Codes are stored hashed, expire after 5 minutes, have a 60-second resend cooldown and a cap of 5 per hour, and lock after 5 wrong attempts
   - Customer sign-up requires a verified phone by default (`OTP_REQUIRED_FOR_REGISTRATION`)
@@ -55,27 +55,35 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
   - The tables page shows how many guest phones are ordering at each table
 - Running table bill: several orders on one table, table close, and manager "reverse table session"
 - Tables are released automatically once payments settle the bill
+- **A table with an open order is not offered for a new one.** Placing a dine-in order marks it occupied, clears the table caches on commit and publishes `/topic/tables.status`. The POS greys out tables that are not free and clears the selected table after an order (a table opened from the floor plan, `/pos?table=`, can still take another round)
+- **Dine-in payment watch** (`GET /tables/payment-watch`): what each table owes, when it was served (`orders.served_at`) and whether the bill was asked for
+  - Floor plan: each table shows what it owes and its state ("Served 25 min ago · not paid"); tables that need staff are outlined and listed at the top
+  - Alerts for cashiers and managers when a table was served and unpaid for 20 minutes, or asked for the bill 10 minutes ago (`tables.payment-watch.*`). Guests are never prompted
+- **Walkouts** (`POST /tables/{id}/walkout`, manager): writes off the unpaid orders, frees the table and records the amount, reason, who took the orders and the guests' phone; audited (`WALKOUT_RECORDED`) and reported (`/reports/walkouts`, CSV/PDF with losses by staff member)
 - Public table bill page (`/bill/[token]`) and public table tracking
+- **Guests only see their own sitting** (`restaurant_tables.guest_history_from`, `TableSittingService`): the QR running bill, order tracker and waiter calls show only the current party's orders. A sitting ends when everything is paid and served (or cancelled/written off), or when staff close, reverse, walk out or free the table; the next party then sees an empty bill. A guest who paid up front keeps tracking the order until it is served. The phone that placed an order remembers its number and, for **2 hours after it is served**, shows a private "How was your meal?" card (`GET /orders/public/dine-in/tables/{token}/orders/{id}/rating`; guest ratings after that are refused with 410), so the same customer back tomorrow sees nothing from before. Cash payments now free a settled table too (the check used to run before the cash payment was stored)
 
 ### Reservations
 - Create, list, change status and cancel, with conflict detection for overlapping bookings on the same table
 - Guest reservations, guest lookup and guest cancel
-- `TableReservationJob` marks tables reserved 15 minutes before a booking
+- `TableReservationJob` holds a free table (RESERVED) 1 hour before a booking so staff can prepare it; a table still in use is never interrupted and is held once it frees up. The table is released when the reservation is cancelled (by the customer or staff) or the party has not arrived 30 minutes after the booked time; once the party is seated the normal pay-and-free flow applies (`app.reservations.*`)
 - Web `/reservations` page and a mobile reservation screen
 
 ### Orders & Pricing
 - `PICKUP`, `DELIVERY` and `DINE_IN` order types, with the full status lifecycle including `OUT_FOR_DELIVERY` and `DELIVERED`
 - **Discounts applied automatically at order creation** (POS, mobile, table QR and group orders):
-  1. Buy-X-Get-Y offers
+  1. Menu offers (buy X get Y, buy one dish get another, percentage off, combo price); each unit is discounted by one offer at most, best offer first
   2. Promo code, with atomic usage limits
   3. Loyalty points (signed-in customers, up to `LOYALTY_MAX_REDEEM_PERCENT` of the order)
 - Responses show the full breakdown: promo, offer, loyalty and manual discounts, delivery fee, and total discount
 - Cancelling an unpaid order releases the promo use and returns redeemed points
 - Cancellation: confirmed or later orders need a manager override token
 - Order history with role-aware visibility, date filters and pagination
-- Pickup codes and lookup (`/orders/pickup`)
+- Pickup codes and lookup (`/orders/pickup`). **Handing a pickup over needs the customer's pickup code** (shown in their app and on the web order page): the order number is on the public board, so it is not proof. The lookup page does not show staff the code, and the KDS and orders list send ready pickups to the counter instead of completing them. Admins and managers can hand over without the code for a customer who lost it (logged)
 - Public dine-in ordering from a table QR without an account
-- Public order status board (`/orders-status`) and table status board (`/tables-status`)
+- **Pickup is paid before it reaches the kitchen.** An unpaid pickup order stays `PENDING` ("awaiting payment"), off the KDS and the pickup board, and staff cannot confirm it. A successful payment confirms it. `UnpaidPickupExpiryJob` cancels pickups still unpaid after 30 minutes (`orders.unpaid-pickup.expire-after-minutes`), releasing stock and promo codes
+- **Order lookup by the number on the ticket** (`GET /orders/lookup?number=7D63D7F5`): the first 8 characters of the id, with or without `#`; a full id also works
+- Public order board (`/orders-status`: pickup and delivery order numbers tagged Pickup or Delivery, grouped In queue / Preparing / Ready; a pickup leaves once collected, a delivery once the rider takes it; no items, names or tables) and table status board (`/tables-status`)
 
 ### Billing: Service Charge, Tax and Tips
 - Service charge percentage, optionally on dine-in only
@@ -93,6 +101,9 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
 
 ### Group Ordering
 - Create or join a session by code, add items per participant, view the combined cart, and finalize it into one order (with promo code and delivery zone)
+- Items keep their modifiers (size, spice, add-ons), priced into the cart and carried into the order. Participants change the quantity of or remove their own items; the host can remove anyone's
+- Participants can leave (their items go with them); the host, an admin or a manager can cancel the session. Open sessions idle for 24 hours are cancelled automatically (`app.group-orders.idle-expiry-hours`)
+- Only participants and floor staff can view a session's cart
 - Live group-cart events, a web `/group-ordering` page and a mobile `group/[code]` screen
 
 ### Delivery
@@ -108,8 +119,9 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
 - POS and mobile checkout take the delivery address and zone and show the fee
 
 ### Kitchen Display System (KDS)
-- `/kds/board` groups orders by status and shows item notes and modifiers, with a branch filter
-- Web KDS page with WebSocket live updates and screen-reader live regions
+- `/kds/board` groups orders by status and shows item notes and modifiers, with a branch filter. Unpaid pickup orders are left off until paid
+- Web KDS page with WebSocket live updates and screen-reader live regions. Order, table and payment events are sent after the database commit (`common/AfterCommit`), so a refresh triggered by an event always sees the new order
+- Item-level "ready" (`PATCH /orders/{id}/items/{itemId}/ready`)
 
 ### Payments
 - MoMo-first payment initiation with an idempotency key, plus get, verify and retry
@@ -117,8 +129,10 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
 - Paystack webhook with signature verification and deduplication of repeated events
 - A successful payment moves the order from `PENDING` to `CONFIRMED`, refreshes table occupancy and awards loyalty points once the order is fully paid
 - Full and part-amount refunds tracked per payment (`refunded_amount`, `payment_refunds`)
-- `PendingPaymentReconciliationJob` re-checks payments stuck in pending
-- Receipts by payment ID or order ID (web `/receipts`, `/payments`)
+- **Cash at the counter** (no provider round-trip): recorded as received in one write, with amount tendered and change due
+- **An order is paid once.** Staff payments charge what is still owed and refuse an order already paid. Before a new attempt, any attempt still waiting is checked with the provider: a late success is recorded (and the new attempt refused), otherwise it is closed as "Replaced by a new payment attempt"
+- `PendingPaymentReconciliationJob` re-checks payments stuck in pending (never cash: a cash row not recorded as received is closed as failed)
+- **Receipts from anything on the ticket** (`GET /payments/receipts/search?q=`): order number (7D63D7F5), receipt number (RCP-20261112-2FE7D111), payment reference (CASH-DADB89D6) or a full order or payment id. Web `/receipts` (one search box, `?order=` deep link) and `/payments` (order number, method-specific fields, a readable result card with the change to give back)
 - Real-time payment events, including per-order topics
 
 ### Financial Controls (`/financial/*`)
@@ -131,31 +145,61 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
 - Web `/financial` page with manager PIN approval, discount, void and refund forms, the reconciliation report, sign-off and the audit trail
 
 ### Shifts
-- Cashiers open and close shifts with opening and closing cash. Managers and admins can close cashier shifts. Web `/shifts` page
+- Cash shifts are drawer counts. Staff open a shift with a float; **cash can only be taken or refunded with an open shift** (`app.shifts.require-open-shift-for-cash`), and each cash payment and cash refund is tied to the open shift of the person who handled the money
+- Expected cash = float + cash sales − cash refunds + cash in − cash out. Cash in/out (float top-ups, petty cash, bank drops) is recorded with a reason; a pay-out cannot exceed the drawer
+- Closing records the counted cash and the variance (short/over). Cashiers close their own shifts; managers and admins any at their branch
+- `GET /shifts` (history, last 30 days by default) and `GET /shifts/{id}` (breakdown and movements). Web `/shifts`: open drawers with live expected cash, cash in/out, breakdown, and a closed-shift history with variances
 
 ### Promotions & Loyalty
 - Promo code management (`/promotions/codes`) and a validation preview
-- **Buy-X-Get-Y offers** (`menu_offers`): managed on the web `/offers` page and at `/promotions/offers`, with optional start and end dates
+- **Menu offers** (`menu_offers`), managed on the web `/offers` page and at `/promotions/offers`:
+  - Kinds: buy X get Y of the same dish free, buy X of one dish get Y of another free, a percentage off a dish, and several dishes for a combo price
+  - When: optional start and end dates, days of the week and a daily time window (happy hour; an end before the start runs past midnight), in `app.timezone`
+  - Where: every branch, or one branch (applied by the order's branch)
+  - Advertised: `GET /promotions/offers/public` (no login) feeds a Deals strip on the menu, a badge on menu cards and dish pages, and the mobile menu
+  - Suggestions: the quote (`/orders/quote`, `/orders/public/quote`) returns `appliedOffers` and `offerHints` such as "Add 1 more Kelewele: it's free"; the web cart and mobile cart show them with an Add button
+  - `scripts/dev/seed_offers_demo.py` adds one demo offer of each kind
 - Loyalty ledger (`EARN`, `REDEEM`, `ADJUST`), with automatic earning, redemption at checkout and clawback on refunds. Rules are set with `LOYALTY_*` variables
 - Mobile: the profile shows the points balance and history, and checkout has a switch to spend points
 
 ### Inventory
-- Ingredients with units, cost, low-stock level and a stock ledger (restock, used by order, order cancelled, waste, stock count)
-- Recipes per menu item. Orders deduct stock and cancellations return it
-- Items are taken off the menu automatically when an ingredient runs out, and come back when restocked
-- Optionally reject orders that would take stock below zero (`INVENTORY_BLOCK_WHEN_INSUFFICIENT`)
-- Low-stock alerts on `/topic/inventory.alerts`, shown live to managers in the web app
-- Web `/inventory` page, and a recipe editor on the menu page
+- Ingredients with units, cost, a low-stock level and a stock ledger (restock, used by order, order cancelled, waste, stock count). Each movement records its branch and the cost per unit at the time
+- **Stock is per branch.** Each branch receives, counts and uses its own stock; a branch that has never received or counted an ingredient does not track it (its orders use none of it). Branch managers and cashiers work on their own branch; admins choose one, or see every branch together. The restaurant's own stock (no branch) is used when there are no branches
+- Recipes per menu item, plus **extra ingredients per modifier option** (e.g. "Whole chicken" uses one more chicken). Orders deduct both from the ordering branch; cancellations before preparation put them back
+- A dish is **sold out at a branch** when an ingredient runs out there, and back once restocked. It stays on the customer menu while another branch can make it (`soldOutBranchIds` on menu items); the POS hides it at that branch. A dish switched off by hand is never switched back on
+- Orders that would take a branch's stock below zero are refused (on by default; `INVENTORY_BLOCK_WHEN_INSUFFICIENT=false` allows negative stock instead)
+- Inactive ingredients are ignored: not deducted, never block an order, never make a dish sold out
+- Restocks record the price paid per unit and the supplier; the latest price becomes the ingredient's cost
+- **Food cost report** (`GET /inventory/reports/food-cost`, Inventory page): ingredients used by orders at their recorded cost against net sales (food cost %), waste, stock-count differences, purchases, and each dish's recipe cost and margin
+- Low-stock alerts per branch on `/topic/inventory.alerts`, shown live to managers in the web app
+- Web `/inventory` page (branch picker, restock with price and supplier, food cost), and a recipe editor on the menu page with option ingredients and recipe cost
 
 ### Customer Feedback
-- Customers rate a completed or delivered order once (overall, food, service or delivery, and a comment); dine-in guests rate from the web table QR page
-- Managers see averages, the rating spread and comments, and can reply. Ratings of 2 or lower raise a live alert
-- Web `/feedback` page; the order detail page shows the rating. Mobile: rate from the order screen and see the reply
+- Customers rate a completed or delivered order once (overall, food, service or delivery, and a comment): in the mobile app, on the website's order page, or (dine-in guests without an account) from the table QR page
+- Customers are asked: a push notification when a pickup/dine-in order is completed or a delivery is delivered opens the order to rate it
+- Rating windows: signed-in customers for 14 days after the order (`app.feedback.customer-window-days`), table guests for 2 hours
+- Each rating belongs to the order's branch: branch managers see, are alerted about and answer only their branch's (plus ratings of orders that have no branch, a shared queue); admins see all or filter by branch. Ratings of 2 or lower raise a live alert for that branch's managers
+- Ratings are attributed to the staff member who took the order (service) and the rider who delivered it (delivery); `GET /feedback/breakdown` and the Feedback page show averages per rider, per staff member and per dish (food)
+- Replies reach signed-in customers by WhatsApp and in the app; guests can leave a phone number for a WhatsApp reply and see the reply on the table page while their phone remembers the order
+- Web `/feedback` page (branch filter, breakdowns, replies); the order detail page shows the rating
+
+### Biometric Attendance Devices
+- **Hikvision terminals** (face, fingerprint, card) read by a standalone **attendance gateway** on the restaurant network (`attendance-gateway/`, Java 21 + SQLite): live ISAPI alert stream plus periodic event search to recover anything missed, an offline queue that keeps every scan until the backend confirms it, encrypted device logins that never leave the restaurant, heartbeats, and a local simulator for testing
+- Backend (`/attendance/gateway/*`): revocable per-gateway keys (stored hashed), idempotent event ingestion (device serial + event id), device time kept, events up to 7 days late accepted
+- Direction is never guessed: the terminal's own check-in/break/check-out status, or a fixed direction per terminal (e.g. exit-only); otherwise the scan waits for review. A second clock-in is refused, never turned into a clock-out; double scans within 5 minutes are ignored
+- Accepted scans are ordinary attendance records (source DEVICE): lateness, early leave, breaks, missed clock-outs, timesheets, overtime and payroll apply as for POS clock-ins
+- Web **HR > Attendance Devices**: health overview with alerts (gateway silent, device offline, queue backing up, clock drift, unknown people), review queue (record as / try again / don't count, audited), devices, device user to employee links, gateways (key shown once, rotate, revoke)
+- Designed for other makes (ZKTeco) through a connector interface in the gateway
 
 ### Staff Scheduling and Timesheets
-- Weekly rota with overlap checks; staff clock in and out (with breaks)
+- **HR > Schedule** is where shifts are planned: shift templates with staffing levels, a week board with coverage and open shifts, drafts checked against leave, rest time, shift length, weekly hours, availability, branch assignment and employment status, then published (all, or one shift at a time) with staff notified
+- **Copy previous week**: copies a week's shifts to the next as drafts; shifts that would break a rule in the new week are skipped and listed
+- **Labour cost**: the board estimates the rota's wages from paid hours and each employee's active contract (salaries converted to an hourly figure as payroll does); per-person figures only for those who may see pay
+- **Open shifts**: staff see unassigned published shifts at their branches (HR > My schedule) and take one, under the same rules; the branch's managers are told
+- Shift swaps between colleagues, approved by a manager; availability per employee; limits per organisation or branch
+- The quick rota API (`/scheduling/shifts`) goes through the same HR rules and publishes straight away (warnings need `acknowledgeWarnings`); staff need an employee record. Removing a published shift cancels it and tells the person
+- Web `/schedule`: the published rota, clock in and out (with breaks) and timesheets; managers plan in HR > Schedule
 - Timesheets show worked vs scheduled hours, overtime (over 8 h a day), late arrivals (over 5 minutes) and missed shifts. Managers can correct entries with a reason
-- Web `/schedule` page for all staff roles
 
 ### Report Exports
 - CSV or PDF downloads of sales, daily reconciliation, the audit trail and timesheets (`/reports/*`)
@@ -168,7 +212,7 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
 - Phone numbers are normalised to international format (default country code 233)
 
 ### Real-time
-- STOMP over plain WebSocket at `/ws`
+- STOMP over plain WebSocket at `/ws`, **signed in with the access token on CONNECT** and with every subscription checked by role and ownership (see `documentation/WEBSOCKET_EVENTS.md`); public screens use only public topics
 - Staff topics: new orders, status changes, tables, payments, deliveries
 - Per-order topics for customers: `/topic/orders.{id}`, `.payments` and `.delivery`
 - The mobile app uses one shared STOMP connection (order tracking, table tracking, group cart). Screens fall back to polling while it is disconnected
@@ -188,8 +232,8 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
 - Homepage (`/`) built from the live menu: dishes available today, categories, how table ordering works, reservations, about and visit sections
 - Menu (`/explore`) with search, category filter, sorting, an "available now" filter, grid and list views, and filters kept in the URL. Dish page (`/explore/[id]`) shows modifier groups with their prices
 - Reservations (`/reserve`): book by date, time slot, party size and table; manage or cancel a booking by phone number
-- QR table ordering (`/scan/[token]`), designed for phones: options in a bottom sheet, floating cart, kitchen notes, a live progress tracker for each order, paying your own share of a split bill, and rating a finished order
-- Running bill (`/bill/[token]`) and a dark display-screen order board (`/orders-status`)
+- QR table ordering (`/scan/[token]`), designed for phones, with no app or account: the guest enters a phone number (name optional) before the menu, then orders with options in a bottom sheet, a floating cart and kitchen notes, follows a live progress tracker for each order, calls a waiter or asks for the bill, pays the whole order by Mobile Money (phone prefilled) or their share of a split bill, and rates a finished order. The phone is stored on the order (`guest_name`, `guest_phone`) for staff, never on public views
+- Running bill (`/bill/[token]`) and a dark display-screen pickup board (`/orders-status`)
 - Account pages for the links the backend sends: `/forgot-password`, `/reset-password`, `/verify-email`
 
 ### Staff Web App (Next.js)
@@ -255,6 +299,9 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
     - 3 delivery zones, promo codes and a buy-X-get-Y offer
     - About 90 orders with 30 days of history: kitchen tickets at every stage, deliveries assigned to riders, customer reviews
     - Reservations, a week of staff rota, an open cash shift and an open group-order session
+    - HR (`seed_hr.py`): employees, contracts, documents, schedules, attendance, leave, timesheets, tip pools, payroll with bank/MoMo/cash payout details (bank and MoMo payslips left unpaid so payment files can be downloaded) and recruitment
+    - Everything else (`seed_extras.py`): restaurant profile, printers, dish photos, East Legon history, saved addresses and favourites, loyalty spent at checkout, failed and retried MoMo payments, a closed shift with a cash shortfall, discount/void/full and part refunds, a signed-off reconciliation, split bills (staff, guest QR and group by-items), waiter calls and a bill request, a served-unpaid table, a walkout, guest feedback, review replies, stock delivery/waste/count with a dish taken off the menu, and a pickup awaiting payment (cancelled after 30 minutes; `scripts/dev/seed_pickup_demo.py` makes fresh pickups, including a paid READY one to test the handover)
+  - `run-backend-local.sh` relaxes the auth and PIN rate limits for local seeding (`RATE_LIMIT_AUTH_REQUESTS`, `RATE_LIMIT_PIN_REQUESTS`)
   - `run-web-local.sh` builds the web app for a given backend port and serves it
   - Steps are in `documentation/DEPLOYMENT_READINESS.md` → "Local test environment"
 
@@ -263,22 +310,13 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
 ## 2. Not Yet Implemented ❌
 
 ### Business features
-- **Push notifications** for the mobile app (Expo push or FCM)
 - **Native rider app** (riders currently use the web `/rider` page) and an in-app map view (customers get a map link)
 - **Third-party delivery integration** (e.g. Bolt Food, Glovo)
-- **Printable / thermal receipts** (ESC/POS) and kitchen ticket printing
-- **Customer-facing web ordering for pickup and delivery** (the web customer pages cover browsing, reservations and dine-in QR ordering only)
-- **Customer accounts on the web** (sign-in, saved addresses, order history and favourites are only in the mobile app; favourites don't exist anywhere)
-- **Guest "call a waiter" / service requests** (there is no backend endpoint; the old button that only showed a message has been removed)
-- **Cash as an offline payment**: every payment method, cash included, goes through the payment provider and needs a payer phone number
-- **Item-level "ready" on the KDS** (the API tracks status per order, not per item)
-- **Restaurant profile API** (name, hours and address are set with environment variables)
-- **Multi-language / localization**
+- **Prepayment for risky dine-in tables** (a second QR order while the first is unpaid above a limit waits for a waiter): proposed, not built
+- **Refunding duplicate payments taken before the pay-once fix** is a manual step (Financial → Refund)
 
-### Known issues (found while seeding local test data)
-- ~~Orders from the mobile app had no branch~~ ✅ Fixed. Every order now gets a branch, tried in this order: the dine-in table, the staff member who created it, an optional `branchId` on the request, the delivery zone's branch, `ORDER_DEFAULT_BRANCH_CODE`, and finally the only active branch if there is just one. Orders that still have no branch (older orders, or several branches with no default) are a shared queue: staff assigned to any branch can see and process them, while orders that belong to another branch stay off-limits
-- **Two logins in the same second fail with a 500 error.** Refresh tokens have no unique ID (`jti`) and their issue time is in whole seconds, so two logins by the same user within one second produce the same token and break the unique index. A double-tap on "Sign in" can trigger it, and it makes `AccountRecoveryIntegrationTest` fail depending on timing. Fix: add `.id(UUID.randomUUID().toString())` to the token builder in `JwtService`
-- ~~Dashboard "Best sellers" names were blank~~ ✅ Fixed: the API sends top items as `name` but the web read `itemName`; the web client now accepts both
+### Known issues
+- None open at the moment (WebSocket sign-in was added on 2026-11-12)
 
 ### Platform & operations
 - **CI/CD pipeline**: no `.github/workflows` or other CI config yet
@@ -302,7 +340,7 @@ Pre-launch checks (sandbox provider tests, the Postgres migration check, device 
 ## 3. Suggested Priority
 
 1. **Verify before merging**: the Postgres Flyway check for V9–V19, then a click-through of the web and mobile flows using the seeded local environment (`scripts/dev/`)
-2. **Fix the remaining known issue** above: the same-second refresh-token collision
+2. **Payroll follow-ups**: provider-specific bank and Mobile Money file formats once a bank or provider is chosen
 3. **Sandbox the providers**: Paystack test keys, a WhatsApp Cloud API test number, a Hubtel or Arkesel sender ID, an SMTP account, and Cloudinary (or a mounted volume for local images)
 4. **CI/CD and production hardening**: secrets, TLS, lock down admin tools, and a pipeline running backend, web and mobile tests plus the Postgres check
-5. **Push notifications**, then receipt printing and customer web ordering
+5. **Native rider app** and third-party delivery integration

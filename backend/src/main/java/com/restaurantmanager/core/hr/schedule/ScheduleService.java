@@ -11,6 +11,7 @@ import com.restaurantmanager.core.hr.branch.BranchAssignmentRepository;
 import com.restaurantmanager.core.hr.common.HrAuditService;
 import com.restaurantmanager.core.hr.employee.EmployeeEntity;
 import com.restaurantmanager.core.hr.employee.EmployeeRepository;
+import com.restaurantmanager.core.hr.leave.LeaveLookup;
 import com.restaurantmanager.core.hr.org.PositionEntity;
 import com.restaurantmanager.core.hr.org.PositionRepository;
 import com.restaurantmanager.core.security.UserPrincipal;
@@ -66,6 +67,8 @@ public class ScheduleService {
     private final HrAccessService accessService;
     private final HrAuditService audit;
     private final ScheduleNotifier notifier;
+    private final LeaveLookup leaveLookup;
+    private final LabourCostCalculator labourCost;
     private final ZoneId zone;
 
     public ScheduleService(WorkScheduleRepository scheduleRepository, EmployeeRepository employeeRepository,
@@ -73,7 +76,9 @@ public class ScheduleService {
                            PositionRepository positionRepository, ShiftTemplateRepository templateRepository,
                            AvailabilityRepository availabilityRepository, SwapRequestRepository swapRepository,
                            SchedulingSetupService setupService, HrAccessService accessService, HrAuditService audit,
-                           ScheduleNotifier notifier, @Value("${app.timezone:Africa/Accra}") String timeZone) {
+                           ScheduleNotifier notifier, LeaveLookup leaveLookup, LabourCostCalculator labourCost,
+                           @Value("${app.timezone:Africa/Accra}") String timeZone) {
+        this.labourCost = labourCost;
         this.scheduleRepository = scheduleRepository;
         this.employeeRepository = employeeRepository;
         this.assignmentRepository = assignmentRepository;
@@ -86,6 +91,7 @@ public class ScheduleService {
         this.accessService = accessService;
         this.audit = audit;
         this.notifier = notifier;
+        this.leaveLookup = leaveLookup;
         this.zone = ZoneId.of(timeZone);
     }
 
@@ -118,7 +124,9 @@ public class ScheduleService {
                 .toList();
 
         List<CoverageCell> coverage = coverage(branchId, from, to, shifts);
-        return new BoardView(branchId, from, to, toViews(shifts, employees), rows, coverage, setupService.effectivePolicy(branchId));
+        // The total is shown to schedulers; per-person figures only to those who may see pay.
+        LabourCostCalculator.LabourCost labour = labourCost.estimate(shifts, employees, access.has(HrPermission.COMPENSATION_VIEW));
+        return new BoardView(branchId, from, to, toViews(shifts, employees), rows, coverage, setupService.effectivePolicy(branchId), labour);
     }
 
     /** For each active template at the branch and each matching day: assigned vs required staff, plus open shifts. */
@@ -301,7 +309,7 @@ public class ScheduleService {
         Map<UUID, EmployeeEntity> employees = employeeMap(drafts);
         List<ScheduleRules.Issue> problems = new ArrayList<>();
         for (WorkScheduleEntity draft : drafts) {
-            EmployeeEntity employee = employees.get(draft.getEmployeeId());
+            EmployeeEntity employee = draft.getEmployeeId() == null ? null : employees.get(draft.getEmployeeId());
             if (employee == null) {
                 continue;
             }
@@ -319,7 +327,7 @@ public class ScheduleService {
             draft.setStatus(ScheduleStatus.PUBLISHED);
             draft.setPublishedAt(now);
             draft.setPublishedBy(access.userId());
-            EmployeeEntity employee = employees.get(draft.getEmployeeId());
+            EmployeeEntity employee = draft.getEmployeeId() == null ? null : employees.get(draft.getEmployeeId());
             if (employee != null) {
                 draft.setUserId(employee.getUserId()); // the login may have been linked after drafting
                 notify.add(employee.getUserId());
@@ -357,8 +365,10 @@ public class ScheduleService {
                 .map(ScheduleService::interval)
                 .toList();
         boolean assigned = assignmentRepository.existsActiveAt(employee.getId(), branchId, local.toLocalDate());
+        List<ScheduleRules.LeavePeriod> leave = leaveLookup.periods(employee.getId(), local.toLocalDate(),
+                candidate.end().minusSeconds(1).atZone(zone).toLocalDate());
         return ScheduleRules.evaluate(candidate, others, setupService.effectivePolicy(branchId), employee.getEmploymentStatus(),
-                assigned, availabilityRepository.findByEmployeeIdOrderByCreatedAtDesc(employee.getId()), zone);
+                assigned, availabilityRepository.findByEmployeeIdOrderByCreatedAtDesc(employee.getId()), leave, zone);
     }
 
     static void enforce(List<ScheduleRules.Issue> issues, boolean acknowledged) {
@@ -454,5 +464,5 @@ public class ScheduleService {
                                long assigned, long open, String state) {}
 
     public record BoardView(UUID branchId, LocalDate from, LocalDate to, List<ShiftView> shifts, List<BoardEmployee> employees,
-                            List<CoverageCell> coverage, ScheduleRules.Policy policy) {}
+                            List<CoverageCell> coverage, ScheduleRules.Policy policy, LabourCostCalculator.LabourCost labour) {}
 }

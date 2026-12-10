@@ -59,14 +59,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String method = request.getMethod();
         String path = request.getRequestURI();
         if ("GET".equalsIgnoreCase(method)
-                && ("/menu/items".equals(path) || "/tables/public".equals(path))) {
+                && ("/menu/items".equals(path) || "/tables/public".equals(path)
+                    || (path.startsWith("/orders/public/") && path.endsWith("/rating")))) {
             return new LimitSpec("public", rateLimitProps.getPublicRequests(), rateLimitProps.getPublicWindowSeconds() * 1000L);
         }
         if (!"POST".equalsIgnoreCase(method)) {
             return null;
         }
         if ("/qr/sessions/link".equals(path) || (path.startsWith("/orders/public/") && path.endsWith("/feedback"))
-                || (path.startsWith("/tables/public/") && path.endsWith("/requests"))) {
+                || (path.startsWith("/tables/public/") && path.endsWith("/requests"))
+                || path.startsWith("/dining/public/")) {
             return new LimitSpec("public", rateLimitProps.getPublicRequests(), rateLimitProps.getPublicWindowSeconds() * 1000L);
         }
         if ("/auth/login".equals(path) || "/auth/register".equals(path) || "/auth/refresh".equals(path)

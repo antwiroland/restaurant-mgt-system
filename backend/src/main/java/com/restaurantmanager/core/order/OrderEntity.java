@@ -85,6 +85,20 @@ public class OrderEntity {
     @Column(length = 1000)
     private String notes;
 
+    @Column(name = "guest_name", length = 80)
+    private String guestName;
+
+    @Column(name = "guest_phone", length = 20)
+    private String guestPhone;
+
+    /** Set when a manager wrote this unpaid order off as a walkout; it then counts as settled. */
+    @Column(name = "walkout_id")
+    private UUID walkoutId;
+
+    /** When the kitchen marked a dine-in order served. */
+    @Column(name = "served_at")
+    private Instant servedAt;
+
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal subtotal;
 
@@ -166,6 +180,25 @@ public class OrderEntity {
     @Column(name = "stock_deducted", nullable = false)
     private boolean stockDeducted;
 
+    /** Course dining: the meal (one party's sitting) this order is part of. */
+    @Column(name = "dining_order_id")
+    private UUID diningOrderId;
+
+    /** Course dining: the course this order's dishes belong to; null when sent straight to the kitchen. */
+    @Column(name = "dining_order_course_id")
+    private UUID diningOrderCourseId;
+
+    /** The station that prepares this order (e.g. KITCHEN, BAR); null: the main kitchen. */
+    @Column(name = "kitchen_station", length = 40)
+    private String kitchenStation;
+
+    /** When a held course order was released to the kitchen, and by whom. */
+    @Column(name = "released_at")
+    private Instant releasedAt;
+
+    @Column(name = "released_by")
+    private UUID releasedBy;
+
     @PrePersist
     public void prePersist() {
         Instant now = Instant.now();
@@ -177,6 +210,31 @@ public class OrderEntity {
         }
         createdAt = now;
         updatedAt = now;
+    }
+
+    @jakarta.persistence.PreUpdate
+    public void preUpdate() {
+        updatedAt = Instant.now();
+    }
+
+    public UUID getWalkoutId() {
+        return walkoutId;
+    }
+
+    public void setWalkoutId(UUID walkoutId) {
+        this.walkoutId = walkoutId;
+    }
+
+    public boolean isWrittenOff() {
+        return walkoutId != null;
+    }
+
+    public Instant getServedAt() {
+        return servedAt;
+    }
+
+    public void setServedAt(Instant servedAt) {
+        this.servedAt = servedAt;
     }
 
     public UUID getId() {
@@ -313,6 +371,22 @@ public class OrderEntity {
 
     public void setNotes(String notes) {
         this.notes = notes;
+    }
+
+    public String getGuestName() {
+        return guestName;
+    }
+
+    public void setGuestName(String guestName) {
+        this.guestName = guestName;
+    }
+
+    public String getGuestPhone() {
+        return guestPhone;
+    }
+
+    public void setGuestPhone(String guestPhone) {
+        this.guestPhone = guestPhone;
     }
 
     public BigDecimal getSubtotal() {
@@ -570,4 +644,15 @@ public class OrderEntity {
     public void setTrackingCodeSealed(String trackingCodeSealed) {
         this.trackingCodeSealed = trackingCodeSealed;
     }
+
+    public UUID getDiningOrderId() { return diningOrderId; }
+    public void setDiningOrderId(UUID diningOrderId) { this.diningOrderId = diningOrderId; }
+    public UUID getDiningOrderCourseId() { return diningOrderCourseId; }
+    public void setDiningOrderCourseId(UUID diningOrderCourseId) { this.diningOrderCourseId = diningOrderCourseId; }
+    public String getKitchenStation() { return kitchenStation; }
+    public void setKitchenStation(String kitchenStation) { this.kitchenStation = kitchenStation; }
+    public Instant getReleasedAt() { return releasedAt; }
+    public void setReleasedAt(Instant releasedAt) { this.releasedAt = releasedAt; }
+    public UUID getReleasedBy() { return releasedBy; }
+    public void setReleasedBy(UUID releasedBy) { this.releasedBy = releasedBy; }
 }

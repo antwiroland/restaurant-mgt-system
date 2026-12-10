@@ -435,3 +435,226 @@ Format: [Phase N - Title] followed by Added / Changed / Decisions.
 ### Verified
 - Backend: 261 tests pass (H2). Web: 32 tests, typecheck and production build. Mobile: 48 tests and typecheck.
 - Not yet run: the Postgres Flyway smoke test (`mvn test -Ppostgres-it`), because the Docker engine was not available.
+
+---
+
+## [HR - Employees, Branches, Scheduling, Attendance, Timesheets] - 2026-11-09
+
+Human resources module under `/hr/**`. Full design, rules and tests: `documentation/hr/`.
+
+### Added
+- Employee registry linked (optionally) to staff logins, departments and positions, employment contracts with renewals, private employee documents, an HR audit trail and a read-only self-service profile.
+- HR permission model: role defaults plus per-user grants managed by admins, with strict branch scope (`HrAccessService`).
+- Multi-branch: assignment history, transfers, secondary and temporary assignments, extra branch scope per user, branch workforce headcount.
+- Shift scheduling: templates, policies, validation (overlap, rest, length, weekly hours, availability), draft/publish with push notifications, coverage, availability and shift swaps; the existing rota keeps working.
+- Attendance: idempotent clock events, breaks, late/early/overtime, corrections with second-person approval, policies, POS staff clock with personal clock PINs and lockout.
+- Timesheets from attendance (draft → submitted → reviewed → approved → locked), effective-dated overtime rules, public holidays and overtime pre-authorisation.
+
+### Migrations
+- `V27__hr_foundation.sql` to `V31__hr_timesheets_overtime.sql`
+
+### Verified
+- Backend suite green at each phase; each migration booted on PostgreSQL by hand (see `documentation/hr/HR_IMPLEMENTATION_PROGRESS.md`).
+
+---
+
+## [HR - Leave] - 2026-11-12
+
+### Added
+- Leave types and effective-dated entitlements (per branch and employment type; none seeded), yearly balances with a ledger, pro-rating, monthly accrual and capped carry-over, HR adjustments.
+- Leave requests counting working or calendar days (holidays, half days) with a configurable approval chain (reporting manager, branch manager, HR), required documents, cancellation and push notifications.
+- Approved leave blocks scheduling, shows as `LEAVE` on timesheets and `ON_LEAVE` on the attendance board.
+- Web: `/hr/leave`, `/hr/my-leave`, a Leave tab on employee profiles. Seed data for leave.
+
+### Migrations
+- `V32__hr_leave.sql`
+
+### Verified
+- Backend 384 tests; web HR suites 25/25; V32 on PostgreSQL 28/28 API checks.
+
+---
+
+## [HR - Payroll] - 2026-11-12
+
+### Added
+- Configurable deduction and employer-contribution rules (percent, fixed, progressive brackets, pre-tax, caps; no statutory rates seeded).
+- Payroll runs per branch and period from contracts, locked timesheets (approved overtime, holiday/weekend/night premiums) and unpaid leave, with one-off adjustments; draft → calculated → approved by someone else → finalized → paid. A timesheet is paid in one run only.
+- Web: `/hr/payroll`, `/hr/my-payslips`.
+
+### Migrations
+- `V33__hr_payroll.sql`
+
+### Verified
+- Backend 394 tests; web HR suites 30/30; V33 on PostgreSQL 31/31 API checks.
+
+---
+
+## [HR - Tips and Service Charge] - 2026-11-12
+
+### Added
+- Sharing rules (by hours, hours × position points, or equally; house share; minimum time; taxable) and pools per branch and period built from paid orders. Shares are exact to the cent, approved by a second person and paid through each person's home-branch payroll.
+- Web: `/hr/tips`; shares on My Payslips.
+
+### Migrations
+- `V34__hr_tips_service_charge.sql`
+
+### Verified
+- Backend 402 tests; web HR suites 34/34; V34 on PostgreSQL 37/37 API checks.
+
+---
+
+## [HR - Recruitment] - 2026-11-12
+
+### Added
+- Vacancies, deduplicated candidates with private CVs, a hiring pipeline with stage history, interviews and trial shifts (interviewers record results), offers with pay visible only to those allowed, a one-step hire creating the employee, a draft contract and copied documents, and candidate anonymisation.
+- Recruitment added to branch managers' default HR permissions (branch-scoped).
+- Web: `/hr/recruitment`; "Interviews I run" on My Schedule.
+
+### Migrations
+- `V35__hr_recruitment.sql`
+
+### Verified
+- Backend 408 tests; web HR suites 38/38; V35 on PostgreSQL 36/36 API checks.
+
+---
+
+## [Fixes - POS, KDS, pickup board, guest QR ordering] - 2026-11-12
+
+### Fixed
+- POS orders now reach the KDS straight away. Realtime events (orders, tables, payments) were sent inside the
+  transaction, so the KDS reloaded before the new order was committed and only saw it on the next 15-second poll.
+  They are now sent after commit (`common/AfterCommit`).
+- A table used for a dine-in order is no longer offered as free. Placing the order marked the table OCCUPIED but did
+  not clear the 2-minute per-user table cache or publish `/topic/tables.status`; both now happen on commit. The POS
+  greys out tables that are not AVAILABLE, clears the selected table after a successful order and reloads the
+  tables. A table opened from the floor plan (`/pos?table=`) can still take another round.
+
+### Changed
+- `/orders-status` is now the pickup order board: pickup orders only, order numbers grouped by status in four
+  columns like the KDS (Received, Accepted, Preparing, Ready to collect). `GET /orders/public/status` returns
+  `{orderNumber, status, updatedAt}` only: no items, table, customer or full order id.
+- Table QR page (`/scan/{token}`): guests enter a phone number (name optional) before the menu. No app or account is
+  needed. The contact is remembered on that device and sent as `guestName` / `guestPhone`. It is no longer folded
+  into the order notes, which the kitchen ticket and table tracking show. Staff see it on the order page.
+- Guests can pay a whole order by Mobile Money (`POST .../orders/{orderId}/pay`), with their phone prefilled, as
+  well as splitting the bill. Table tracking returns `total` and `amountPaid`, so paid orders show as paid.
+
+### Migrations
+- `V37__order_guest_contact.sql` (`orders.guest_name`, `orders.guest_phone`). V36 is on `feature/public-careers`:
+  merge that branch first, or Flyway will refuse V36 on a database that already has V37.
+
+### Verified
+- Backend `mvn test`: 412 run, 0 failures (+4 in `GuestTableAndPickupBoardIntegrationTest`); web 83 passed; `tsc` clean.
+
+---
+
+## [Pickup paid before the kitchen] - 2026-11-12
+
+### Changed
+- Pickup orders are paid before the kitchen sees them. An unpaid pickup order stays PENDING ("awaiting payment"):
+  it is not on the KDS or the pickup board, and staff cannot move it to CONFIRMED (409). A successful payment
+  (cash at the POS, MoMo or card) confirms it, and that now publishes `/topic/orders.status`, so the KDS and the
+  pickup board update at once.
+- The pickup board starts at "In queue" (paid): columns In queue, Preparing, Ready to collect.
+- The POS says "Take payment to send it to the kitchen" after creating a pickup order.
+- `UnpaidPickupExpiryJob` cancels pickup orders still unpaid after `orders.unpaid-pickup.expire-after-minutes`
+  (default 30) that have no payment waiting for approval, and releases their stock and promo codes.
+- Dine-in is unchanged: it goes to the kitchen at once and is paid at the end.
+
+### Verified
+- Backend `mvn test`: 424 run, 0 failures (+3 pickup tests; KDS and status tests updated for the new rule);
+  web 94 passed.
+
+---
+
+## [Dine-in payment safety: watch, alerts, walkouts] - 2026-11-12
+
+Dine-in stays pay-at-the-end; guests are never prompted. Staff are told when to go to a table with the bill.
+
+### Added
+- Floor plan: each table shows what it owes and its state ("Served 25 min ago · not paid", "Asked for the bill");
+  tables that need staff are outlined in red and listed at the top with the total owed. Refreshes every minute.
+- Alerts for cashiers (floor staff) and managers when a table has been served and unpaid for 20 minutes, or asked
+  for the bill 10 minutes ago and is still unpaid (`tables.payment-watch.*`). A dismissed alert stays hidden until
+  the table's situation changes.
+- Walkouts: a manager records that guests left without paying (reason, note). The unpaid orders are written off,
+  the table is freed, and the loss is recorded with who took the orders and any phone the guests left. Audited.
+- Walkout report (`/reports/walkouts`, CSV/PDF, Reports page), with losses by staff member.
+- `orders.served_at` (set when the kitchen marks a dine-in order served) and `orders.updated_at` now updated on
+  every save.
+
+### Migrations
+- `V38__table_walkouts.sql` (`table_walkouts`, `orders.walkout_id`, `orders.served_at`).
+
+### Verified
+- Backend `mvn test`: 426 run, 0 failures (+2 in `TablePaymentIntegrationTest`); web 97 passed; `tsc` clean.
+
+---
+
+## [Fixes - staff screen layout and payments] - 2026-11-12
+
+### Fixed
+- The phone bottom bar showed on every screen size (an inline `display: grid` overrode `lg:hidden`). On laptops it
+  covered the bottom of pages: the POS "Send to kitchen" button and the last rows' Cancel buttons on Orders.
+- Orders list: the action buttons and total stay on one line instead of wrapping under each other.
+- Table drawer overflowed sideways: a long item list widened the drawer's grid. Drawers and modals now use a
+  shrinkable single column, and the table drawer's lists truncate.
+- Payments page: cash no longer asks for a MoMo number (cash takes an optional amount received and shows change; the
+  phone is required for Mobile Money only, optional for card).
+- Orders can be found by the number on the ticket (e.g. 7D63D7F5, with or without #) on the Payments page and in the
+  POS "Pay existing" flow: `GET /orders/lookup?number=` (admin, manager, cashier; 404 if none, 409 if ambiguous).
+
+### Verified
+- Backend 427 tests, web 97, `tsc` clean; checked in a browser at 1366×768 and 390×844.
+
+---
+
+## [Fixes - pay once, receipts from anything on the ticket] - 2026-11-12
+
+### Fixed
+- An order could be paid any number of times. Staff payments now charge what is still owed and refuse an order that
+  is already paid ("Order #7D63D7F5 has already been paid"). Before a new attempt, any attempt still waiting is
+  checked with the provider: a late success is recorded (and the new attempt refused); otherwise it is closed as
+  "Replaced by a new payment attempt", so only one payment can count.
+- Cash is stored once, already received (it was saved as INITIATED and then updated, and some rows were left
+  INITIATED). The reconciliation job no longer sends cash to the provider and closes any such row as failed.
+- Receipt Center: one search for the order number (7D63D7F5), receipt number (RCP-20261112-2FE7D111), payment
+  reference (CASH-DADB89D6) or a full order or payment id: `GET /payments/receipts/search?q=`.
+- A malformed id in a URL is a 400 (was 500); an unsupported HTTP method is a 405 (was 500).
+
+### Verified
+- Backend 431 tests (+4 in `PaymentOnceIntegrationTest`), web 103.
+
+---
+
+## [WebSocket sign-in, payslip PDF, payroll payment files] - 2026-11-12
+
+### Security
+- WebSocket (STOMP) connections are signed in with the access token on CONNECT; a bad, expired or refresh token is refused.
+  Every subscription is checked by role and ownership; anonymous connections only reach public topics; clients cannot SEND.
+- The public pickup board listens to `/topic/public.pickup-board` (a data-free ping) instead of the staff order topics.
+- Web staff screens (KDS, alerts, service-requests bell) and the mobile app send the token on every (re)connect.
+
+### Added (HR payroll)
+- Payslip PDF (`GET /hr/payslips/{id}/pdf`) from the payslip view, for payroll staff and the employee. Audited.
+- Payout details per employee (bank or Mobile Money, V39), on the employee profile ("Payout" tab) and in self-service
+  ("How I'm paid" on My payslips). Viewers without payroll processing see numbers masked. Changes audited without the numbers.
+- Payment files for finalized runs: one CSV per method for the bank's or Mobile Money provider's bulk upload, with who is
+  missing details. Refused while anyone due that way lacks details. Audited.
+
+### Migrations
+- `V39__hr_employee_payout_details.sql`
+
+### Verified
+- Backend 438 tests, web 107, mobile 48. Live on Docker PostgreSQL: subscription rules per role, a rendered payslip PDF, V39.
+
+---
+
+## [Payout details when adding an employee] - 2026-11-12
+
+### Added
+- The add-employee form has an optional "How they're paid" section (bank transfer, Mobile Money or cash, with a shortcut to
+  use their phone as the Mobile Money number). Details given there become the employee's payout details, shown on the
+  Payout tab and used in payroll payment files. Same validation as the Payout tab; a half-filled method refuses the whole
+  request, so no employee is added with incomplete details. Audited like other payout changes.
+- `POST /hr/employees` accepts an optional `payout` object. Switching payout method clears the other method's details.

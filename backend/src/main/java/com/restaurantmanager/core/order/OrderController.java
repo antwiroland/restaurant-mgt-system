@@ -6,6 +6,7 @@ import com.restaurantmanager.core.order.dto.GroupFinalizeRequest;
 import com.restaurantmanager.core.order.dto.GroupJoinRequest;
 import com.restaurantmanager.core.order.dto.GroupJoinResponse;
 import com.restaurantmanager.core.order.dto.GroupSessionResponse;
+import com.restaurantmanager.core.order.dto.GroupUpdateItemRequest;
 import com.restaurantmanager.core.order.dto.GroupViewResponse;
 import com.restaurantmanager.core.order.dto.OrderCancelRequest;
 import com.restaurantmanager.core.order.dto.OrderPublicStatusView;
@@ -168,10 +169,20 @@ public class OrderController {
         return ResponseEntity.noContent().build();
     }
 
+    /**
+     * Find an order by the number staff see (the first 8 characters of its id, e.g. 7D63D7F5) or by its full id.
+     * Lets the payment screens take what is printed on the ticket instead of a pasted id.
+     */
+    @GetMapping("/lookup")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    public OrderResponse lookup(@RequestParam String number, @AuthenticationPrincipal UserPrincipal principal) {
+        return orderService.lookupByNumber(number, principal);
+    }
+
     @GetMapping("/pickup/{pickupCode}")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
-    public OrderResponse findByPickupCode(@PathVariable String pickupCode) {
-        return orderService.findByPickupCode(pickupCode);
+    public OrderResponse findByPickupCode(@PathVariable String pickupCode, @AuthenticationPrincipal UserPrincipal principal) {
+        return orderService.findByPickupCode(pickupCode, principal);
     }
 
     @PostMapping("/dine-in/tables/{tableId}/close")
@@ -233,8 +244,41 @@ public class OrderController {
 
     @GetMapping("/group/sessions/{code}")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CUSTOMER')")
-    public GroupViewResponse viewGroupSession(@PathVariable String code) {
-        return orderService.viewGroupSession(code);
+    public GroupViewResponse viewGroupSession(@PathVariable String code,
+                                              @AuthenticationPrincipal UserPrincipal principal) {
+        return orderService.viewGroupSession(code, principal);
+    }
+
+    @PatchMapping("/group/sessions/{code}/items/{itemId}")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CUSTOMER')")
+    public GroupViewResponse updateGroupItem(@PathVariable String code,
+                                             @PathVariable UUID itemId,
+                                             @Valid @RequestBody GroupUpdateItemRequest request,
+                                             @AuthenticationPrincipal UserPrincipal principal) {
+        return orderService.updateGroupItem(code, itemId, request, principal);
+    }
+
+    @DeleteMapping("/group/sessions/{code}/items/{itemId}")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CUSTOMER')")
+    public GroupViewResponse removeGroupItem(@PathVariable String code,
+                                             @PathVariable UUID itemId,
+                                             @AuthenticationPrincipal UserPrincipal principal) {
+        return orderService.removeGroupItem(code, itemId, principal);
+    }
+
+    @PostMapping("/group/sessions/{code}/leave")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CUSTOMER')")
+    public void leaveGroupSession(@PathVariable String code,
+                                  @AuthenticationPrincipal UserPrincipal principal) {
+        orderService.leaveGroupSession(code, principal);
+    }
+
+    @PostMapping("/group/sessions/{code}/cancel")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CUSTOMER')")
+    public GroupViewResponse cancelGroupSession(@PathVariable String code,
+                                                @AuthenticationPrincipal UserPrincipal principal) {
+        return orderService.cancelGroupSession(code, principal);
     }
 
     @PostMapping("/group/sessions/{code}/finalize")

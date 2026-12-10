@@ -173,16 +173,53 @@ Admin/manager only.
 Staff only.
 
 ### GET `/orders/public/status`
-Public status board.
+Public pickup board. Paid pickup orders in CONFIRMED, PREPARING or READY (pickup is paid before it reaches the kitchen;
+unpaid ones stay PENDING, off the KDS and this board, and are cancelled after 30 minutes), each as `{orderNumber, status, updatedAt}`.
+`orderNumber` is the first 8 characters of the order id in capitals (the number on the POS and receipt). No items,
+notes, table, customer or full order id.
 
 ### POST `/orders/public/dine-in`
-Public table order creation.
+Public table order creation, no account needed. Body `{tableToken, items, notes?, promoCode?, guestName?, guestPhone?}`.
+`guestPhone` (optional + then 9–20 digits, spaces, brackets or dashes; 400 otherwise) is stored as digits on the order
+with `guestName`; staff see both on the order, public views never do. Placing a dine-in order marks the table OCCUPIED,
+clears the table caches after commit and publishes `/topic/tables.status`.
 
 ### GET `/orders/public/dine-in/tables/{tableToken}/bill`
 Public.
 
 ### GET `/orders/public/dine-in/tables/{tableToken}/tracking`
-Public.
+Public. Each order also carries `total` and `amountPaid`.
+
+### GET `/orders/lookup?number=`
+Admin, manager, cashier. The order whose id starts with the given 6–8 characters (the number staff see, e.g.
+7D63D7F5, with or without `#`), or a full id. 400 malformed, 404 none, 409 more than one match.
+
+### GET `/payments/receipts/search?q=`
+Admin, manager, cashier. A receipt from the order number, receipt number (`RCP-yyyyMMdd-XXXXXXXX`), payment
+reference (`CASH-…`, provider reference) or a full order or payment id. 404 `Receipt not found` when the order is
+unpaid.
+
+### POST `/payments/initiate` (pay once)
+For an unsplit order the amount is what is still owed; an order already paid is 409. Any attempt still waiting for
+the same order or share is checked with the provider first: a success is recorded (then 409 already paid), otherwise
+it is closed as `Replaced by a new payment attempt`. Cash is recorded as received in one write.
+
+### GET `/tables/payment-watch?branchId`
+Admin, manager, cashier (branch staff see their branch). Dine-in tables that still owe money: `outstanding`,
+`openOrders`, `allServed`, `lastServedAt` (when the kitchen marked the last order served), `billRequestedAt` (open
+"Request bill"), `risk` and `minutesWaiting`. `SERVED_UNPAID`: everything served and nothing paid for
+`tables.payment-watch.served-unpaid-minutes` (20). `BILL_WAITING`: the bill was asked for
+`tables.payment-watch.bill-waiting-minutes` (10) ago. Guests are never prompted; staff are alerted.
+
+### POST `/tables/{tableId}/walkout`
+Admin, manager (own branch). `{reason: WALKED_OUT | REFUSED_TO_PAY | OTHER, note?}` (note required for OTHER, max 500).
+Writes off every unpaid dine-in order at the table (`orders.walkout_id`; orders not yet served are closed as
+COMPLETED, stock is not returned), frees the table, closes guest sessions and records the amount owed, who took the
+orders (staff names, "QR (guest)"), the guests' phone numbers and who recorded it. Audited as `WALKOUT_RECORDED`.
+409 if nothing is owed. Written-off orders count as settled for closing tables and the guest bill.
+
+### GET `/reports/walkouts?from&to&branchId&format`
+Admin, manager. CSV or PDF; the PDF totals losses by who took the orders.
 
 ## 7. Group Orders
 
@@ -376,6 +413,7 @@ Under `/orders/public/dine-in/tables/{tableToken}/orders/{orderId}`. The order m
 - `GET /splits`
 - `POST /splits` `{parts (2-20), names?}`: equal split only
 - `POST /splits/{splitId}/pay` `{momoPhone, idempotencyKey}`: Mobile Money only; 409 if that share is paid or a payment for it is already in progress
+- `POST /pay` `{momoPhone, idempotencyKey}`: pay the whole order by Mobile Money; 409 if the bill is split, a payment is already waiting for approval, or the order is already paid. The same key returns the same payment
 - `POST /payments/{paymentId}/verify`: refreshes the payment status from the provider
 
 Group orders can be viewed (`GET /orders/{id}`, and they appear in `GET /orders`) by every customer who joined the group session. Only the customer who placed the order can split, change or cancel it.
@@ -459,6 +497,31 @@ Sends the user a reset link.
 
 ### GET `/audit`
 Admin/manager/cashier audit-log view with `action`, `from`, and `to` filters.
+
+## 13. Human resources (`/hr/**`)
+
+Staff roles only (`ADMIN`, `MANAGER`, `CASHIER`, `RIDER`). Each call also checks HR permissions and branch scope (see
+`ROLES_AND_PERMISSIONS.md` → Human Resources). Out-of-scope records answer **404**. Full request/response rules per endpoint:
+`documentation/hr/HR_TECHNICAL_DOCUMENTATION.md`.
+
+| Area | Endpoints |
+|---|---|
+| Access | `GET /hr/me/access`; admin: `GET /hr/access/permissions`, `GET/PUT /hr/access/grants[/{userId}]`, `PUT /hr/access/branches/{userId}` |
+| Organisation | `GET/POST/PUT /hr/departments[/{id}]`, `/hr/positions[/{id}]`, `.../archive`, `.../restore` |
+| Employees | `GET/POST /hr/employees`, `GET/PUT /hr/employees/{id}`, `.../status`, `.../link-user`, `.../transfer`, `.../assignments`, `.../audit`, `GET /hr/employees/linkable-users`, `POST /hr/employees/import-users`, `GET /hr/me/profile` |
+| Contracts & documents | `GET/POST /hr/employees/{id}/contracts`, `PUT /hr/contracts/{id}`, `.../activate`, `.../renew`, `.../end`, `GET /hr/contracts/due`; `GET/POST /hr/employees/{id}/documents` (multipart), `GET /hr/documents/{id}/download`, `.../archive` |
+| Branches | `POST /hr/assignments/{id}/end`, `GET /hr/branches/workforce` |
+| Scheduling | `GET/POST/PUT/DELETE /hr/schedules[/{id}]`, `.../cancel`, `POST /hr/schedules/publish`, `/hr/shift-templates`, `/hr/scheduling-policy`, availability, `/hr/shift-swaps`; self: `/hr/me/shifts`, `/hr/me/availability`, `/hr/me/swaps`, `/hr/me/swap-options` |
+| Attendance | `GET /hr/attendance/day`, `/hr/attendance/entries`, `POST /hr/attendance/clock`, `/hr/attendance/corrections[/{id}/decision]`, `/hr/attendance-policy`, `/hr/employees/{id}/clock-pin`; POS: `GET /hr/pos/roster`, `POST /hr/pos/clock`, `POST /hr/pos/me`; self: `/hr/me/attendance[/status]`, `/hr/me/clock`, `/hr/me/clock-pin` |
+| Timesheets & overtime | `/hr/timesheets` (generate, refresh, submit, review, approve, reopen, lock), `/hr/me/timesheets`, `/hr/overtime-rules`, `/hr/holidays`, `/hr/overtime-requests[/{id}/decision]` |
+| Leave | `/hr/leave-types`, `/hr/leave-policies`, `/hr/employees/{id}/leave-balances[/adjust]`, `/hr/leave-balances/{id}/transactions`, `/hr/leave-requests` (quote, decision, cancel, document), `/hr/leave-calendar`; self: `/hr/me/leave-balances`, `/hr/me/leave-requests` |
+| Payroll | `/hr/payroll-rules`, `/hr/payroll-runs[/{id}]` (calculate, adjustments, approve, reopen, finalize, pay, cancel), `GET /hr/payslips/{id}`, `GET /hr/payslips/{id}/pdf`, `GET /hr/me/payslips`, `GET/PUT /hr/employees/{id}/payout`, `GET/PUT /hr/me/payout`, `GET /hr/payroll-runs/{id}/payment-files[/{BANK|MOBILE_MONEY}]` |
+| Tips & service charge | `/hr/tip-rules`, `/hr/tip-pools[/{id}]` (calculate, approve, reopen, cancel), `GET /hr/me/tips` |
+| Recruitment | `/hr/vacancies[/{id}]` (status, applications), `/hr/applications/{id}` (stage, interviews, offer, offer-response, hire), `PUT /hr/interviews/{id}`, `/hr/candidates[/{id}]` (documents, anonymise), `GET /hr/candidate-documents/{id}/download`, `GET /hr/me/interviews` |
+
+HR-specific responses: scheduling returns **409** with `issues` for blocking problems and **422** with `issues` for warnings that need
+`acknowledgeWarnings: true`. POS clock calls are rate limited separately (`hrclock`). Paged HR lists return
+`{ "items": [...], "page", "size", "total" }` in the body.
 
 ## HTTP Status Codes
 

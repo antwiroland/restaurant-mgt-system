@@ -2,9 +2,13 @@
 
 import { Client } from "@stomp/stompjs";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
+import { DiningCoursesPanel } from "@/components/DiningCoursesPanel";
 import { GuestOrderActions } from "@/components/GuestOrderActions";
+import { SEND_NOW, effectiveCourseId, groupByCourse, hasCourseLines, orderedCourses } from "@/features/dining/dining";
+import { GuestRatePrompt } from "@/components/GuestRatePrompt";
+import { rememberOrder } from "@/features/orders/guestOrders";
 import { Skeleton } from "@/components/Skeleton";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
@@ -14,6 +18,7 @@ import { formatMoney } from "@/lib/brand";
 import { useBrand } from "@/components/BrandProvider";
 import { TableServiceButtons } from "@/components/TableServiceButtons";
 import { Spinner } from "@/components/Spinner";
+import { isValidGuestPhone, loadGuestContact, saveGuestContact, type GuestContact } from "@/features/orders/guestContact";
 import {
   createPublicDineInOrder,
   getMenuItemModifiers,
@@ -25,6 +30,9 @@ import {
   type PublicOrderTrackingRecord,
   type TableScanRecord,
   linkTableSession,
+  submitPublicDining,
+  type DiningCourseRecord,
+  type PublicDiningRecord,
 } from "@/lib/apiClient";
 
 type CartLine = {
@@ -34,6 +42,8 @@ type CartLine = {
   unitPrice: number;
   modifierOptionIds: string[];
   modifierSummary: string[];
+  /** Course dining: the course this dish waits for; empty sends it to the kitchen now. */
+  courseId?: string;
 };
 
 type SelectionByGroup = Record<string, string[]>;
@@ -72,8 +82,12 @@ export default function GuestScanMenuPage() {
   const [selectionByItemId, setSelectionByItemId] = useState<Record<string, SelectionByGroup>>({});
   const [cart, setCart] = useState<CartLine[]>([]);
   const [trackedOrders, setTrackedOrders] = useState<PublicOrderTrackingRecord[]>([]);
-  const [customerName, setCustomerName] = useState("");
-  const [customerPhone, setCustomerPhone] = useState("");
+  const [guest, setGuest] = useState<GuestContact | null>(null);
+  const [guestChecked, setGuestChecked] = useState(false);
+  const [editingGuest, setEditingGuest] = useState(false);
+  const [guestNameInput, setGuestNameInput] = useState("");
+  const [guestPhoneInput, setGuestPhoneInput] = useState("");
+  const [guestPhoneError, setGuestPhoneError] = useState("");
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(true);
   const [placing, setPlacing] = useState(false);
@@ -85,6 +99,33 @@ export default function GuestScanMenuPage() {
   const [sheetItemId, setSheetItemId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [justAdded, setJustAdded] = useState(0);
+  const [courses, setCourses] = useState<DiningCourseRecord[]>([]);
+  const [diningRefresh, setDiningRefresh] = useState(0);
+  const [sessionRef, setSessionRef] = useState<string | undefined>(undefined);
+
+  // A returning guest on this device skips the phone step.
+  useEffect(() => {
+    const saved = loadGuestContact();
+    setGuest(saved);
+    if (saved) {
+      setGuestNameInput(saved.name);
+      setGuestPhoneInput(saved.phone);
+    }
+    setGuestChecked(true);
+  }, []);
+
+  function submitGuest(event: React.FormEvent) {
+    event.preventDefault();
+    if (!isValidGuestPhone(guestPhoneInput)) {
+      setGuestPhoneError("Enter your phone number, e.g. 024 123 4567");
+      return;
+    }
+    const contact = { name: guestNameInput.trim(), phone: guestPhoneInput.trim() };
+    saveGuestContact(contact);
+    setGuest(contact);
+    setGuestPhoneError("");
+    setEditingGuest(false);
+  }
 
   useEffect(() => {
     if (!params?.token) {
@@ -102,6 +143,7 @@ export default function GuestScanMenuPage() {
       sessionId = window.crypto?.randomUUID?.() ?? `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       window.localStorage.setItem("rm-table-session-id", sessionId);
     }
+    setSessionRef(sessionId);
     void linkTableSession(token, sessionId).catch(() => undefined);
   }, [token]);
 
@@ -300,6 +342,13 @@ export default function GuestScanMenuPage() {
     }
   }
 
+  const onDiningLoaded = useCallback((dining: PublicDiningRecord) => setCourses(orderedCourses(dining.courses)), []);
+  const usesCourses = hasCourseLines(cart.map((line) => ({ courseId: line.courseId, beverage: line.item.beverage })));
+
+  function setLineCourse(lineKey: string, courseId: string) {
+    setCart((previous) => previous.map((line) => (line.key === lineKey ? { ...line, courseId: courseId || undefined } : line)));
+  }
+
   function updateQuantity(lineKey: string, delta: number) {
     setCart((previous) => {
       const existing = previous.find((line) => line.key === lineKey);
@@ -312,24 +361,49 @@ export default function GuestScanMenuPage() {
 
   async function placeOrder() {
     if (cart.length === 0 || !token) return;
+    if (!guest) {
+      setCartOpen(false);
+      setEditingGuest(true);
+      return;
+    }
     setPlacing(true);
     setError("");
     try {
-      const mergedNotes = [
-        notes.trim(),
-        customerName.trim() ? `Guest: ${customerName.trim()}` : "",
-        customerPhone.trim() ? `Phone: ${customerPhone.trim()}` : "",
-      ].filter(Boolean).join(" | ");
-
+      if (usesCourses) {
+        // Course dining: dishes for now go to the kitchen straight away, the rest wait for their course.
+        await submitPublicDining(token, {
+          notes: notes.trim() || undefined,
+          guestName: guest.name || undefined,
+          guestPhone: guest.phone,
+          sessionRef,
+          items: cart.map((line) => ({
+            menuItemId: line.item.id,
+            quantity: line.quantity,
+            modifierOptionIds: line.modifierOptionIds.length > 0 ? line.modifierOptionIds : undefined,
+            courseId: effectiveCourseId(line.courseId, line.item.beverage),
+          })),
+        });
+        setCart([]);
+        setNotes("");
+        setMessage("Your order is in. Anything for now is on its way; tap “Request next course” when you're ready for the next one.");
+        setCartOpen(false);
+        setDiningRefresh((value) => value + 1);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        getPublicTableTracking(token).then(setTrackedOrders).catch(() => {});
+        return;
+      }
       const order = await createPublicDineInOrder({
         tableToken: token,
-        notes: mergedNotes || undefined,
+        notes: notes.trim() || undefined,
+        guestName: guest.name || undefined,
+        guestPhone: guest.phone,
         items: cart.map((line) => ({
           menuItemId: line.item.id,
           quantity: line.quantity,
           modifierOptionIds: line.modifierOptionIds.length > 0 ? line.modifierOptionIds : undefined,
         })),
       });
+      rememberOrder(token, order.id); // lets this phone (only) rate it later, after the table has moved on
       setCart([]);
       setNotes("");
       setMessage(`Order #${order.id.slice(0, 8).toUpperCase()} is on its way to the kitchen.`);
@@ -394,6 +468,9 @@ export default function GuestScanMenuPage() {
             <p className="alert alert-success shadow-sm" role="status"><Icon name="checkCircle" size={18} className="mt-0.5 shrink-0" />{message}</p>
           ) : null}
 
+          {token && table ? <DiningCoursesPanel token={token} refreshKey={diningRefresh + liveTick} sessionRef={sessionRef} onLoaded={onDiningLoaded} /> : null}
+          {token ? <GuestRatePrompt tableToken={token} shownOrderIds={trackedOrders.map((o) => o.orderId)} refreshKey={liveTick} /> : null}
+
           {recentOrders.length > 0 ? (
             <section className="rounded-2xl border border-line bg-surface p-4 shadow-sm" aria-labelledby="your-orders">
               <div className="flex items-center justify-between gap-3">
@@ -427,7 +504,7 @@ export default function GuestScanMenuPage() {
                           ))}
                         </ol>
                       )}
-                      <GuestOrderActions tableToken={token} order={order} refreshKey={liveTick} />
+                      <GuestOrderActions tableToken={token} order={order} refreshKey={liveTick} guestPhone={guest?.phone} />
                     </li>
                   );
                 })}
@@ -439,7 +516,41 @@ export default function GuestScanMenuPage() {
           ) : null}
         </div>
 
-        {loading ? (
+        {guestChecked && (!guest || editingGuest) ? (
+          <form className="mt-5 grid gap-4 rounded-2xl border border-line bg-surface p-5 shadow-sm" onSubmit={submitGuest} aria-labelledby="guest-title">
+            <div>
+              <h1 id="guest-title" className="font-display text-xl font-extrabold">{guest ? "Your details" : `Welcome${table ? ` to table ${table.tableNumber}` : ""}`}</h1>
+              <p className="mt-1 text-sm text-ink-soft">
+                Enter your phone number to see the menu and order. No app or account needed. We use it to reach you about
+                your order and as your Mobile Money number when you pay.
+              </p>
+            </div>
+            <label className="field">
+              <span className="field-label">Phone number</span>
+              <input className="input" type="tel" inputMode="tel" autoComplete="tel" required placeholder="024 123 4567"
+                value={guestPhoneInput} aria-invalid={guestPhoneError ? true : undefined} aria-describedby={guestPhoneError ? "guest-phone-error" : undefined}
+                onChange={(e) => { setGuestPhoneInput(e.target.value); setGuestPhoneError(""); }} />
+              {guestPhoneError ? <span id="guest-phone-error" className="field-error" role="alert">{guestPhoneError}</span> : null}
+            </label>
+            <label className="field">
+              <span className="field-label">Name <span className="font-normal text-ink-muted">(optional)</span></span>
+              <input className="input" autoComplete="given-name" value={guestNameInput} onChange={(e) => setGuestNameInput(e.target.value)} />
+            </label>
+            <div className="flex gap-2">
+              {guest ? <button type="button" className="btn btn-secondary btn-lg" onClick={() => setEditingGuest(false)}>Cancel</button> : null}
+              <button type="submit" className="btn btn-primary btn-lg flex-1"><Icon name="arrowRight" size={18} /> {guest ? "Save" : "See the menu"}</button>
+            </div>
+          </form>
+        ) : null}
+
+        {guest && !editingGuest ? (
+          <p className="mt-4 flex items-center justify-between gap-2 text-sm text-ink-soft">
+            <span>Ordering as <span className="font-semibold text-ink">{guest.name || guest.phone}</span>{guest.name ? ` · ${guest.phone}` : ""}</span>
+            <button type="button" className="font-semibold text-brand underline-offset-2 hover:underline" onClick={() => setEditingGuest(true)}>Change</button>
+          </p>
+        ) : null}
+
+        {!guest || editingGuest ? null : loading ? (
           <div className="mt-6 grid gap-3">
             <Skeleton className="h-10 w-full" />
             {Array.from({ length: 6 }).map((_, index) => <Skeleton key={index} className="h-28 w-full" />)}
@@ -498,7 +609,7 @@ export default function GuestScanMenuPage() {
 
             {trackedOrders.length === 0 ? (
               <p className="mt-8 text-center text-xs text-ink-muted">
-                Orders go straight to our kitchen. Pay with our team or from your running bill.
+                Orders go straight to our kitchen. Pay by Mobile Money from your order, or with our team.
               </p>
             ) : null}
           </>
@@ -506,7 +617,7 @@ export default function GuestScanMenuPage() {
       </div>
 
       {/* Floating cart bar */}
-      {cartItemsCount > 0 ? (
+      {cartItemsCount > 0 && guest && !editingGuest ? (
         <div className="fixed inset-x-0 bottom-0 z-[var(--z-sticky)] px-3 pb-[max(env(safe-area-inset-bottom),12px)] pt-3">
           <button
             type="button"
@@ -585,7 +696,7 @@ export default function GuestScanMenuPage() {
       <Modal open={cartOpen} title={`Your order · Table ${table?.tableNumber ?? ""}`} onClose={() => setCartOpen(false)}
         footer={
           <button type="button" disabled={placing || cart.length === 0} onClick={() => void placeOrder()} className="btn btn-primary btn-lg btn-block justify-between">
-            <span className="flex items-center gap-2">{placing ? <Spinner className="text-current" /> : <Icon name="chef" size={20} />}{placing ? "Sending…" : "Send to kitchen"}</span>
+            <span className="flex items-center gap-2">{placing ? <Spinner className="text-current" /> : <Icon name="chef" size={20} />}{placing ? "Sending…" : usesCourses ? "Place order" : "Send to kitchen"}</span>
             <span className="money">{formatMoney(total)}</span>
           </button>
         }
@@ -594,45 +705,55 @@ export default function GuestScanMenuPage() {
           {cart.length === 0 ? (
             <p className="text-ink-soft">Your order is empty.</p>
           ) : (
-            <ul className="divide-y divide-line-subtle">
-              {cart.map((line) => (
-                <li key={line.key} className="flex items-center gap-3 py-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-ink">{line.item.name}</p>
-                    {line.modifierSummary.length > 0 ? <p className="text-xs text-ink-soft">{line.modifierSummary.map((m) => m.split(": ")[1] ?? m).join(" · ")}</p> : null}
-                    <p className="money mt-0.5 text-sm text-ink-soft">{formatMoney(line.unitPrice * line.quantity)}</p>
-                  </div>
-                  <div className="flex items-center rounded-full border border-line">
-                    <button className="grid h-10 w-10 place-items-center" onClick={() => updateQuantity(line.key, -1)} aria-label={`Remove one ${line.item.name}`}>
-                      <Icon name={line.quantity === 1 ? "trash" : "minus"} size={16} />
-                    </button>
-                    <span className="w-6 text-center font-bold tabular">{line.quantity}</span>
-                    <button className="grid h-10 w-10 place-items-center" onClick={() => updateQuantity(line.key, 1)} aria-label={`Add one ${line.item.name}`}>
-                      <Icon name="plus" size={16} />
-                    </button>
-                  </div>
-                </li>
+            <div className="grid gap-2">
+              {groupByCourse(cart.map((line) => ({ ...line, beverage: line.item.beverage })), courses).map((group) => (
+                <section key={group.courseId ?? "now"} aria-label={group.title}>
+                  {usesCourses ? <h3 className="text-xs font-bold uppercase tracking-wide text-ink-muted">{group.title}</h3> : null}
+                  <ul className="divide-y divide-line-subtle">
+                    {group.lines.map((line) => (
+                        <li key={line.key} className="flex items-center gap-3 py-3">
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold text-ink">{line.item.name}</p>
+                            {line.modifierSummary.length > 0 ? <p className="text-xs text-ink-soft">{line.modifierSummary.map((m) => m.split(": ")[1] ?? m).join(" · ")}</p> : null}
+                            <p className="money mt-0.5 text-sm text-ink-soft">{formatMoney(line.unitPrice * line.quantity)}</p>
+                            {courses.length > 0 && !line.item.beverage ? (
+                              <label className="mt-1 flex items-center gap-2 text-xs text-ink-soft">
+                                <span>Serve</span>
+                                <select className="select h-8 min-w-0 py-0 text-xs" value={line.courseId ?? SEND_NOW}
+                                  aria-label={`When to serve ${line.item.name}`} onChange={(e) => setLineCourse(line.key, e.target.value)}>
+                                  <option value={SEND_NOW}>Now</option>
+                                  {courses.map((course) => <option key={course.id} value={course.id}>As {course.name.toLowerCase()}</option>)}
+                                </select>
+                              </label>
+                            ) : null}
+                          </div>
+                          <div className="flex items-center rounded-full border border-line">
+                            <button className="grid h-10 w-10 place-items-center" onClick={() => updateQuantity(line.key, -1)} aria-label={`Remove one ${line.item.name}`}>
+                              <Icon name={line.quantity === 1 ? "trash" : "minus"} size={16} />
+                            </button>
+                            <span className="w-6 text-center font-bold tabular">{line.quantity}</span>
+                            <button className="grid h-10 w-10 place-items-center" onClick={() => updateQuantity(line.key, 1)} aria-label={`Add one ${line.item.name}`}>
+                              <Icon name="plus" size={16} />
+                            </button>
+                          </div>
+                        </li>
+                    ))}
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           )}
           <div className="grid gap-3 rounded-xl bg-ivory p-3">
             <label className="field">
               <span className="field-label">Note for the kitchen <span className="font-normal text-ink-muted">(optional)</span></span>
               <textarea className="textarea min-h-[72px]" placeholder="Allergies, no onions, extra spicy…" value={notes} onChange={(e) => setNotes(e.target.value)} />
             </label>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="field">
-                <span className="field-label">Name <span className="font-normal text-ink-muted">(optional)</span></span>
-                <input className="input" autoComplete="given-name" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
-              </label>
-              <label className="field">
-                <span className="field-label">Phone <span className="font-normal text-ink-muted">(optional)</span></span>
-                <input className="input" inputMode="tel" autoComplete="tel" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} />
-              </label>
-            </div>
           </div>
           {error ? <p className="alert alert-danger" role="alert">{error}</p> : null}
-          <p className="text-xs text-ink-muted">Prices include any options you chose. Your server will confirm the final bill.</p>
+          {courses.length > 0 ? (
+            <p className="text-xs text-ink-muted">Ordering a full meal? Choose when each dish is served: later courses wait until you tap &ldquo;Request next course&rdquo;. Drinks always come straight away.</p>
+          ) : null}
+          <p className="text-xs text-ink-muted">Prices include any options you chose. Pay by Mobile Money from your order once it is sent, or pay our team.</p>
         </div>
       </Modal>
     </main>

@@ -10,9 +10,11 @@ import { useStaffSession } from "@/components/SessionProvider";
 import { Skeleton } from "@/components/Skeleton";
 import { ServiceRequestsBell } from "@/components/ServiceRequestsBell";
 import { StaffAlerts } from "@/components/StaffAlerts";
+import { SoundToggle } from "@/components/SoundToggle";
 import { routeByRole } from "@/features/auth/auth";
 import { useBrand } from "@/components/BrandProvider";
 import { HrAccessProvider } from "@/features/hr/HrAccessContext";
+import { StoreAccessProvider } from "@/features/store/StoreAccessContext";
 import { bottomNavForRole, canAccessPath, isActivePath, navItemForPath } from "@/lib/navigation";
 
 const COLLAPSE_KEY = "staff-nav-collapsed";
@@ -136,10 +138,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <HrAccessProvider>
+    <StoreAccessProvider>
     <div className={`min-h-dvh ${immersive ? "bg-night" : "bg-canvas"} text-ink`}>
       {/* Desktop sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-[var(--z-sticky)] hidden transition-[width] duration-200 lg:block ${collapsed ? "w-[var(--layout-sidebar-rail)]" : "w-[var(--layout-sidebar)]"}`}
+        className={`fixed inset-y-0 left-0 z-[var(--z-sticky)] hidden transition-[width] duration-200 lg:block print:!hidden ${collapsed ? "w-[var(--layout-sidebar-rail)]" : "w-[var(--layout-sidebar)]"}`}
       >
         <NavSidebar
           role={role}
@@ -149,10 +152,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         />
       </aside>
 
-      <div className={`min-w-0 transition-[padding] duration-200 ${collapsed ? "lg:pl-[var(--layout-sidebar-rail)]" : "lg:pl-[var(--layout-sidebar)]"}`}>
+      <div className={`min-w-0 transition-[padding] duration-200 print:!pl-0 ${collapsed ? "lg:pl-[var(--layout-sidebar-rail)]" : "lg:pl-[var(--layout-sidebar)]"}`}>
         <header
           className={[
-            "sticky top-0 z-[calc(var(--z-sticky)-1)] border-b backdrop-blur-md",
+            "sticky top-0 z-[calc(var(--z-sticky)-1)] border-b backdrop-blur-md print:hidden",
             immersive ? "border-night-line bg-night/90 text-night-ink" : "border-line bg-canvas/85",
           ].join(" ")}
         >
@@ -186,11 +189,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="flex items-center gap-2">
-              {role !== "RIDER" && !pathname.startsWith("/pos") ? (
+              {role !== "RIDER" && role !== "HR" && !pathname.startsWith("/pos") ? (
                 <Link href="/pos" className="btn btn-primary btn-sm hidden sm:inline-flex">
                   <Icon name="plus" size={16} /> New order
                 </Link>
               ) : null}
+              {role === "ADMIN" || role === "MANAGER" || role === "CASHIER" ? <SoundToggle dark={immersive} /> : null}
               {role === "ADMIN" || role === "MANAGER" || role === "CASHIER" ? <ServiceRequestsBell dark={immersive} /> : null}
               <AccountMenu name={session.user.name} role={role} onSignOut={signOut} dark={immersive} />
             </div>
@@ -241,8 +245,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {bottomItems.length > 1 ? (
         <nav
           aria-label="Quick navigation"
-          className="fixed inset-x-0 bottom-0 z-[var(--z-sticky)] border-t border-line bg-surface/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 backdrop-blur-md lg:hidden"
-          style={{ display: "grid", gridTemplateColumns: `repeat(${bottomItems.length}, minmax(0, 1fr))` }}
+          className="fixed inset-x-0 bottom-0 z-[var(--z-sticky)] grid border-t border-line bg-surface/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 backdrop-blur-md lg:hidden print:hidden"
+          style={{ gridTemplateColumns: `repeat(${bottomItems.length}, minmax(0, 1fr))` }}
         >
           {bottomItems.map((item) => {
             const active = current?.href === item.href || (!current && isActivePath(pathname, item.href));
@@ -261,6 +265,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
       ) : null}
     </div>
+    </StoreAccessProvider>
     </HrAccessProvider>
   );
 }

@@ -40,7 +40,7 @@ public class WorkforceController {
     }
 
     @GetMapping("/scheduling/staff")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','HR')")
     public List<WorkforceService.StaffMember> staff() {
         return workforceService.staff();
     }
@@ -70,8 +70,8 @@ public class WorkforceController {
     @DeleteMapping("/scheduling/shifts/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
-    public void delete(@PathVariable UUID id) {
-        workforceService.deleteSchedule(id);
+    public void delete(@PathVariable UUID id, @AuthenticationPrincipal UserPrincipal principal) {
+        workforceService.deleteSchedule(id, principal);
     }
 
     @PostMapping("/timeclock/clock-in")
