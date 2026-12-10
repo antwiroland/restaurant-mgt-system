@@ -95,5 +95,7 @@ public enum AuditAction {
     RESERVATION_CODE_REISSUED,
     /** A promo code was created, edited, switched on or off. */
     PROMO_CODE_CHANGED,
-    RESERVATION_DEPOSIT_CHANGED
+    RESERVATION_DEPOSIT_CHANGED,
+    /** Items of a placed order were changed (see order_modifications for before/after). */
+    ORDER_MODIFIED
 }

@@ -10,6 +10,8 @@ type ModalProps = {
   onClose: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  /** "wide" for dialogs with two columns (e.g. editing an order); defaults to the narrow dialog. */
+  size?: "default" | "wide";
 };
 
 function focusableElements(container: HTMLElement): HTMLElement[] {
@@ -20,7 +22,7 @@ function focusableElements(container: HTMLElement): HTMLElement[] {
   ).filter((el) => !el.hasAttribute("disabled") && !el.getAttribute("aria-hidden"));
 }
 
-export function Modal({ open, title, onClose, children, footer }: ModalProps) {
+export function Modal({ open, title, onClose, children, footer, size = "default" }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -79,8 +81,8 @@ export function Modal({ open, title, onClose, children, footer }: ModalProps) {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative z-10 grid grid-cols-[minmax(0,1fr)] w-full max-h-[100dvh] gap-4 overflow-y-auto overflow-x-hidden rounded-t-[var(--radius-modal)] border border-line bg-surface p-5 shadow-xl
-                   animate-[modalIn_var(--duration-base)_var(--ease-out)] sm:max-h-[85dvh] sm:max-w-[520px] sm:rounded-[var(--radius-modal)] sm:p-6"
+        className={`relative z-10 grid grid-cols-[minmax(0,1fr)] w-full max-h-[100dvh] gap-4 overflow-y-auto overflow-x-hidden rounded-t-[var(--radius-modal)] border border-line bg-surface p-5 shadow-xl
+                   animate-[modalIn_var(--duration-base)_var(--ease-out)] sm:max-h-[85dvh] ${size === "wide" ? "sm:max-w-[880px]" : "sm:max-w-[520px]"} sm:rounded-[var(--radius-modal)] sm:p-6`}
       >
         {title ? (
           <div className="flex items-start justify-between gap-3">

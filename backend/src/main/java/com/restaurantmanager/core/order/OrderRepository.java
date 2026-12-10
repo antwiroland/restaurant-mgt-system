@@ -14,6 +14,11 @@ import java.util.UUID;
 public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
     Optional<OrderEntity> findByPickupCode(String pickupCode);
 
+    /** Row lock for editing an order: concurrent edits, payments and status changes queue behind it. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select o from OrderEntity o where o.id = :id")
+    Optional<OrderEntity> lockById(@org.springframework.data.repository.query.Param("id") UUID id);
+
     Optional<OrderEntity> findByTrackingCodeHash(String trackingCodeHash);
 
     boolean existsByTrackingCodeHash(String trackingCodeHash);

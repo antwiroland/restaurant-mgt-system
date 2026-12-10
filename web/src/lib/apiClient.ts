@@ -565,6 +565,10 @@ export type OrderRecord = {
   taxInclusive?: boolean;
   tipAmount?: string;
   taxLines?: TaxLineRecord[];
+  groupSessionId?: string | null;
+  diningOrderId?: string | null;
+  /** Send back when editing the items; an edit made on an out-of-date copy is refused (409). */
+  editVersion?: number;
 };
 
 export type TaxLineRecord = { code: string; name: string; rate: string; amount: string };
@@ -3330,3 +3334,62 @@ export function errorStatus(error: unknown): number | undefined {
     : undefined;
 }
 
+// --- Order editing (module 7) -------------------------------------------------------------------------------
+
+/** A line of the edited order. With itemId: an existing line (quantity/notes only). Without: a new line. */
+export type OrderEditLine = {
+  itemId?: string;
+  menuItemId: string;
+  quantity: number;
+  notes?: string;
+  modifierOptionIds?: string[];
+};
+
+export type OrderEditRequest = {
+  version: number;
+  items: OrderEditLine[];
+  removePromo?: boolean;
+  reason?: string;
+  overrideToken?: string;
+};
+
+/** Server-computed outcome of an edit or its preview. */
+export type OrderEditResult = {
+  order: OrderRecord;
+  totalBefore: string;
+  totalAfter: string;
+  paid: string;
+  balanceDue: string;
+  refund: string;
+  needsApproval: boolean;
+  preview: boolean;
+};
+
+export type OrderModificationLine = { itemId?: string | null; name: string; price: string; quantity: number; notes?: string | null; options?: string[] };
+
+export type OrderModificationRecord = {
+  id: string;
+  editVersion: number;
+  actorId?: string | null;
+  actorName?: string | null;
+  approvedBy?: string | null;
+  reason?: string | null;
+  totalBefore: string;
+  totalAfter: string;
+  refunded: string;
+  before: { items: OrderModificationLine[] };
+  after: { items: OrderModificationLine[] };
+  at: string;
+};
+
+export async function previewOrderEdit(session: StaffSession, orderId: string, payload: OrderEditRequest): Promise<OrderEditResult> {
+  return apiRequest<OrderEditResult>(`/orders/${orderId}/items/preview`, { method: "POST", token: session.accessToken, body: payload });
+}
+
+export async function editOrderItems(session: StaffSession, orderId: string, payload: OrderEditRequest): Promise<OrderEditResult> {
+  return apiRequest<OrderEditResult>(`/orders/${orderId}/items`, { method: "PUT", token: session.accessToken, body: payload });
+}
+
+export async function getOrderModifications(session: StaffSession, orderId: string): Promise<OrderModificationRecord[]> {
+  return apiRequest<OrderModificationRecord[]>(`/orders/${orderId}/modifications`, { token: session.accessToken });
+}
