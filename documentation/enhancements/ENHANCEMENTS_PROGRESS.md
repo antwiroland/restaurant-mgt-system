@@ -10,7 +10,7 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 | 3 | Tracking codes (M5) | feature/ce-order-tracking | done | 335a206 (merged; main merged in f4a2b41, fixes 60ebba3) |
 | 4 | Promotions extension (M4) | feature/ce-promotions | done | 92920f7 (full suite 643 green; merged 1915548) |
 | 5 | Deposits & cancellation fees (M3) | feature/ce-reservation-deposits | done | 89cdb93 backend (full suite 651 green) + UI commit |
-| 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | in progress (backend done) | |
+| 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | done | a8244f0 backend + UI commit |
 | 7 | Order editing + modal (M7) | feature/ce-order-editing | todo | |
 | 8 | Regression pass + final deliverables (M9) | feature/customer-enhancements | todo | |
 
@@ -78,8 +78,11 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 - Web: booking form shows the deposit and policy before booking; confirmation and Manage booking let the guest pay (MoMo/card) and check; cancel dialog states the cost. Staff reservations list shows deposit state, takes cash deposits, "cancel, refund all", ledger and refund of held money. Payments page: "Guest paid a reservation deposit?" to take it off the bill. Admin: policy form (default or per branch) and deposit report. Mobile: deposit status, pay by MoMo/card, cost shown before cancelling.
 - Limits: a provider refund failure makes the cancellation fail (retry); fees owed above the deposit are recorded, not collected; deposits are not split across several bills.
 
-### Step 6 — carts and POS drafts (backend done; web/mobile next)
+### Step 6 — carts and POS drafts
 - V59: `customer_carts` (one row per customer, JSON payload, `version`) and `pos_drafts` (branch, creator, label, JSON payload, item count, `version`). Dry-run on the Docker Postgres with V57–V58: applies.
 - Payloads are stored as-is (JSON object, 32 KB cart / 64 KB draft) and never priced from; orders are always re-priced by the server. Drafts never create orders, payments or stock movements.
 - Endpoints: `GET|PUT|DELETE /cart` (CUSTOMER; PUT takes the version last seen, 409 if another device saved since); `GET|POST /pos/drafts`, `GET|PUT|DELETE /pos/drafts/{id}` (ADMIN/MANAGER/CASHIER; shared within the branch; PUT is versioned, 409 on a stale copy; at most 50 per branch).
+- Web storefront: checkout choices (pickup/delivery, zone, address choice, notes, applied promo, tip, payment method; no phone or card details) are kept with the cart lines in `localStorage`, so they survive navigation and reloads. `CartSync` (site layout) mirrors cart + choices to `/cart` for signed-in customers: a cart changed on this device is kept and saved on sign-in, otherwise the saved one is loaded; each change is saved shortly after with the version, and if another device saved first its cart is loaded instead of overwritten. The checkout re-quotes as before; a dead promo shows the server's message and is dropped, and a price change since items were added is pointed out.
+- POS: the open ticket autosaves to `sessionStorage` (restored after reload or navigation). "Park" saves it as a draft for the branch (named after the table by default); "Parked" lists drafts from all tills to resume or delete; resuming replaces the open ticket only after confirmation; placing the order (or sending courses) deletes the draft. A stale copy (changed on another till) is refused with a clear message.
+- Mobile: the pickup/delivery cart is kept in AsyncStorage and synced to `/cart` with the same rules and the website's line format (website checkout choices are passed through untouched). Table (QR) orders are tied to the visit and are not saved or shared.
 

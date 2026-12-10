@@ -23,7 +23,7 @@ import {
   type OrderQuoteRecord,
 } from "@/lib/apiClient";
 import { formatMoney } from "@/lib/brand";
-import { cart, cartSubtotal, useCart } from "@/lib/cart";
+import { cart, cartSubtotal, checkout, useCart, useCheckoutDraft } from "@/lib/cart";
 
 type Fulfilment = "PICKUP" | "DELIVERY";
 
@@ -34,18 +34,24 @@ export function CartClient() {
   const { session, authenticatedFetch } = useStaffSession();
   const isCustomer = session?.user.role === "CUSTOMER";
 
-  const [type, setType] = useState<Fulfilment>("PICKUP");
+  // Checkout choices are kept with the cart (and on the server for signed-in customers), so they survive navigation.
+  const draft = useCheckoutDraft();
+  const { type, zoneId, address, notes, tip, method } = draft;
+  const appliedPromo = draft.promoCode;
+  const setType = (value: Fulfilment) => checkout.patch({ type: value });
+  const setZoneId = (value: string) => checkout.patch({ zoneId: value });
+  const setAddressId = (value: string) => checkout.patch({ addressId: value });
+  const setAddress = (value: string) => checkout.patch({ address: value });
+  const setNotes = (value: string) => checkout.patch({ notes: value });
+  const setAppliedPromo = (value: string) => checkout.patch({ promoCode: value });
+  const setTip = (value: number) => checkout.patch({ tip: value });
+  const setMethod = (value: "MOBILE_MONEY" | "CARD") => checkout.patch({ method: value });
   const [zones, setZones] = useState<DeliveryZoneRecord[]>([]);
-  const [zoneId, setZoneId] = useState("");
   const [addresses, setAddresses] = useState<CustomerAddressRecord[]>([]);
-  const [addressId, setAddressId] = useState<string>("new");
-  const [address, setAddress] = useState("");
+  // A saved address choice only counts while it is one of the signed-in customer's addresses.
+  const addressId = addresses.some((a) => a.id === draft.addressId) ? draft.addressId : "new";
   const [saveAddress, setSaveAddress] = useState(true);
-  const [notes, setNotes] = useState("");
   const [promo, setPromo] = useState("");
-  const [appliedPromo, setAppliedPromo] = useState("");
-  const [tip, setTip] = useState(0);
-  const [method, setMethod] = useState<"MOBILE_MONEY" | "CARD">("MOBILE_MONEY");
   const [momoPhone, setMomoPhone] = useState("");
   const [quote, setQuote] = useState<OrderQuoteRecord | null>(null);
   const [quoteError, setQuoteError] = useState("");
@@ -62,8 +68,10 @@ export function CartClient() {
     authenticatedFetch((s) => getMyAddresses(s))
       .then((list) => {
         setAddresses(list);
+        // Keep a saved choice if it is still one of this customer's addresses; otherwise use their default.
+        const current = list.find((a) => a.id === checkout.read().addressId);
         const preferred = list.find((a) => a.isDefault) ?? list[0];
-        if (preferred) setAddressId(preferred.id);
+        if (!current && preferred) checkout.patch({ addressId: preferred.id });
       })
       .catch(() => {});
   }, [authenticatedFetch, isCustomer]);
@@ -129,6 +137,7 @@ export function CartClient() {
       }
       const order = await authenticatedFetch((s) => createOrder(s, payload));
       cart.clear();
+      checkout.patch({ notes: "", promoCode: "", tip: 0 });
       try {
         const payment = await authenticatedFetch((s) =>
           initiatePayment(s, { orderId: order.id, method, momoPhone: method === "MOBILE_MONEY" ? momoPhone.trim() : undefined, idempotencyKey: `web-${order.id}-${Date.now()}` }),
@@ -325,6 +334,11 @@ export function CartClient() {
             </ul>
           ) : null}
           {quoteError ? <p className="mt-2 text-sm text-danger-on" role="alert">{quoteError}</p> : null}
+          {quote && Math.abs(Number(quote.subtotal) - subtotal) >= 0.01 ? (
+            <p className="mt-2 text-sm text-ink-soft" role="status">
+              Some prices have changed since these items were added. The total shown is today&apos;s price.
+            </p>
+          ) : null}
           {!quote && !quoteError ? <p className="mt-2 text-xs text-ink-muted">Final total is confirmed by the restaurant when you place the order.</p> : null}
         </section>
 

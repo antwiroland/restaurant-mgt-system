@@ -4,6 +4,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useConnectivity } from '../src/hooks/useConnectivity';
 import { useOfflineStore } from '../src/store/offline';
 import { useAuthStore } from '../src/store/auth';
+import { startCartSync } from '../src/store/cartSync';
 import { colors } from '../src/theme';
 import { onNotificationOpened, registerForPushNotifications, routeForNotification } from '../src/notifications/push';
 
@@ -17,6 +18,7 @@ export default function RootLayout() {
   useEffect(() => {
     loadQueue();
     restore();
+    void startCartSync();
   }, []);
 
   // Register for push once signed in (customers get order updates, riders get new assignments).
