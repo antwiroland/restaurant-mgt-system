@@ -7,11 +7,11 @@ import {
   createReservation as apiCreate,
   fetchMyReservations,
   cancelReservation as apiCancel,
-  fetchGuestReservations,
-  cancelGuestReservation,
+  lookupReservationByCode,
+  cancelReservationByCode,
 } from '../src/api/reservation';
 import { useAuthStore } from '../src/store/auth';
-import type { Reservation } from '../src/types/api';
+import type { PublicReservation, Reservation } from '../src/types/api';
 import { colors } from '../src/theme';
 
 export default function ReservationScreen() {
@@ -23,7 +23,9 @@ export default function ReservationScreen() {
     tableId: '', customerName: '', customerPhone: '',
     partySize: '2', reservedAt: '', durationMins: '90', notes: '',
   });
-  const [lookupPhone, setLookupPhone] = useState('');
+  const [lookupCode, setLookupCode] = useState('');
+  const [guestBooking, setGuestBooking] = useState<PublicReservation | null>(null);
+  const [lookupError, setLookupError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -37,14 +39,39 @@ export default function ReservationScreen() {
   async function load() {
     setLoading(true);
     try {
-      const data = isAuthenticated
-        ? await fetchMyReservations()
-        : lookupPhone.trim()
-          ? await fetchGuestReservations({ phone: lookupPhone.trim() })
-          : [];
-      setReservations(data);
+      setReservations(isAuthenticated ? await fetchMyReservations() : []);
     } catch {}
     setLoading(false);
+  }
+
+  async function lookupGuest(code = lookupCode) {
+    setLookupError('');
+    if (!code.trim()) {
+      setLookupError('Enter the reservation code from your SMS');
+      return;
+    }
+    try {
+      setGuestBooking(await lookupReservationByCode(code.trim()));
+    } catch (e: any) {
+      setGuestBooking(null);
+      setLookupError(e?.response?.data?.message ?? 'Reservation not found');
+    }
+  }
+
+  function cancelGuest() {
+    Alert.alert('Cancel', 'Cancel this reservation?', [
+      { text: 'No', style: 'cancel' },
+      {
+        text: 'Yes', style: 'destructive',
+        onPress: async () => {
+          try {
+            setGuestBooking(await cancelReservationByCode(lookupCode.trim()));
+          } catch (e: any) {
+            Alert.alert('Error', e?.response?.data?.message ?? 'Cannot cancel');
+          }
+        },
+      },
+    ]);
   }
 
   async function handleCreate() {
@@ -54,7 +81,7 @@ export default function ReservationScreen() {
     }
     setSubmitting(true);
     try {
-      await apiCreate({
+      const created = await apiCreate({
         tableId: form.tableId,
         customerName: form.customerName,
         customerPhone: form.customerPhone,
@@ -64,11 +91,17 @@ export default function ReservationScreen() {
         notes: form.notes,
       });
       setShowForm(false);
-      if (!isAuthenticated && form.customerPhone.trim()) {
-        setLookupPhone(form.customerPhone.trim());
-      }
       void load();
-      Alert.alert('Confirmed', 'Your reservation has been made!');
+      if (!isAuthenticated && created.manageCode) {
+        setLookupCode(created.manageCode);
+        void lookupGuest(created.manageCode);
+      }
+      Alert.alert(
+        'Reservation made',
+        created.manageCode
+          ? `Your reservation code is ${created.manageCode}. We have also sent it by SMS. Use it to view or cancel your booking.`
+          : 'Your reservation has been made!',
+      );
     } catch (e: any) {
       Alert.alert('Error', e?.response?.data?.message ?? 'Could not make reservation');
     } finally {
@@ -83,11 +116,7 @@ export default function ReservationScreen() {
         text: 'Yes', style: 'destructive',
         onPress: async () => {
           try {
-            if (isAuthenticated) {
-              await apiCancel(id);
-            } else {
-              await cancelGuestReservation(id, lookupPhone.trim());
-            }
+            await apiCancel(id);
             void load();
           } catch (e: any) {
             Alert.alert('Error', e?.response?.data?.message ?? 'Cannot cancel');
@@ -101,17 +130,35 @@ export default function ReservationScreen() {
     <View style={styles.container}>
       {!isAuthenticated && (
         <View style={styles.lookupCard}>
-          <Text style={styles.lookupTitle}>Find Guest Reservation</Text>
+          <Text style={styles.lookupTitle}>Find your reservation</Text>
           <TextInput
             style={styles.lookupInput}
-            placeholder="Phone used for reservation"
-            value={lookupPhone}
-            onChangeText={setLookupPhone}
-            keyboardType="phone-pad"
+            placeholder="Reservation code, e.g. RSV-7KQ4M-2XD9P"
+            value={lookupCode}
+            onChangeText={setLookupCode}
+            autoCapitalize="characters"
+            autoCorrect={false}
           />
-          <TouchableOpacity style={styles.lookupBtn} onPress={() => void load()}>
-            <Text style={styles.lookupBtnText}>Lookup Reservations</Text>
+          <TouchableOpacity style={styles.lookupBtn} onPress={() => void lookupGuest()}>
+            <Text style={styles.lookupBtnText}>Find reservation</Text>
           </TouchableOpacity>
+          {lookupError ? <Text style={styles.lookupError}>{lookupError}</Text> : null}
+          {guestBooking ? (
+            <View style={styles.guestResult}>
+              <Text style={styles.cardTitle}>
+                Table {guestBooking.tableNumber} | {new Date(guestBooking.reservedAt).toLocaleString()}
+              </Text>
+              <Text style={styles.cardMeta}>
+                Ref {guestBooking.reference} | Party of {guestBooking.partySize} | {guestBooking.status.replace('_', ' ')}
+              </Text>
+              <Text style={styles.cardMeta}>For {guestBooking.customerName} ({guestBooking.customerPhoneMasked})</Text>
+              {guestBooking.cancellable ? (
+                <TouchableOpacity onPress={cancelGuest}>
+                  <Text style={styles.cancelLink}>Cancel reservation</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
         </View>
       )}
 
@@ -138,7 +185,12 @@ export default function ReservationScreen() {
                 Party of {reservation.partySize} | {reservation.durationMins} mins | {reservation.status}
               </Text>
               {reservation.notes ? <Text style={styles.cardNotes}>{reservation.notes}</Text> : null}
-              {reservation.status !== 'CANCELLED' ? (
+              {reservation.manageCode && (reservation.status === 'PENDING' || reservation.status === 'CONFIRMED') ? (
+                <Text style={styles.cardMeta} selectable>
+                  Ref {reservation.reference} | Code {reservation.manageCode}
+                </Text>
+              ) : null}
+              {reservation.status === 'PENDING' || reservation.status === 'CONFIRMED' ? (
                 <TouchableOpacity onPress={() => void handleCancel(reservation.id)}>
                   <Text style={styles.cancelLink}>Cancel reservation</Text>
                 </TouchableOpacity>
@@ -197,6 +249,8 @@ const styles = StyleSheet.create({
   },
   lookupBtn: { backgroundColor: colors.line, borderRadius: 10, padding: 12, alignItems: 'center' },
   lookupBtnText: { color: colors.inkSoft, fontWeight: '700', fontSize: 14 },
+  lookupError: { color: colors.danger, fontSize: 13, marginTop: 8 },
+  guestResult: { marginTop: 12, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   empty: { color: colors.inkMuted, fontSize: 16 },
   card: {

@@ -5,8 +5,8 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 | # | Step | Branch | Status | Commits |
 |---|---|---|---|---|
 | 0 | Assessment & plan | feature/customer-enhancements | done | — |
-| 1 | Phone normalisation + customer identity (M2 core) | feature/ce-customer-identity | in progress | |
-| 2 | Reservation codes (M1) | feature/ce-reservation-codes | todo | |
+| 1 | Phone normalisation + customer identity (M2 core) | feature/ce-customer-identity | done | d3bf6fb |
+| 2 | Reservation codes (M1) | feature/ce-reservation-codes | done | (this commit) |
 | 3 | Tracking codes (M5) | feature/ce-order-tracking | todo | |
 | 4 | Promotions extension (M4) | feature/ce-promotions | todo | |
 | 5 | Deposits & cancellation fees (M3) | feature/ce-reservation-deposits | todo | |
@@ -15,3 +15,28 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 | 8 | Regression pass + final deliverables (M9) | feature/customer-enhancements | todo | |
 
 ## Notes
+
+### Environment
+- Run the full backend suite in a separate worktree (`git worktree add <scratch>/baseline-wt <ref>`, then `mvn -o clean test`):
+  the IDE's Java build rewrites `backend/target` mid-run and produces spurious `NoClassDefFoundError`s.
+- Baseline before this work: 368 backend tests green. After step 1: 398 green.
+- Web: 3 pre-existing failures in `src/features/guest.test.tsx`; `hr.test.tsx` "Employee form" is flaky.
+  `(staff)/reservations/page.tsx` has a pre-existing `react-hooks/set-state-in-effect` lint error.
+- Mobile `tsc` reports pre-existing missing modules (expo-device, expo-notifications, expo-location, react-native-maps).
+- Docker engine was failing (HTTP 500) on 2026-12-10, so V33/V34 have NOT yet been applied to a real PostgreSQL.
+  Verify by booting the jar against a temp postgres before merging to main.
+
+### Step 1 — customer identity
+- `PhoneNormalizer` (E.164, Ghana default); OTP, login, registration, profile and reservations use it.
+- `POST /auth/otp/checkout` (+ `OtpPurpose.CHECKOUT`): guest checkout proves the phone and signs in or creates a passwordless CUSTOMER.
+- `CustomerLinkService.claimGuestRecords` runs on verified sign-ins only (OTP login, checkout, verified registration, password login when `phone_verified_at` is set). Changing the profile phone clears `phone_verified_at`.
+- Orders: `customer_name`, `customer_phone`, `channel` (POS/WEB/MOBILE/QR; customer apps send `X-Client-Channel`; the Next proxy forwards it).
+
+### Step 2 — reservation codes
+- Code `RSV-XXXXX-XXXXX` (50 bits, Crockford, `SecureCodes`); stored as HMAC (`manage_code_hash`) + AES-GCM copy (`manage_code_sealed`) for the signed-in owner. Non-secret `reference` `R-XXXXXX`.
+- `POST /reservations/lookup` and `/lookup/cancel` (public, `codes` rate-limit bucket 20/min/IP, uniform 404). `POST /reservations/{id}/code/reissue` (staff).
+- `POST /reservations/guest/lookup` and `/{id}/guest-cancel` now return 410.
+- New statuses SEATED, COMPLETED, NO_SHOW; closed statuses cannot be reopened; cancels are audited (`RESERVATION_CANCELLED`).
+- Clash check is a DB query under a table row lock (no more `findAll`).
+- Notifications (SMS + WhatsApp + email if known) are sent after commit via `ReservationNotifier`.
+- Web: code on confirmation, `/reserve/manage`, code in My account; staff page shows reference, all statuses and "Resend code". Mobile: code lookup/cancel, code shown on owner's cards.

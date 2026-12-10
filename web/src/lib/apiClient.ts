@@ -150,7 +150,7 @@ export type AnalyticsOverviewRecord = {
   orderStatuses: AnalyticsOrderStatusRecord[];
 };
 
-export type ReservationStatus = "PENDING" | "CONFIRMED" | "CANCELLED";
+export type ReservationStatus = "PENDING" | "CONFIRMED" | "SEATED" | "COMPLETED" | "NO_SHOW" | "CANCELLED";
 
 export type ReservationRecord = {
   id: string;
@@ -163,6 +163,27 @@ export type ReservationRecord = {
   durationMins: number;
   status: ReservationStatus;
   notes?: string;
+  /** Non-secret label, e.g. "R-7KQ4M2". */
+  reference?: string;
+  /** "RSV-XXXXX-XXXXX": only returned to whoever just booked and to the signed-in owner. */
+  manageCode?: string | null;
+  cancelledAt?: string | null;
+};
+
+/** What the holder of a reservation code sees (no internal ids; phone masked). */
+export type PublicReservationView = {
+  reference: string;
+  status: ReservationStatus;
+  reservedAt: string;
+  durationMins: number;
+  partySize: number;
+  tableNumber: string;
+  tableZone?: string | null;
+  customerName: string;
+  customerPhoneMasked: string;
+  notes?: string | null;
+  cancellable: boolean;
+  cancelledAt?: string | null;
 };
 
 export type OverrideActionType = "DISCOUNT" | "VOID" | "REFUND";
@@ -2082,12 +2103,18 @@ export async function createGuestReservation(payload: {
   return apiRequest<ReservationRecord>("/reservations", { method: "POST", body: payload });
 }
 
-export async function lookupGuestReservations(phone: string): Promise<ReservationRecord[]> {
-  return apiRequest<ReservationRecord[]>("/reservations/guest/lookup", { method: "POST", body: { phone } });
+/** Find a booking by its reservation code (sent in the body so it stays out of URLs and logs). */
+export async function lookupReservationByCode(code: string): Promise<PublicReservationView> {
+  return apiRequest<PublicReservationView>("/reservations/lookup", { method: "POST", body: { code } });
 }
 
-export async function cancelGuestReservation(reservationId: string, phone: string): Promise<void> {
-  return apiRequest<void>(`/reservations/${reservationId}/guest-cancel`, { method: "POST", body: { phone } });
+export async function cancelReservationByCode(code: string, reason?: string): Promise<PublicReservationView> {
+  return apiRequest<PublicReservationView>("/reservations/lookup/cancel", { method: "POST", body: { code, reason } });
+}
+
+/** Staff: text the guest a fresh code (the old one stops working). */
+export async function reissueReservationCode(session: StaffSession, reservationId: string): Promise<ReservationRecord> {
+  return apiRequest<ReservationRecord>(`/reservations/${reservationId}/code/reissue`, { method: "POST", token: session.accessToken });
 }
 
 export type OrderQuoteRecord = {

@@ -63,6 +63,7 @@ public class SecurityConfig {
                         .requestMatchers("/orders/public/**").permitAll()
                         .requestMatchers("/reservations").permitAll()
                         .requestMatchers("/reservations/guest/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/reservations/lookup", "/reservations/lookup/cancel").permitAll()
                         .requestMatchers("/reservations/*/guest-cancel").permitAll()
                         .requestMatchers("/payments/webhook").permitAll()
                         .requestMatchers("/ws/**", "/ws").permitAll()

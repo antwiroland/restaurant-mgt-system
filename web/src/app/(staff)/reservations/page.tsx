@@ -8,11 +8,15 @@ import {
   createReservation,
   getReservations,
   getTables,
+  reissueReservationCode,
   updateReservationStatus,
   type ReservationRecord,
   type ReservationStatus,
   type TableRecord,
 } from "@/lib/apiClient";
+
+const STATUSES: ReservationStatus[] = ["PENDING", "CONFIRMED", "SEATED", "COMPLETED", "NO_SHOW", "CANCELLED"];
+const CLOSED: ReservationStatus[] = ["COMPLETED", "NO_SHOW", "CANCELLED"];
 
 export default function ReservationsPage() {
   const { session, loading, authenticatedFetch } = useStaffSession();
@@ -102,6 +106,17 @@ export default function ReservationsPage() {
     }
   }
 
+  async function onReissue(id: string) {
+    if (!session) return;
+    try {
+      setError("");
+      await authenticatedFetch((activeSession) => reissueReservationCode(activeSession, id));
+      setMessage("A new reservation code was texted to the guest. Their previous code no longer works.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not resend the code");
+    }
+  }
+
   async function onCancel(id: string) {
     if (!session) return;
     try {
@@ -130,9 +145,7 @@ export default function ReservationsPage() {
           <input className="input" placeholder="Search guest, phone, or table" value={query} onChange={(e) => setQuery(e.target.value)} />
           <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as ReservationStatus | "ALL")}>
             <option value="ALL">All statuses</option>
-            <option value="PENDING">PENDING</option>
-            <option value="CONFIRMED">CONFIRMED</option>
-            <option value="CANCELLED">CANCELLED</option>
+            {STATUSES.map((status) => <option key={status} value={status}>{status.replace("_", " ")}</option>)}
           </select>
         </div>
       </section>
@@ -159,15 +172,18 @@ export default function ReservationsPage() {
         <ul className="mt-3 grid gap-2">
           {filteredReservations.map((reservation) => (
             <li key={reservation.id} className="rounded-xl border border-line bg-surface p-3">
-              <p className="font-semibold">Table {reservation.tableNumber} · {reservation.customerName || "Guest"} ({reservation.partySize})</p>
+              <p className="font-semibold">Table {reservation.tableNumber} · {reservation.customerName || "Guest"} ({reservation.partySize}){reservation.reference ? <span className="ml-2 font-mono text-xs text-ink-muted">{reservation.reference}</span> : null}</p>
               <p className="text-xs text-ink-soft">{new Date(reservation.reservedAt).toLocaleString()} · {reservation.durationMins} mins · {reservation.customerPhone || "No phone"}</p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <select className="select text-sm" value={reservation.status} onChange={(e) => void onStatus(reservation.id, e.target.value as ReservationStatus)}>
-                  <option value="PENDING">PENDING</option>
-                  <option value="CONFIRMED">CONFIRMED</option>
-                  <option value="CANCELLED">CANCELLED</option>
+                <select className="select text-sm" value={reservation.status} disabled={CLOSED.includes(reservation.status)} onChange={(e) => void onStatus(reservation.id, e.target.value as ReservationStatus)}>
+                  {STATUSES.map((status) => <option key={status} value={status}>{status.replace("_", " ")}</option>)}
                 </select>
-                <button className="btn btn-danger btn-sm" onClick={() => void onCancel(reservation.id)}>Cancel</button>
+                {reservation.status === "PENDING" || reservation.status === "CONFIRMED" ? (
+                  <>
+                    <button className="btn btn-danger btn-sm" onClick={() => void onCancel(reservation.id)}>Cancel</button>
+                    <button className="btn btn-secondary btn-sm" title="Texts the guest a new reservation code; the old code stops working" onClick={() => void onReissue(reservation.id)}>Resend code</button>
+                  </>
+                ) : null}
               </div>
             </li>
           ))}

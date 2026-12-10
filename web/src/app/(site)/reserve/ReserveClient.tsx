@@ -2,14 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  cancelGuestReservation,
+  cancelReservationByCode,
   createGuestReservation,
   getPublicTableStatus,
-  lookupGuestReservations,
+  lookupReservationByCode,
+  type PublicReservationView,
   type ReservationRecord,
   type TablePublicStatusView,
 } from "@/lib/apiClient";
-import { ConfirmModal } from "@/components/ConfirmModal";
 import { Icon } from "@/components/Icon";
 import { Spinner } from "@/components/Spinner";
 import { useBrand } from "@/components/BrandProvider";
@@ -29,8 +29,8 @@ function formatWhen(iso: string) {
   return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-export function ReserveClient() {
-  const [tab, setTab] = useState<Tab>("book");
+export function ReserveClient({ initialTab = "book" }: { initialTab?: Tab }) {
+  const [tab, setTab] = useState<Tab>(initialTab);
 
   // Follow #manage links (footer, confirmation) — also while already on the page.
   useEffect(() => {
@@ -148,7 +148,14 @@ function BookForm() {
           <div><dt className="kicker">Guests</dt><dd className="mt-1 font-semibold text-ink">{confirmed.partySize}</dd></div>
           <div><dt className="kicker">Table</dt><dd className="mt-1 font-semibold text-ink">{confirmed.tableNumber}</dd></div>
         </dl>
-        <p className="mt-5 text-sm text-ink-muted">Status: {confirmed.status.toLowerCase()}. Use your phone number under “Manage booking” to view or cancel.</p>
+        {confirmed.manageCode ? (
+          <div className="mt-6 rounded-xl border border-dashed border-brand/50 bg-brand-subtle p-4">
+            <p className="kicker">Your reservation code</p>
+            <p className="mt-1 select-all font-mono text-2xl font-extrabold tracking-wider text-ink">{confirmed.manageCode}</p>
+            <p className="mt-1 text-xs text-ink-soft">We&apos;ve also sent it by SMS. Use it under “Manage booking” to view or cancel. Keep it private: anyone with the code can cancel.</p>
+          </div>
+        ) : null}
+        <p className="mt-5 text-sm text-ink-muted">Reference {confirmed.reference} · Status: {confirmed.status.toLowerCase()}</p>
         <button type="button" className="btn btn-secondary mt-6" onClick={() => { setConfirmed(null); setNotes(""); setTableId(""); }}>
           Make another booking
         </button>
@@ -247,7 +254,7 @@ function BookForm() {
           <label className="field">
             <span className="field-label">Phone number</span>
             <input className="input" type="tel" inputMode="tel" autoComplete="tel" placeholder="+233 20 000 0000" value={phone} onChange={(e) => setPhone(e.target.value)} aria-invalid={errors.phone ? true : undefined} aria-describedby={errors.phone ? "r-phone-err" : "r-phone-hint"} />
-            {errors.phone ? <span id="r-phone-err" className="field-error" role="alert">{errors.phone}</span> : <span id="r-phone-hint" className="field-hint">You&apos;ll use this to manage your booking.</span>}
+            {errors.phone ? <span id="r-phone-err" className="field-error" role="alert">{errors.phone}</span> : <span id="r-phone-hint" className="field-hint">We&apos;ll text your reservation code to this number.</span>}
           </label>
           <label className="field">
             <span className="field-label">Special requests <span className="font-normal text-ink-muted">(optional)</span></span>
@@ -279,26 +286,28 @@ function BookForm() {
 /* ------------------------------------------------------------------ */
 
 function ManageBookings() {
-  const [phone, setPhone] = useState("");
-  const [results, setResults] = useState<ReservationRecord[] | null>(null);
+  const [code, setCode] = useState("");
+  const [booking, setBooking] = useState<PublicReservationView | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [toCancel, setToCancel] = useState<ReservationRecord | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [reason, setReason] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [notice, setNotice] = useState("");
 
   async function lookup(event?: React.FormEvent) {
     event?.preventDefault();
-    if (!phone.trim()) {
-      setError("Enter the phone number you booked with");
+    setNotice("");
+    if (!code.trim()) {
+      setError("Enter the reservation code from your confirmation message");
       return;
     }
     setLoading(true);
     setError("");
     try {
-      const rows = await lookupGuestReservations(phone.replace(/\s+/g, ""));
-      setResults(rows.sort((a, b) => a.reservedAt.localeCompare(b.reservedAt)));
+      setBooking(await lookupReservationByCode(code.trim()));
     } catch (err) {
+      setBooking(null);
       setError(err instanceof Error ? err.message : "Lookup failed");
     } finally {
       setLoading(false);
@@ -306,30 +315,39 @@ function ManageBookings() {
   }
 
   async function confirmCancel() {
-    if (!toCancel) return;
+    if (!booking) return;
     setCancelling(true);
     try {
-      await cancelGuestReservation(toCancel.id, phone.replace(/\s+/g, ""));
-      setNotice(`Your booking for ${formatWhen(toCancel.reservedAt)} has been cancelled.`);
-      setToCancel(null);
-      await lookup();
+      const updated = await cancelReservationByCode(code.trim(), reason.trim() || undefined);
+      setBooking(updated);
+      setNotice(`Your booking for ${formatWhen(updated.reservedAt)} has been cancelled. We've sent you a confirmation.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Cancellation failed");
-      setToCancel(null);
     } finally {
       setCancelling(false);
+      setConfirming(false);
+      setReason("");
     }
   }
 
   return (
     <section className="mx-auto grid w-full max-w-2xl gap-6">
       <form onSubmit={lookup} className="grid gap-3 rounded-[24px] border border-line bg-surface p-6 sm:p-8" noValidate>
-        <h2 className="font-display text-lg font-bold">Find your bookings</h2>
-        <p className="text-sm text-ink-soft">Enter the phone number you used when booking.</p>
+        <h2 className="font-display text-lg font-bold">Find your booking</h2>
+        <p className="text-sm text-ink-soft">Enter the reservation code we sent by SMS when you booked, e.g. <span className="font-mono">RSV-7KQ4M-2XD9P</span>.</p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <label className="flex-1">
-            <span className="sr-only">Phone number</span>
-            <input className="input" type="tel" inputMode="tel" autoComplete="tel" placeholder="+233 20 000 0000" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <span className="sr-only">Reservation code</span>
+            <input
+              className="input font-mono uppercase tracking-wider"
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              maxLength={40}
+              placeholder="RSV-XXXXX-XXXXX"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
           </label>
           <button type="submit" className="btn btn-primary btn-md" disabled={loading}>{loading ? <Spinner /> : <Icon name="search" size={18} />} Find</button>
         </div>
@@ -337,50 +355,66 @@ function ManageBookings() {
         {notice ? <p className="alert alert-success" role="status">{notice}</p> : null}
       </form>
 
-      {results !== null ? (
-        results.length === 0 ? (
-          <p className="rounded-2xl border border-dashed border-line-strong bg-surface p-8 text-center text-ink-soft">No bookings found for that number.</p>
-        ) : (
-          <ul className="grid gap-3">
-            {results.map((r) => {
-              const past = new Date(r.reservedAt).getTime() < Date.now();
-              const cancellable = r.status !== "CANCELLED" && !past;
-              return (
-                <li key={r.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-surface p-5">
-                  <div className="flex items-center gap-4">
-                    <span className="grid h-14 w-14 shrink-0 place-items-center rounded-xl bg-cream text-center leading-none">
-                      <span>
-                        <span className="block text-[11px] font-bold uppercase text-brand">{new Date(r.reservedAt).toLocaleDateString(undefined, { month: "short" })}</span>
-                        <span className="font-display text-xl font-extrabold text-ink">{new Date(r.reservedAt).getDate()}</span>
-                      </span>
-                    </span>
-                    <div>
-                      <p className="font-display font-bold text-ink">{formatWhen(r.reservedAt)}</p>
-                      <p className="text-sm text-ink-soft">{r.partySize} guests · Table {r.tableNumber}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`badge badge-dot ${r.status === "CONFIRMED" ? "badge-success" : r.status === "CANCELLED" ? "badge-neutral" : "badge-pending"}`}>{r.status.toLowerCase()}</span>
-                    {cancellable ? <button type="button" className="btn btn-danger btn-sm" onClick={() => setToCancel(r)}>Cancel</button> : null}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )
+      {booking ? (
+        <article className="grid gap-5 rounded-2xl border border-line bg-surface p-6" aria-label={`Booking ${booking.reference}`}>
+          <header className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="kicker">Booking {booking.reference}</p>
+              <p className="mt-1 font-display text-xl font-bold text-ink">{formatWhen(booking.reservedAt)}</p>
+              <p className="text-sm text-ink-soft">For {booking.customerName} · {booking.customerPhoneMasked}</p>
+            </div>
+            <span className={`badge badge-dot ${STATUS_BADGE[booking.status]}`}>{STATUS_LABEL[booking.status]}</span>
+          </header>
+          <dl className="grid grid-cols-3 gap-3 rounded-xl bg-ivory p-4 text-sm">
+            <div><dt className="kicker">Guests</dt><dd className="mt-1 font-semibold text-ink">{booking.partySize}</dd></div>
+            <div><dt className="kicker">Table</dt><dd className="mt-1 font-semibold text-ink">{booking.tableNumber}{booking.tableZone ? ` · ${booking.tableZone}` : ""}</dd></div>
+            <div><dt className="kicker">Duration</dt><dd className="mt-1 font-semibold text-ink">{booking.durationMins} min</dd></div>
+          </dl>
+          {booking.notes ? <p className="text-sm text-ink-soft">Notes: {booking.notes}</p> : null}
+          {booking.cancellable ? (
+            <div className="flex justify-end">
+              <button type="button" className="btn btn-danger" onClick={() => setConfirming(true)}>Cancel booking</button>
+            </div>
+          ) : booking.status === "CANCELLED" ? null : (
+            <p className="text-sm text-ink-muted">This booking can no longer be changed online. Please contact the restaurant.</p>
+          )}
+        </article>
       ) : null}
 
-      <ConfirmModal
-        open={!!toCancel}
-        title="Cancel this booking?"
-        message={toCancel ? `Your table for ${toCancel.partySize} on ${formatWhen(toCancel.reservedAt)} will be released.` : ""}
-        confirmLabel="Cancel booking"
-        cancelLabel="Keep it"
-        danger
-        busy={cancelling}
-        onConfirm={() => void confirmCancel()}
-        onClose={() => setToCancel(null)}
-      />
+      {confirming && booking ? (
+        <div className="rounded-2xl border border-danger/40 bg-danger-subtle p-5" role="dialog" aria-modal="false" aria-labelledby="cancel-title">
+          <h3 id="cancel-title" className="font-display text-lg font-bold">Cancel this booking?</h3>
+          <p className="mt-1 text-sm text-ink-soft">Your table for {booking.partySize} on {formatWhen(booking.reservedAt)} will be released.</p>
+          <label className="field mt-3">
+            <span className="field-label">Reason <span className="font-normal text-ink-muted">(optional)</span></span>
+            <input className="input" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" className="btn btn-secondary" onClick={() => setConfirming(false)} disabled={cancelling}>Keep it</button>
+            <button type="button" className="btn btn-danger" onClick={() => void confirmCancel()} disabled={cancelling}>
+              {cancelling ? <Spinner /> : null} Cancel booking
+            </button>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
+
+const STATUS_LABEL: Record<PublicReservationView["status"], string> = {
+  PENDING: "Pending",
+  CONFIRMED: "Confirmed",
+  SEATED: "Seated",
+  COMPLETED: "Completed",
+  NO_SHOW: "Missed",
+  CANCELLED: "Cancelled",
+};
+
+const STATUS_BADGE: Record<PublicReservationView["status"], string> = {
+  PENDING: "badge-pending",
+  CONFIRMED: "badge-success",
+  SEATED: "badge-success",
+  COMPLETED: "badge-neutral",
+  NO_SHOW: "badge-neutral",
+  CANCELLED: "badge-neutral",
+};

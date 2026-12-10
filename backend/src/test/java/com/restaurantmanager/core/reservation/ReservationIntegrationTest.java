@@ -164,53 +164,18 @@ class ReservationIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
-    void givenGuestPhone_whenLookupGuestReservations_thenOnlyMatchingGuestReservationsReturned() throws Exception {
-        RestaurantTableEntity table = createTable("R9");
-        createReservation(table, Instant.parse("2026-04-14T18:00:00Z"), null);
-        ReservationEntity other = createReservation(table, Instant.parse("2026-04-15T18:00:00Z"), null);
-        other.setCustomerPhone("+233200300099");
-        reservationRepository.save(other);
-
+    void givenRetiredPhoneLookupEndpoints_whenCalled_then410() throws Exception {
+        ReservationEntity reservation = createReservation(createTable("R9"), Instant.now().plusSeconds(604800), null);
         mockMvc.perform(post("/reservations/guest/lookup")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"phone":"+233200399999"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].customerPhone").value("+233200399999"));
-    }
-
-    @Test
-    void givenGuestPhone_whenCancelMatchingGuestReservation_then204() throws Exception {
-        ReservationEntity reservation = createReservation(createTable("R10"), Instant.now().plusSeconds(604800), null);
-
+                        .content("{\"phone\":\"+233200399999\"}"))
+                .andExpect(status().isGone());
         mockMvc.perform(post("/reservations/" + reservation.getId() + "/guest-cancel")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"phone":"+233200399999"}
-                                """))
-                .andExpect(status().isNoContent());
-
-        mockMvc.perform(post("/reservations/guest/lookup")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"phone":"+233200399999"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].status").value("CANCELLED"));
-    }
-
-    @Test
-    void givenWrongGuestPhone_whenCancelGuestReservation_then403() throws Exception {
-        ReservationEntity reservation = createReservation(createTable("R11"), Instant.now().plusSeconds(691200), null);
-
-        mockMvc.perform(post("/reservations/" + reservation.getId() + "/guest-cancel")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"phone":"+233200300123"}
-                                """))
-                .andExpect(status().isForbidden());
+                        .content("{\"phone\":\"+233200399999\"}"))
+                .andExpect(status().isGone());
+        org.assertj.core.api.Assertions.assertThat(reservationRepository.findById(reservation.getId()).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.PENDING);
     }
 
     private RestaurantTableEntity createTable(String number) {
@@ -234,6 +199,7 @@ class ReservationIntegrationTest extends BaseIntegrationTest {
         reservation.setDurationMins(90);
         reservation.setStatus(ReservationStatus.PENDING);
         reservation.setNotes(null);
+        reservation.setReference("R-" + java.util.UUID.randomUUID().toString().substring(0, 8).toUpperCase());
         return reservationRepository.save(reservation);
     }
 }
