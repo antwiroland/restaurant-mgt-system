@@ -225,6 +225,9 @@ public class FinancialService {
         }
         PaymentEntity payment = paymentRepository.findById(request.paymentId())
                 .orElseThrow(() -> new ApiException(404, "Payment not found"));
+        if (payment.getOrder() == null) {
+            throw new ApiException(409, "This is a reservation deposit; refund it from the reservation");
+        }
         assertBranchAccess(payment.getOrder(), principal);
 
         PaymentService.RefundOutcome outcome = paymentService.refund(
@@ -258,6 +261,7 @@ public class FinancialService {
                 .filter(p -> inBranch.test(p.getOrder()))
                 .toList();
         List<PaymentRefundEntity> refunds = refundRepository.findSuccessfulBetween(from, to).stream()
+                .filter(r -> r.getPayment().getOrder() != null) // deposit refunds are on the reservation report
                 .filter(r -> inBranch.test(r.getPayment().getOrder()))
                 .toList();
         List<OrderEntity> voided = orderRepository.findByVoidedAtGreaterThanEqualAndVoidedAtLessThan(from, to).stream()

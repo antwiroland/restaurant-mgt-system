@@ -23,6 +23,11 @@ public record ReservationResponse(
          * signed-in owner; never in staff lists.
          */
         String manageCode,
-        Instant cancelledAt
+        Instant cancelledAt,
+        /** Deposit this booking needs (0 = none). */
+        java.math.BigDecimal depositRequired,
+        com.restaurantmanager.core.reservation.deposit.DepositStatus depositStatus,
+        /** PENDING_PAYMENT only: released if the deposit is not paid by then. */
+        Instant paymentDueBy
 ) {
 }

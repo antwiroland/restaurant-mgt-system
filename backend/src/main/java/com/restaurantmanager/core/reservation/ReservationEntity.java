@@ -86,6 +86,19 @@ public class ReservationEntity {
     @Column(name = "seated_at")
     private Instant seatedAt;
 
+    /** Deposit this booking needs (0 = none). */
+    @Column(name = "deposit_required", nullable = false, precision = 12, scale = 2)
+    private java.math.BigDecimal depositRequired = java.math.BigDecimal.ZERO;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "deposit_status", nullable = false, length = 20)
+    private com.restaurantmanager.core.reservation.deposit.DepositStatus depositStatus =
+            com.restaurantmanager.core.reservation.deposit.DepositStatus.NONE;
+
+    /** An unpaid PENDING_PAYMENT booking is released after this. */
+    @Column(name = "payment_due_by")
+    private Instant paymentDueBy;
+
     @PrePersist
     public void prePersist() {
         Instant now = Instant.now();
@@ -258,4 +271,11 @@ public class ReservationEntity {
     public void setSeatedAt(Instant seatedAt) {
         this.seatedAt = seatedAt;
     }
+
+    public java.math.BigDecimal getDepositRequired() { return depositRequired; }
+    public void setDepositRequired(java.math.BigDecimal depositRequired) { this.depositRequired = depositRequired; }
+    public com.restaurantmanager.core.reservation.deposit.DepositStatus getDepositStatus() { return depositStatus; }
+    public void setDepositStatus(com.restaurantmanager.core.reservation.deposit.DepositStatus depositStatus) { this.depositStatus = depositStatus; }
+    public Instant getPaymentDueBy() { return paymentDueBy; }
+    public void setPaymentDueBy(Instant paymentDueBy) { this.paymentDueBy = paymentDueBy; }
 }

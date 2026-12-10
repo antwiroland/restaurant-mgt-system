@@ -1,6 +1,8 @@
 package com.restaurantmanager.core.reservation;
 
 public enum ReservationStatus {
+    /** Waiting for a required deposit; released if not paid in time. */
+    PENDING_PAYMENT,
     PENDING,
     CONFIRMED,
     /** Guests have arrived and are at the table. */
@@ -13,7 +15,7 @@ public enum ReservationStatus {
 
     /** Still holds the table: counts for clashes and can be cancelled. */
     public boolean isActive() {
-        return this == PENDING || this == CONFIRMED;
+        return this == PENDING_PAYMENT || this == PENDING || this == CONFIRMED;
     }
 
     /** No further change allowed. */

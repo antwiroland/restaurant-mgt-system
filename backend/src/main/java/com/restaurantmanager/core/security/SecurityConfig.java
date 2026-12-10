@@ -77,7 +77,9 @@ public class SecurityConfig {
                         .requestMatchers("/dining/public/**").permitAll()
                         .requestMatchers("/reservations").permitAll()
                         .requestMatchers("/reservations/guest/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/reservations/lookup", "/reservations/lookup/cancel").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/reservations/lookup", "/reservations/lookup/cancel",
+                                "/reservations/lookup/deposit/pay", "/reservations/lookup/deposit/verify").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/reservations/deposit-policy").permitAll()
                         .requestMatchers("/reservations/*/guest-cancel").permitAll()
                         .requestMatchers("/payments/webhook").permitAll()
                         // Local attendance gateways sign each request with their own revocable key (checked in GatewayService)

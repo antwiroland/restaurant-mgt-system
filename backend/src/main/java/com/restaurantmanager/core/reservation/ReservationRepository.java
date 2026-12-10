@@ -13,6 +13,10 @@ public interface ReservationRepository extends JpaRepository<ReservationEntity, 
     List<ReservationEntity> findAllByCustomerUserIdOrderByReservedAtAsc(UUID customerUserId);
     List<ReservationEntity> findAllByCustomerPhoneOrderByReservedAtAsc(String customerPhone);
 
+    java.util.List<ReservationEntity> findByStatusAndPaymentDueByBefore(ReservationStatus status, Instant cutoff);
+
+    java.util.Optional<ReservationEntity> findByReference(String reference);
+
     java.util.Optional<ReservationEntity> findByManageCodeHash(String manageCodeHash);
 
     boolean existsByManageCodeHash(String manageCodeHash);
@@ -28,7 +32,7 @@ public interface ReservationRepository extends JpaRepository<ReservationEntity, 
     @Query("""
             select count(r) > 0 from ReservationEntity r
             where r.table.id = :tableId
-              and r.status in ('PENDING', 'CONFIRMED', 'SEATED')
+              and r.status in ('PENDING_PAYMENT', 'PENDING', 'CONFIRMED', 'SEATED')
               and (:excludeId is null or r.id <> :excludeId)
               and r.reservedAt < :end
               and FUNCTION('TIMESTAMPADD', MINUTE, r.durationMins, r.reservedAt) > :start

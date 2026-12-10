@@ -17,6 +17,7 @@ public record PublicReservationView(
         String customerPhoneMasked,
         String notes,
         boolean cancellable,
-        Instant cancelledAt
+        Instant cancelledAt,
+        com.restaurantmanager.core.reservation.deposit.DepositView deposit
 ) {
 }

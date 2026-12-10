@@ -40,19 +40,22 @@ public class ReservationService {
     private final SecureCodes secureCodes;
     private final AuditService auditService;
     private final ReservationTableHolds tableHolds;
+    private final com.restaurantmanager.core.reservation.deposit.ReservationDepositService deposits;
 
     public ReservationService(ReservationRepository reservationRepository,
                               UserRepository userRepository,
                               ReservationNotifier notifier,
                               SecureCodes secureCodes,
                               AuditService auditService,
-                              ReservationTableHolds tableHolds) {
+                              ReservationTableHolds tableHolds,
+                              com.restaurantmanager.core.reservation.deposit.ReservationDepositService deposits) {
         this.reservationRepository = reservationRepository;
         this.userRepository = userRepository;
         this.notifier = notifier;
         this.secureCodes = secureCodes;
         this.auditService = auditService;
         this.tableHolds = tableHolds;
+        this.deposits = deposits;
     }
 
     @Transactional
@@ -95,8 +98,10 @@ public class ReservationService {
 
         reservation.setReference(uniqueReference());
         String code = assignNewCode(reservation);
+        deposits.prepare(reservation, Instant.now());
         ReservationEntity saved = reservationRepository.save(reservation);
         notifier.reservationCreated(saved, formatCode(code));
+        deposits.announce(saved);
         return toResponse(saved, formatCode(code));
     }
 
@@ -139,7 +144,7 @@ public class ReservationService {
         ReservationEntity reservation = requireByCode(code);
         Instant now = Instant.now();
         assertCancellable(reservation, now);
-        markCancelled(reservation, reason, "CUSTOMER_CODE", null, ipAddress, now);
+        markCancelled(reservation, reason, "CUSTOMER_CODE", null, ipAddress, now, false);
         return toPublicView(reservation, now);
     }
 
@@ -157,13 +162,25 @@ public class ReservationService {
         }
         UserEntity actor = principal == null ? null : userRepository.findById(principal.userId()).orElse(null);
         if (next == ReservationStatus.CANCELLED) {
-            markCancelled(reservation, null, "STAFF", actor, null, Instant.now());
+            markCancelled(reservation, null, "STAFF", actor, null, Instant.now(), request.waiveFeesOrFalse());
             return toResponse(reservation, null);
         }
+        if (next == ReservationStatus.PENDING_PAYMENT) {
+            throw new ApiException(400, "A reservation waits for payment only when it is booked");
+        }
         reservation.setStatus(next);
+        if (previous == ReservationStatus.PENDING_PAYMENT) {
+            reservation.setPaymentDueBy(null); // staff confirmed it without the deposit
+        }
         ReservationEntity saved = reservationRepository.save(reservation);
         auditService.log(actor, AuditAction.RESERVATION_STATUS_CHANGED, "Reservation", saved.getId(),
                 "{\"from\":\"%s\",\"to\":\"%s\"}".formatted(previous, next), null);
+        if (next == ReservationStatus.NO_SHOW) {
+            tableHolds.release(saved, Instant.now());
+            if (!request.waiveFeesOrFalse()) {
+                deposits.settleNoShow(saved, actor == null ? null : actor.getId());
+            }
+        }
         if (next == ReservationStatus.CONFIRMED) {
             notifier.reservationConfirmed(saved);
         }
@@ -181,13 +198,13 @@ public class ReservationService {
                 throw new ApiException(403, "You can only cancel your own reservation");
             }
             assertCancellable(reservation, now);
-            markCancelled(reservation, null, "CUSTOMER_ACCOUNT", actor, null, now);
+            markCancelled(reservation, null, "CUSTOMER_ACCOUNT", null, null, now, false);
             return;
         }
         if (!reservation.getStatus().isActive()) {
             throw new ApiException(409, "Only pending or confirmed reservations can be cancelled");
         }
-        markCancelled(reservation, null, "STAFF", actor, null, now);
+        markCancelled(reservation, null, "STAFF", actor, null, now, false);
     }
 
     /**
@@ -207,6 +224,36 @@ public class ReservationService {
         auditService.log(actor, AuditAction.RESERVATION_CODE_REISSUED, "Reservation", saved.getId(), null, null);
         notifier.codeReissued(saved, formatCode(code));
         return toResponse(saved, null);
+    }
+
+    /** Releases bookings whose required deposit was not paid in time. Returns how many. */
+    @Transactional
+    public int releaseUnpaid(Instant now) {
+        List<ReservationEntity> expired = reservationRepository.findByStatusAndPaymentDueByBefore(ReservationStatus.PENDING_PAYMENT, now);
+        for (ReservationEntity reservation : expired) {
+            markCancelled(reservation, "Deposit not paid in time", "PAYMENT_TIMEOUT", null, null, now, false);
+        }
+        return expired.size();
+    }
+
+    /** For the deposit endpoints: a reservation by management code (uniform 404). */
+    @Transactional(readOnly = true)
+    public ReservationEntity byCode(String code) {
+        return requireByCode(code);
+    }
+
+    /** Staff and owners: a reservation by its reference ("R-XXXXXX") or management code. */
+    @Transactional(readOnly = true)
+    public ReservationEntity byReferenceOrCode(String value) {
+        String trimmed = value == null ? "" : value.trim().toUpperCase(java.util.Locale.ROOT);
+        if (trimmed.startsWith("R-")) {
+            return reservationRepository.findByReference(trimmed).orElseThrow(() -> new ApiException(404, NOT_FOUND));
+        }
+        return requireByCode(trimmed);
+    }
+
+    public PublicReservationView publicView(ReservationEntity reservation) {
+        return toPublicView(reservation, Instant.now());
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -231,8 +278,12 @@ public class ReservationService {
         }
     }
 
+    /**
+     * {@code actor} is staff (null when the guest cancels: cash deposits are then refunded at the counter). Staff
+     * may waive the fee (the restaurant cancelled).
+     */
     private void markCancelled(ReservationEntity reservation, String reason, String via, UserEntity actor,
-                               String ipAddress, Instant now) {
+                               String ipAddress, Instant now, boolean waiveFees) {
         ReservationStatus previous = reservation.getStatus();
         reservation.setStatus(ReservationStatus.CANCELLED);
         reservation.setCancelledAt(now);
@@ -240,6 +291,7 @@ public class ReservationService {
         reservation.setCancelledVia(via);
         reservationRepository.save(reservation);
         tableHolds.release(reservation, now);
+        deposits.settleCancellation(reservation, now, waiveFees, actor == null ? null : actor.getId());
         auditService.log(actor, AuditAction.RESERVATION_CANCELLED, "Reservation", reservation.getId(),
                 "{\"reference\":\"%s\",\"via\":\"%s\",\"from\":\"%s\"}".formatted(reservation.getReference(), via, previous),
                 ipAddress);
@@ -289,7 +341,8 @@ public class ReservationService {
                 PhoneNormalizer.mask(r.getCustomerPhone()),
                 r.getNotes(),
                 cancellable,
-                r.getCancelledAt());
+                r.getCancelledAt(),
+                deposits.view(r, now));
     }
 
     private ReservationResponse toResponse(ReservationEntity reservation, String manageCode) {
@@ -306,7 +359,10 @@ public class ReservationService {
                 reservation.getNotes(),
                 reservation.getReference(),
                 manageCode,
-                reservation.getCancelledAt());
+                reservation.getCancelledAt(),
+                reservation.getDepositRequired(),
+                reservation.getDepositStatus(),
+                reservation.getStatus() == ReservationStatus.PENDING_PAYMENT ? reservation.getPaymentDueBy() : null);
     }
 
     private String valueOrFallback(String value, String fallback) {
