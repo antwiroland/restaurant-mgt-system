@@ -8,10 +8,11 @@ import com.restaurantmanager.core.promotion.OfferEngine;
 import com.restaurantmanager.core.menu.MenuItemEntity;
 import com.restaurantmanager.core.menu.MenuItemRepository;
 import org.springframework.beans.factory.annotation.Value;
-import com.restaurantmanager.core.promotion.PromoCode;
 import com.restaurantmanager.core.promotion.PromoCodeEntity;
 import com.restaurantmanager.core.promotion.PromoCodeRepository;
-import com.restaurantmanager.core.promotion.PromoService;
+import com.restaurantmanager.core.promotion.PromoCodeRules;
+import com.restaurantmanager.core.promotion.PromoRedemptionEntity;
+import com.restaurantmanager.core.promotion.PromoRedemptionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,7 +35,7 @@ public class OrderPricingService {
     private final PromoCodeRepository promoCodeRepository;
     private final LoyaltyAccountService loyaltyAccountService;
     private final com.restaurantmanager.core.billing.BillingService billingService;
-    private final PromoService promoService = new PromoService();
+    private final PromoRedemptionRepository redemptionRepository;
     private final MenuItemRepository menuItemRepository;
     private final ZoneId zone;
 
@@ -43,7 +44,9 @@ public class OrderPricingService {
                                LoyaltyAccountService loyaltyAccountService,
                                com.restaurantmanager.core.billing.BillingService billingService,
                                MenuItemRepository menuItemRepository,
+                               PromoRedemptionRepository redemptionRepository,
                                @Value("${app.timezone:Africa/Accra}") String timeZone) {
+        this.redemptionRepository = redemptionRepository;
         this.menuItemRepository = menuItemRepository;
         this.zone = ZoneId.of(timeZone);
         this.menuOfferRepository = menuOfferRepository;
@@ -62,15 +65,27 @@ public class OrderPricingService {
 
         BigDecimal afterOffers = subtotal.subtract(offerDiscount);
         if (promoCode != null && !promoCode.isBlank()) {
-            PromoCodeEntity promo = promoCodeRepository.findByCodeIgnoreCase(promoCode.trim())
+            UUID promoId = promoCodeRepository.findByCodeIgnoreCase(promoCode.trim())
+                    .map(PromoCodeEntity::getId)
                     .orElseThrow(() -> new ApiException(400, "Invalid promo code"));
-            PromoCode domain = toDomain(promo);
-            BigDecimal promoDiscount = promoService.applyPromo(domain, afterOffers, now).min(afterOffers);
+            // Lock the code: concurrent orders by the same customer queue here, so the per-customer count is exact.
+            PromoCodeEntity promo = promoCodeRepository.lockById(promoId)
+                    .orElseThrow(() -> new ApiException(400, "Invalid promo code"));
+            PromoCodeRules.Outcome outcome = PromoCodeRules.evaluate(promo, promoContext(order, items, afterOffers, promo, now));
             if (promoCodeRepository.consumeUsage(promo.getId()) == 0) {
                 throw new ApiException(400, "Promo code usage limit reached");
             }
-            order.setPromoCode(promo.getCode());
-            order.setPromoDiscount(promoDiscount);
+            applyOutcome(order, promo.getCode(), outcome);
+            PromoRedemptionEntity redemption = new PromoRedemptionEntity();
+            redemption.setPromoCodeId(promo.getId());
+            redemption.setOrderId(order.getId());
+            redemption.setCustomerUserId(order.getCustomerUserId());
+            redemption.setCustomerPhone(order.getCustomerPhone());
+            redemption.setChannel(order.getChannel() == null ? null : order.getChannel().name());
+            redemption.setBranchId(branchId(order));
+            redemption.setDiscountAmount(outcome.itemDiscount());
+            redemption.setDeliveryFeeWaived(outcome.deliveryFeeWaived());
+            redemptionRepository.save(redemption);
         }
 
         int requestedPoints = loyaltyPointsToRedeem == null ? 0 : loyaltyPointsToRedeem;
@@ -120,8 +135,7 @@ public class OrderPricingService {
         if (promoCode != null && !promoCode.isBlank()) {
             PromoCodeEntity promo = promoCodeRepository.findByCodeIgnoreCase(promoCode.trim())
                     .orElseThrow(() -> new ApiException(400, "Invalid promo code"));
-            order.setPromoCode(promo.getCode());
-            order.setPromoDiscount(promoService.applyPromo(toDomain(promo), afterOffers, now).min(afterOffers));
+            applyOutcome(order, promo.getCode(), PromoCodeRules.evaluate(promo, promoContext(order, items, afterOffers, promo, now)));
         }
         int points = loyaltyPointsToRedeem == null ? 0 : loyaltyPointsToRedeem;
         if (points > 0 && order.getCustomerUserId() != null) {
@@ -153,7 +167,18 @@ public class OrderPricingService {
     @Transactional
     public void releaseDiscounts(OrderEntity order) {
         if (order.getPromoCode() != null) {
-            promoCodeRepository.releaseUsage(order.getPromoCode());
+            var redemption = redemptionRepository.findByOrderId(order.getId());
+            if (redemption.isPresent()) {
+                PromoRedemptionEntity r = redemption.get();
+                if (r.getStatus() == PromoRedemptionEntity.Status.APPLIED) {
+                    r.setStatus(PromoRedemptionEntity.Status.REVERSED);
+                    r.setReversedAt(Instant.now());
+                    redemptionRepository.save(r);
+                    promoCodeRepository.releaseUsageById(r.getPromoCodeId());
+                }
+            } else {
+                promoCodeRepository.releaseUsage(order.getPromoCode()); // orders from before redemption records
+            }
         }
         if (order.getLoyaltyPointsRedeemed() > 0 && order.getCustomerUserId() != null) {
             loyaltyAccountService.restoreRedeemed(order.getCustomerUserId(), order.getLoyaltyPointsRedeemed(), order.getId().toString());
@@ -193,17 +218,28 @@ public class OrderPricingService {
         return OfferEngine.freeItems(purchased, buyQty, freeQty);
     }
 
-    private PromoCode toDomain(PromoCodeEntity entity) {
-        return new PromoCode(
-                entity.getCode(),
-                entity.getDiscountType(),
-                entity.getDiscountValue(),
-                entity.getMinOrderAmount(),
-                entity.getMaxDiscount(),
-                entity.getExpiryDate(),
-                entity.getUsageLimit(),
-                entity.getUsageCount(),
-                entity.isActive()
-        );
+    private PromoCodeRules.Context promoContext(OrderEntity order, List<OrderItemEntity> items, BigDecimal afterOffers,
+                                                PromoCodeEntity promo, Instant now) {
+        List<PromoCodeRules.Line> lines = items.stream()
+                .map(item -> new PromoCodeRules.Line(
+                        item.getMenuItem().getId(),
+                        item.getMenuItem().getCategory() == null ? null : item.getMenuItem().getCategory().getId(),
+                        item.getPriceSnapshot().multiply(BigDecimal.valueOf(item.getQuantity()))))
+                .toList();
+        long uses = promo.getPerCustomerLimit() == null ? 0
+                : redemptionRepository.countActiveForCustomer(promo.getId(), order.getCustomerUserId(), order.getCustomerPhone());
+        BigDecimal fee = order.getDeliveryFee().add(order.getDeliveryFeeWaived());
+        return new PromoCodeRules.Context(afterOffers, lines, branchId(order), order.getChannel(), order.getType(), fee,
+                order.getCustomerUserId(), order.getCustomerPhone(), uses, now);
+    }
+
+    private static void applyOutcome(OrderEntity order, String code, PromoCodeRules.Outcome outcome) {
+        order.setPromoCode(code);
+        order.setPromoDiscount(outcome.itemDiscount());
+        if (outcome.deliveryFeeWaived().signum() > 0) {
+            BigDecimal fee = order.getDeliveryFee().add(order.getDeliveryFeeWaived());
+            order.setDeliveryFeeWaived(outcome.deliveryFeeWaived());
+            order.setDeliveryFee(fee.subtract(outcome.deliveryFeeWaived()).max(BigDecimal.ZERO));
+        }
     }
 }

@@ -1,7 +1,10 @@
 package com.restaurantmanager.core.promotion;
 
 import com.restaurantmanager.core.promotion.DiscountType;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -12,8 +15,13 @@ import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import com.restaurantmanager.core.order.OrderChannel;
 
 @Entity
 @Table(name = "promo_codes")
@@ -55,6 +63,42 @@ public class PromoCodeEntity {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "starts_at")
+    private Instant startsAt;
+
+    @Column(name = "per_customer_limit")
+    private Integer perCustomerLimit;
+
+    /** Comma-separated {@link OrderChannel} names; null means every channel. */
+    @Column(name = "channels", length = 40)
+    private String channels;
+
+    @Column(name = "customer_specific", nullable = false)
+    private boolean customerSpecific;
+
+    @Column(name = "updated_at")
+    private Instant updatedAt;
+
+    @ElementCollection
+    @CollectionTable(name = "promo_code_branches", joinColumns = @JoinColumn(name = "promo_code_id"))
+    @Column(name = "branch_id", nullable = false)
+    private Set<UUID> branchIds = new HashSet<>();
+
+    @ElementCollection
+    @CollectionTable(name = "promo_code_menu_items", joinColumns = @JoinColumn(name = "promo_code_id"))
+    @Column(name = "menu_item_id", nullable = false)
+    private Set<UUID> menuItemIds = new HashSet<>();
+
+    @ElementCollection
+    @CollectionTable(name = "promo_code_categories", joinColumns = @JoinColumn(name = "promo_code_id"))
+    @Column(name = "category_id", nullable = false)
+    private Set<UUID> categoryIds = new HashSet<>();
+
+    @ElementCollection
+    @CollectionTable(name = "promo_code_customers", joinColumns = @JoinColumn(name = "promo_code_id"))
+    @Column(name = "user_id", nullable = false)
+    private Set<UUID> customerUserIds = new HashSet<>();
+
     @PrePersist
     @PreUpdate
     public void normalize() {
@@ -70,7 +114,48 @@ public class PromoCodeEntity {
         if (createdAt == null) {
             createdAt = Instant.now();
         }
+        updatedAt = Instant.now();
     }
+
+    /** True when the discount only covers some order lines (by dish or category). */
+    public boolean itemScoped() {
+        return !menuItemIds.isEmpty() || !categoryIds.isEmpty();
+    }
+
+    public Set<OrderChannel> channelSet() {
+        if (channels == null || channels.isBlank()) {
+            return EnumSet.allOf(OrderChannel.class);
+        }
+        Set<OrderChannel> set = EnumSet.noneOf(OrderChannel.class);
+        for (String part : channels.split(",")) {
+            if (!part.isBlank()) {
+                set.add(OrderChannel.valueOf(part.trim()));
+            }
+        }
+        return set;
+    }
+
+    /** Null or empty, or every channel, clears the restriction. */
+    public void setChannelSet(Set<OrderChannel> set) {
+        if (set == null || set.isEmpty() || set.containsAll(EnumSet.allOf(OrderChannel.class))) {
+            this.channels = null;
+        } else {
+            this.channels = set.stream().sorted().map(Enum::name).collect(Collectors.joining(","));
+        }
+    }
+
+    public String getChannels() { return channels; }
+    public Instant getStartsAt() { return startsAt; }
+    public void setStartsAt(Instant startsAt) { this.startsAt = startsAt; }
+    public Integer getPerCustomerLimit() { return perCustomerLimit; }
+    public void setPerCustomerLimit(Integer perCustomerLimit) { this.perCustomerLimit = perCustomerLimit; }
+    public boolean isCustomerSpecific() { return customerSpecific; }
+    public void setCustomerSpecific(boolean customerSpecific) { this.customerSpecific = customerSpecific; }
+    public Instant getUpdatedAt() { return updatedAt; }
+    public Set<UUID> getBranchIds() { return branchIds; }
+    public Set<UUID> getMenuItemIds() { return menuItemIds; }
+    public Set<UUID> getCategoryIds() { return categoryIds; }
+    public Set<UUID> getCustomerUserIds() { return customerUserIds; }
 
     public UUID getId() {
         return id;

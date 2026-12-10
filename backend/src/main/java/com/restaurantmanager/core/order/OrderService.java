@@ -424,10 +424,20 @@ public class OrderService {
     /** Price estimate for a cart without creating an order or consuming promo uses / points. */
     @Transactional(readOnly = true)
     public OrderQuoteResponse quote(OrderCreateRequest request, UserPrincipal principal) {
+        return quote(request, principal, OrderChannel.resolve(principal, null));
+    }
+
+    @Transactional(readOnly = true)
+    public OrderQuoteResponse quote(OrderCreateRequest request, UserPrincipal principal, OrderChannel channel) {
         OrderEntity draft = new OrderEntity();
         draft.setType(request.type());
+        draft.setChannel(channel);
         if (principal != null && principal.role() == Role.CUSTOMER) {
             draft.setCustomerUserId(principal.userId());
+            userRepository.findById(principal.userId())
+                    .ifPresent(user -> draft.setCustomerPhone(com.restaurantmanager.core.common.PhoneNormalizer.canonical(user.getPhone())));
+        } else if (request.customerPhone() != null) {
+            com.restaurantmanager.core.common.PhoneNormalizer.tryNormalize(request.customerPhone()).ifPresent(draft::setCustomerPhone);
         }
         BigDecimal subtotal = BigDecimal.ZERO;
         List<OrderItemEntity> items = new ArrayList<>();
@@ -456,7 +466,7 @@ public class OrderService {
         return new OrderQuoteResponse(draft.getSubtotal(), draft.getOfferDiscount(), draft.getPromoCode(), draft.getPromoDiscount(),
                 draft.getLoyaltyPointsRedeemed(), draft.getLoyaltyDiscount(), draft.getDeliveryFee(), draft.getServiceCharge(),
                 draft.getTaxTotal(), draft.isTaxInclusive(), quote.breakdown().taxLines(), draft.getTipAmount(), draft.totalDiscount(),
-                draft.getTotal(), quote.appliedOffers(), quote.offerHints());
+                draft.getTotal(), quote.appliedOffers(), quote.offerHints(), draft.getDeliveryFeeWaived());
     }
 
     /** The branch the order would get (as at order creation), so branch-only offers are quoted correctly. */
@@ -485,7 +495,9 @@ public class OrderService {
                                      List<com.restaurantmanager.core.billing.BillingService.TaxLine> taxLines,
                                      BigDecimal tipAmount, BigDecimal discountTotal, BigDecimal total,
                                      List<com.restaurantmanager.core.promotion.OfferEngine.AppliedOffer> appliedOffers,
-                                     List<com.restaurantmanager.core.promotion.OfferEngine.Hint> offerHints) {
+                                     List<com.restaurantmanager.core.promotion.OfferEngine.Hint> offerHints,
+                                     /** Delivery fee removed by a free-delivery code ({@code deliveryFee} is after it). */
+                                     BigDecimal deliveryFeeWaived) {
     }
 
     /**
@@ -1312,7 +1324,8 @@ public class OrderService {
                     order.getCustomerName(),
                     order.getCustomerPhone(),
                     order.getChannel(),
-                    trackingService == null ? null : trackingService.codeOf(order)
+                    trackingService == null ? null : trackingService.codeOf(order),
+                    order.getDeliveryFeeWaived()
             );
         }).toList();
     }

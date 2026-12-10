@@ -56,6 +56,8 @@ public record OrderResponse(
         String customerPhone,
         OrderChannel channel,
         /** "TRK-XXXX-XXXX" for pickup/delivery orders; shown to the owner and staff. */
-        String trackingCode
+        String trackingCode,
+        /** Delivery fee removed by a free-delivery promo code; {@code deliveryFee} is after it. */
+        BigDecimal deliveryFeeWaived
 ) {
 }
