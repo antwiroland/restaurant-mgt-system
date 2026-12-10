@@ -153,7 +153,106 @@ export type AnalyticsOverviewRecord = {
   orderStatuses: AnalyticsOrderStatusRecord[];
 };
 
-export type ReservationStatus = "PENDING" | "CONFIRMED" | "SEATED" | "COMPLETED" | "NO_SHOW" | "CANCELLED";
+export type ReservationStatus =
+  | "PENDING_PAYMENT"
+  | "PENDING"
+  | "CONFIRMED"
+  | "SEATED"
+  | "COMPLETED"
+  | "NO_SHOW"
+  | "CANCELLED";
+
+export type DepositStatus = "NONE" | "DUE" | "PAID" | "APPLIED" | "REFUNDED" | "RETAINED" | "PARTIALLY_REFUNDED";
+
+/** What cancelling now would do with the deposit. */
+export type CancellationQuote = {
+  free: boolean;
+  refund: number;
+  fee: number;
+  kept: number;
+  owed: number;
+};
+
+/** A reservation's deposit, computed by the server from its ledger. */
+export type DepositView = {
+  required: number;
+  status: DepositStatus;
+  paid: number;
+  held: number;
+  applied: number;
+  refunded: number;
+  retained: number;
+  outstanding: number;
+  payBy?: string | null;
+  deductible: boolean;
+  /** Money still held on a closed booking that has to be handed back. */
+  refundDue: boolean;
+  policy: string;
+  ifCancelledNow?: CancellationQuote | null;
+};
+
+export type DepositLedgerLine = {
+  type: "DEPOSIT_RECEIVED" | "DEPOSIT_APPLIED" | "DEPOSIT_REFUNDED" | "FEE_RETAINED" | "FEE_OUTSTANDING" | "FEE_WAIVED";
+  amount: number;
+  paymentId?: string | null;
+  orderId?: string | null;
+  note?: string | null;
+  at: string;
+};
+
+export type DepositPolicy = {
+  paymentMode: "NONE" | "OPTIONAL" | "REQUIRED";
+  deposit: number;
+  deductible: boolean;
+  paymentHoldMins: number;
+  policy: string;
+};
+
+export type DepositFeeType = "NONE" | "FIXED" | "PERCENT_OF_DEPOSIT";
+
+export type ReservationPaymentSettings = {
+  paymentMode: "NONE" | "OPTIONAL" | "REQUIRED";
+  depositType: "FIXED" | "PER_GUEST";
+  depositAmount: number;
+  minPartySize: number;
+  paymentHoldMins: number;
+  depositDeductible: boolean;
+  freeCancelWindowMins: number;
+  refundWithinWindow: boolean;
+  lateCancelFeeType: DepositFeeType;
+  lateCancelFeeValue: number;
+  noShowFeeType: DepositFeeType;
+  noShowFeeValue: number;
+  shortfallPolicy: "WAIVE" | "RECORD_OUTSTANDING";
+};
+
+export type ReservationPaymentSettingsRecord = {
+  id: string;
+  branchId?: string | null;
+  settings: ReservationPaymentSettings;
+  policy: string;
+  updatedAt?: string | null;
+};
+
+export type DepositReport = {
+  from: string;
+  to: string;
+  received: number;
+  applied: number;
+  refunded: number;
+  retained: number;
+  outstanding: number;
+  waived: number;
+  depositsReceived: number;
+};
+
+export type DepositApplyResult = {
+  reservationId: string;
+  reference: string;
+  applied: number;
+  refunded: number;
+  orderOutstanding: number;
+};
 
 export type ReservationRecord = {
   id: string;
@@ -171,6 +270,10 @@ export type ReservationRecord = {
   /** "RSV-XXXXX-XXXXX": only returned to whoever just booked and to the signed-in owner. */
   manageCode?: string | null;
   cancelledAt?: string | null;
+  depositRequired?: number;
+  depositStatus?: DepositStatus;
+  /** PENDING_PAYMENT only: the booking is released if the deposit is not paid by then. */
+  paymentDueBy?: string | null;
 };
 
 /** What the holder of a reservation code sees (no internal ids; phone masked). */
@@ -187,6 +290,7 @@ export type PublicReservationView = {
   notes?: string | null;
   cancellable: boolean;
   cancelledAt?: string | null;
+  deposit?: DepositView | null;
 };
 
 export type OverrideActionType = "DISCOUNT" | "VOID" | "REFUND";
@@ -198,7 +302,8 @@ export type PinVerifyResponse = {
   lockedUntil?: string;
 };
 
-export type PaymentMethod = "MOBILE_MONEY" | "CARD" | "CASH";
+/** RESERVATION_DEPOSIT: part of a bill settled from the guest's reservation deposit (no money moves). */
+export type PaymentMethod = "MOBILE_MONEY" | "CARD" | "CASH" | "RESERVATION_DEPOSIT";
 export type PaymentStatus = "INITIATED" | "PENDING" | "SUCCESS" | "FAILED" | "REFUNDED" | "VOIDED" | "PAYMENT_PENDING";
 
 export type PaymentRecord = {
@@ -1607,12 +1712,111 @@ export async function updateReservationStatus(
   session: StaffSession,
   reservationId: string,
   status: ReservationStatus,
+  options?: { waiveFees?: boolean },
 ): Promise<ReservationRecord> {
   return apiRequest<ReservationRecord>(`/reservations/${reservationId}/status`, {
     method: "PATCH",
     token: session.accessToken,
-    body: { status },
+    body: { status, waiveFees: options?.waiveFees ?? null },
   });
+}
+
+// ------------------------------------------------------------------------------------------ reservation deposits
+
+/** Public: the deposit a party of this size would pay at this table. */
+export async function getDepositPolicy(tableId: string | null, partySize: number): Promise<DepositPolicy> {
+  const query = new URLSearchParams({ partySize: String(partySize) });
+  if (tableId) query.set("tableId", tableId);
+  return apiRequest<DepositPolicy>(`/reservations/deposit-policy?${query.toString()}`);
+}
+
+/** Public: pay the deposit online with the reservation code. */
+export async function payDepositByCode(
+  code: string,
+  method: "MOBILE_MONEY" | "CARD",
+  momoPhone?: string,
+): Promise<PaymentInitiateRecord> {
+  return apiRequest<PaymentInitiateRecord>("/reservations/lookup/deposit/pay", {
+    method: "POST",
+    body: { code, method, momoPhone: momoPhone || null },
+  });
+}
+
+/** Public: "I've paid" — asks the provider and returns the updated booking. */
+export async function verifyDepositByCode(code: string, paymentId: string): Promise<PublicReservationView> {
+  return apiRequest<PublicReservationView>("/reservations/lookup/deposit/verify", {
+    method: "POST",
+    body: { code, paymentId },
+  });
+}
+
+/** Staff take a deposit (cash at the counter, or start an online charge). */
+export async function takeReservationDeposit(
+  session: StaffSession,
+  reservationId: string,
+  method: "MOBILE_MONEY" | "CARD" | "CASH",
+  momoPhone?: string,
+): Promise<PaymentInitiateRecord> {
+  return apiRequest<PaymentInitiateRecord>(`/reservations/${reservationId}/deposit/pay`, {
+    method: "POST",
+    token: session.accessToken,
+    body: { method, momoPhone: momoPhone || null },
+  });
+}
+
+export async function getReservationDeposit(
+  session: StaffSession,
+  reservationId: string,
+): Promise<{ deposit: DepositView; ledger: DepositLedgerLine[] }> {
+  return apiRequest(`/reservations/${reservationId}/deposit`, { token: session.accessToken });
+}
+
+export async function refundReservationDeposit(
+  session: StaffSession,
+  reservationId: string,
+): Promise<{ deposit: DepositView; ledger: DepositLedgerLine[] }> {
+  return apiRequest(`/reservations/${reservationId}/deposit/refund`, { method: "POST", token: session.accessToken });
+}
+
+/** Take a reservation's deposit off an order's bill. {@code reservation} is "R-XXXXXX" or the guest's code. */
+export async function applyReservationDeposit(
+  session: StaffSession,
+  orderId: string,
+  reservation: string,
+): Promise<DepositApplyResult> {
+  return apiRequest<DepositApplyResult>(`/orders/${orderId}/reservation-deposit`, {
+    method: "POST",
+    token: session.accessToken,
+    body: { reservation },
+  });
+}
+
+export async function getReservationPaymentSettings(
+  session: StaffSession,
+  branchId?: string | null,
+): Promise<ReservationPaymentSettingsRecord> {
+  const suffix = branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
+  return apiRequest<ReservationPaymentSettingsRecord>(`/reservations/payment-settings${suffix}`, {
+    token: session.accessToken,
+  });
+}
+
+export async function saveReservationPaymentSettings(
+  session: StaffSession,
+  settings: ReservationPaymentSettings,
+  branchId?: string | null,
+): Promise<ReservationPaymentSettingsRecord> {
+  const suffix = branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
+  return apiRequest<ReservationPaymentSettingsRecord>(`/reservations/payment-settings${suffix}`, {
+    method: "PUT",
+    token: session.accessToken,
+    body: settings,
+  });
+}
+
+export async function getDepositReport(session: StaffSession, from: string, to: string): Promise<DepositReport> {
+  const query = new URLSearchParams({ from, to });
+  return apiRequest<DepositReport>(`/reservations/deposits/report?${query.toString()}`, { token: session.accessToken });
 }
 
 export async function cancelReservation(session: StaffSession, reservationId: string): Promise<void> {

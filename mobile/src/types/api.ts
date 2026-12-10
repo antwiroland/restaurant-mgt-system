@@ -233,9 +233,41 @@ export type Reservation = {
   /** "RSV-XXXXX-XXXXX": returned when booking and to the signed-in owner. */
   manageCode?: string | null;
   cancelledAt?: string | null;
+  depositRequired?: number;
+  depositStatus?: DepositStatus;
+  /** PENDING_PAYMENT only: released if the deposit is not paid by then. */
+  paymentDueBy?: string | null;
 };
 
-export type ReservationStatus = 'PENDING' | 'CONFIRMED' | 'SEATED' | 'COMPLETED' | 'NO_SHOW' | 'CANCELLED';
+export type ReservationStatus =
+  | 'PENDING_PAYMENT'
+  | 'PENDING'
+  | 'CONFIRMED'
+  | 'SEATED'
+  | 'COMPLETED'
+  | 'NO_SHOW'
+  | 'CANCELLED';
+
+export type DepositStatus = 'NONE' | 'DUE' | 'PAID' | 'APPLIED' | 'REFUNDED' | 'RETAINED' | 'PARTIALLY_REFUNDED';
+
+export type CancellationQuote = { free: boolean; refund: number; fee: number; kept: number; owed: number };
+
+/** A reservation's deposit, from the server's ledger. */
+export type DepositView = {
+  required: number;
+  status: DepositStatus;
+  paid: number;
+  held: number;
+  applied: number;
+  refunded: number;
+  retained: number;
+  outstanding: number;
+  payBy?: string | null;
+  deductible: boolean;
+  refundDue: boolean;
+  policy: string;
+  ifCancelledNow?: CancellationQuote | null;
+};
 
 /** What the holder of a reservation code sees (no internal ids; phone masked). */
 export type PublicReservation = {
@@ -251,6 +283,7 @@ export type PublicReservation = {
   notes?: string | null;
   cancellable: boolean;
   cancelledAt?: string | null;
+  deposit?: DepositView | null;
 };
 
 export type CreateReservationRequest = {

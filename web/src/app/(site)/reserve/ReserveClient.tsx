@@ -4,8 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import {
   cancelReservationByCode,
   createGuestReservation,
+  getDepositPolicy,
   getPublicTableStatus,
   lookupReservationByCode,
+  type DepositPolicy,
   type PublicReservationView,
   type ReservationRecord,
   type TablePublicStatusView,
@@ -13,6 +15,7 @@ import {
 import { Icon } from "@/components/Icon";
 import { Spinner } from "@/components/Spinner";
 import { useBrand } from "@/components/BrandProvider";
+import { DepositPanel, describeCancellation, ghs } from "./DepositPanel";
 
 type Tab = "book" | "manage";
 
@@ -78,6 +81,22 @@ function BookForm() {
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [confirmed, setConfirmed] = useState<ReservationRecord | null>(null);
+  const [policy, setPolicy] = useState<DepositPolicy | null>(null);
+
+  // The deposit and cancellation policy for this table and party size, shown before booking.
+  useEffect(() => {
+    let active = true;
+    getDepositPolicy(tableId || null, party)
+      .then((next) => {
+        if (active) setPolicy(next);
+      })
+      .catch(() => {
+        if (active) setPolicy(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tableId, party]);
 
   useEffect(() => {
     getPublicTableStatus()
@@ -141,7 +160,9 @@ function BookForm() {
     return (
       <section className="mx-auto w-full max-w-xl animate-fade-up rounded-[24px] border border-line bg-surface p-8 text-center shadow-lg">
         <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-success-subtle text-success"><Icon name="check" size={28} strokeWidth={2.25} /></span>
-        <h2 className="heading-serif mt-5 text-3xl">You&apos;re booked in</h2>
+        <h2 className="heading-serif mt-5 text-3xl">
+          {confirmed.status === "PENDING_PAYMENT" ? "Almost there: pay your deposit" : "You’re booked in"}
+        </h2>
         <p className="mt-2 text-ink-soft">We look forward to welcoming you, {confirmed.customerName ?? name}.</p>
         <dl className="mt-7 grid grid-cols-3 gap-3 rounded-xl bg-ivory p-4 text-left text-sm">
           <div><dt className="kicker">When</dt><dd className="mt-1 font-semibold text-ink">{formatWhen(confirmed.reservedAt)}</dd></div>
@@ -155,7 +176,10 @@ function BookForm() {
             <p className="mt-1 text-xs text-ink-soft">We&apos;ve also sent it by SMS. Use it under “Manage booking” to view or cancel. Keep it private: anyone with the code can cancel.</p>
           </div>
         ) : null}
-        <p className="mt-5 text-sm text-ink-muted">Reference {confirmed.reference} · Status: {confirmed.status.toLowerCase()}</p>
+        {confirmed.manageCode && (confirmed.depositRequired ?? 0) > 0 ? <ConfirmedDeposit code={confirmed.manageCode} /> : null}
+        <p className="mt-5 text-sm text-ink-muted">
+          Reference {confirmed.reference} · Status: {STATUS_LABEL[confirmed.status].toLowerCase()}
+        </p>
         <button type="button" className="btn btn-secondary mt-6" onClick={() => { setConfirmed(null); setNotes(""); setTableId(""); }}>
           Make another booking
         </button>
@@ -271,6 +295,13 @@ function BookForm() {
             {party} {party === 1 ? "guest" : "guests"}
             {tableId ? ` · Table ${fitting.find((t) => t.id === tableId)?.number ?? ""}` : ""}
           </p>
+          {policy && policy.deposit > 0 ? (
+            <p className="mt-2 font-semibold text-ink">
+              Deposit {ghs(policy.deposit)}
+              {policy.paymentMode === "REQUIRED" ? `, paid online within ${policy.paymentHoldMins} minutes of booking` : " (optional)"}
+            </p>
+          ) : null}
+          {policy?.policy ? <p className="mt-1 text-xs text-ink-soft">{policy.policy}</p> : null}
         </div>
 
         {submitError ? <p className="alert alert-danger" role="alert"><Icon name="alert" size={18} className="mt-0.5 shrink-0" />{submitError}</p> : null}
@@ -280,6 +311,30 @@ function BookForm() {
         </button>
       </div>
     </form>
+  );
+}
+
+/** Right after booking: the deposit to pay, using the code the guest was just given. */
+function ConfirmedDeposit({ code }: { code: string }) {
+  const [booking, setBooking] = useState<PublicReservationView | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    lookupReservationByCode(code)
+      .then((next) => {
+        if (active) setBooking(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [code]);
+
+  if (!booking) return null;
+  return (
+    <div className="mt-6 text-left">
+      <DepositPanel code={code} booking={booking} onUpdated={setBooking} />
+    </div>
   );
 }
 
@@ -371,6 +426,7 @@ function ManageBookings() {
             <div><dt className="kicker">Duration</dt><dd className="mt-1 font-semibold text-ink">{booking.durationMins} min</dd></div>
           </dl>
           {booking.notes ? <p className="text-sm text-ink-soft">Notes: {booking.notes}</p> : null}
+          <DepositPanel code={code.trim()} booking={booking} onUpdated={setBooking} />
           {booking.cancellable ? (
             <div className="flex justify-end">
               <button type="button" className="btn btn-danger" onClick={() => setConfirming(true)}>Cancel booking</button>
@@ -385,6 +441,9 @@ function ManageBookings() {
         <div className="rounded-2xl border border-danger/40 bg-danger-subtle p-5" role="dialog" aria-modal="false" aria-labelledby="cancel-title">
           <h3 id="cancel-title" className="font-display text-lg font-bold">Cancel this booking?</h3>
           <p className="mt-1 text-sm text-ink-soft">Your table for {booking.partySize} on {formatWhen(booking.reservedAt)} will be released.</p>
+          {describeCancellation(booking.deposit?.ifCancelledNow) ? (
+            <p className="mt-2 text-sm font-semibold text-ink">{describeCancellation(booking.deposit?.ifCancelledNow)}</p>
+          ) : null}
           <label className="field mt-3">
             <span className="field-label">Reason <span className="font-normal text-ink-muted">(optional)</span></span>
             <input className="input" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -402,6 +461,7 @@ function ManageBookings() {
 }
 
 const STATUS_LABEL: Record<PublicReservationView["status"], string> = {
+  PENDING_PAYMENT: "Awaiting deposit",
   PENDING: "Pending",
   CONFIRMED: "Confirmed",
   SEATED: "Seated",
@@ -411,6 +471,7 @@ const STATUS_LABEL: Record<PublicReservationView["status"], string> = {
 };
 
 const STATUS_BADGE: Record<PublicReservationView["status"], string> = {
+  PENDING_PAYMENT: "badge-pending",
   PENDING: "badge-pending",
   CONFIRMED: "badge-success",
   SEATED: "badge-success",

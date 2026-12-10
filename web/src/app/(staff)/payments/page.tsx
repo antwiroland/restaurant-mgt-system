@@ -8,6 +8,7 @@ import { humanize } from "@/components/ui";
 import { useStaffSession } from "@/components/SessionProvider";
 import { formatMoney } from "@/lib/brand";
 import {
+  applyReservationDeposit,
   getPayment,
   initiatePayment,
   lookupOrder,
@@ -57,6 +58,7 @@ export default function PaymentsPage() {
   const [outcome, setOutcome] = useState<PaymentOutcome | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [depositRef, setDepositRef] = useState("");
 
   /** Finds the order from the number on the ticket (e.g. 7D63D7F5) so staff never paste an id. */
   async function findOrder(): Promise<OrderRecord | null> {
@@ -119,6 +121,28 @@ export default function PaymentsPage() {
       setLookupPaymentId(result.paymentId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not initiate payment");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Takes the guest's reservation deposit off this bill (once per booking; any surplus is refunded). */
+  async function onApplyDeposit() {
+    if (!session || !depositRef.trim()) return;
+    setError("");
+    setMessage("");
+    setBusy(true);
+    try {
+      const target = await findOrder();
+      if (!target) return;
+      const result = await authenticatedFetch((activeSession) => applyReservationDeposit(activeSession, target.id, depositRef.trim()));
+      const parts = [`${formatMoney(result.applied)} deposit from ${result.reference} taken off the bill.`];
+      if (result.refunded > 0) parts.push(`${formatMoney(result.refunded)} left over was refunded to the guest.`);
+      parts.push(result.orderOutstanding > 0 ? `Still to pay: ${formatMoney(result.orderOutstanding)}.` : "The bill is fully paid.");
+      setMessage(parts.join(" "));
+      setDepositRef("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not use the deposit");
     } finally {
       setBusy(false);
     }
@@ -191,6 +215,21 @@ export default function PaymentsPage() {
               {" · "}{order.status.toLowerCase()}
             </p>
           ) : null}
+          <details className="text-sm">
+            <summary className="cursor-pointer text-ink-soft">Guest paid a reservation deposit?</summary>
+            <div className="mt-2 flex gap-2">
+              <input
+                className="input min-w-0 flex-1 font-mono uppercase"
+                placeholder="Booking reference (R-XXXXXX) or code"
+                value={depositRef}
+                maxLength={40}
+                onChange={(e) => setDepositRef(e.target.value)}
+              />
+              <button type="button" className="btn btn-secondary btn-md" disabled={busy || !depositRef.trim() || !orderNumber.trim()} onClick={() => void onApplyDeposit()}>
+                Use deposit
+              </button>
+            </div>
+          </details>
           <fieldset className="grid gap-2">
             <legend className="field-label">Method</legend>
             <div className="segmented grid grid-cols-3" role="group" aria-label="Payment method">
