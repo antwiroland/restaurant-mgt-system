@@ -450,6 +450,7 @@ type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string;
+  headers?: Record<string, string>;
 };
 
 export const API_PREFIX = "/api/rm";
@@ -482,6 +483,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
   if (options.token) {
     headers.set("Authorization", `Bearer ${options.token}`);
+  }
+  for (const [name, value] of Object.entries(options.headers ?? {})) {
+    headers.set(name, value);
   }
 
   const response = await fetch(`${API_PREFIX}${path}`, {
@@ -963,6 +967,9 @@ export async function createOrder(
     promoCode?: string;
     deliveryZoneId?: string;
     tipAmount?: number;
+    /** POS only: who the order is for. */
+    customerName?: string;
+    customerPhone?: string;
     items: { menuItemId: string; quantity: number; notes?: string; modifierOptionIds?: string[] }[];
   },
 ): Promise<OrderRecord> {
@@ -970,6 +977,8 @@ export async function createOrder(
     method: "POST",
     token: session.accessToken,
     body: payload,
+    // Lets the server tell web-storefront orders from mobile-app orders (promotions, reporting).
+    headers: session.user.role === "CUSTOMER" ? { "X-Client-Channel": "WEB" } : undefined,
   });
 }
 
@@ -2220,7 +2229,7 @@ export async function sendOrderToPrinter(session: StaffSession, orderId: string,
 /* Customer accounts (web)                                             */
 /* ================================================================== */
 
-export async function requestOtp(phone: string, purpose: "REGISTER" | "LOGIN"): Promise<{ expiresInSeconds: number; resendAfterSeconds: number }> {
+export async function requestOtp(phone: string, purpose: "REGISTER" | "LOGIN" | "CHECKOUT"): Promise<{ expiresInSeconds: number; resendAfterSeconds: number }> {
   return apiRequest("/auth/otp/request", { method: "POST", body: { phone, purpose } });
 }
 
@@ -2230,6 +2239,17 @@ export async function verifyOtp(phone: string, code: string): Promise<{ phone: s
 
 export async function loginWithOtp(phone: string, code: string): Promise<StaffSession> {
   const response = await apiRequest<AuthResponse>("/auth/otp/login", { method: "POST", body: { phone, code } });
+  return {
+    accessToken: response.accessToken,
+    refreshToken: response.refreshToken,
+    expiresAtEpochMs: Date.now() + response.expiresIn * 1000,
+    user: response.user,
+  };
+}
+
+/** Guest checkout: proves the phone by SMS code and signs in (a passwordless customer account is created if new). */
+export async function checkoutWithOtp(phone: string, code: string, name?: string): Promise<StaffSession> {
+  const response = await apiRequest<AuthResponse>("/auth/otp/checkout", { method: "POST", body: { phone, code, name } });
   return {
     accessToken: response.accessToken,
     refreshToken: response.refreshToken,

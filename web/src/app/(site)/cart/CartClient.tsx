@@ -8,6 +8,7 @@ import { useT } from "@/components/I18nProvider";
 import { useStaffSession } from "@/components/SessionProvider";
 import { Spinner } from "@/components/Spinner";
 import { FoodImage } from "@/components/site/FoodImage";
+import { GuestVerify } from "@/components/site/GuestVerify";
 import {
   addMyAddress,
   createOrder,
@@ -309,12 +310,17 @@ export function CartClient() {
               {placing ? <><Spinner /> {t("checkout.placing")}</> : t("checkout.placeOrder", { amount: formatMoney(total) })}
             </button>
           </section>
-        ) : (
+        ) : session ? (
           <section className="rounded-card border border-line bg-cream/60 p-5 text-center">
-            <p className="font-display font-bold">{session ? "Staff accounts can't order here" : t("checkout.signInToOrder")}</p>
+            <p className="font-display font-bold">Staff accounts can&apos;t order here</p>
             <p className="mt-1 text-sm text-ink-soft">{t("checkout.signInHint")}</p>
-            {!session ? <Link href="/my-account?next=/cart" className="btn btn-primary btn-block mt-4">{t("common.signIn")} / {t("common.createAccount")}</Link> : null}
           </section>
+        ) : (
+          <GuestVerify
+            title="Your details"
+            hint="Order as a guest: confirm your phone and pay. Track it here or in our app with the same number."
+            next="/cart"
+          />
         )}
       </aside>
     </div>

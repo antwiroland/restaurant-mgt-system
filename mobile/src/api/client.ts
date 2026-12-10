@@ -13,7 +13,8 @@ export const BASE_URL = normalizeBaseUrl(env?.EXPO_PUBLIC_API_BASE_URL ?? 'http:
 
 export const apiClient = axios.create({
   baseURL: BASE_URL,
-  headers: { 'Content-Type': 'application/json' },
+  // X-Client-Channel tells the server this order came from the mobile app (promotions, reporting).
+  headers: { 'Content-Type': 'application/json', 'X-Client-Channel': 'MOBILE' },
   timeout: 15000,
 });
 

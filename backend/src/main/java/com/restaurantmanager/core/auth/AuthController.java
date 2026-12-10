@@ -41,6 +41,12 @@ public class AuthController {
         return authService.loginWithOtp(request, servletRequest.getRemoteAddr());
     }
 
+    /** Guest checkout / reservation: verify the CHECKOUT code and sign in (creating a passwordless customer if new). */
+    @PostMapping("/otp/checkout")
+    public AuthResponse otpCheckout(@Valid @RequestBody CheckoutOtpRequest request, HttpServletRequest servletRequest) {
+        return authService.checkoutWithOtp(request, servletRequest.getRemoteAddr());
+    }
+
     @PostMapping("/login")
     public AuthResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest servletRequest) {
         return authService.login(request, servletRequest.getRemoteAddr());

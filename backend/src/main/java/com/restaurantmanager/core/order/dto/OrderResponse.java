@@ -1,5 +1,6 @@
 package com.restaurantmanager.core.order.dto;
 
+import com.restaurantmanager.core.order.OrderChannel;
 import com.restaurantmanager.core.order.OrderStatus;
 import com.restaurantmanager.core.order.OrderType;
 
@@ -43,6 +44,9 @@ public record OrderResponse(
         BigDecimal taxTotal,
         boolean taxInclusive,
         BigDecimal tipAmount,
-        List<com.restaurantmanager.core.billing.BillingService.TaxLine> taxLines
+        List<com.restaurantmanager.core.billing.BillingService.TaxLine> taxLines,
+        String customerName,
+        String customerPhone,
+        OrderChannel channel
 ) {
 }
