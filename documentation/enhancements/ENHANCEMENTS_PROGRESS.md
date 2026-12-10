@@ -11,8 +11,8 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 | 4 | Promotions extension (M4) | feature/ce-promotions | done | 92920f7 (full suite 643 green; merged 1915548) |
 | 5 | Deposits & cancellation fees (M3) | feature/ce-reservation-deposits | done | 89cdb93 backend (full suite 651 green) + UI commit |
 | 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | done | a8244f0 backend + a7fdb69 UI (full suite 653 green; merged f56d535) |
-| 7 | Order editing + modal (M7) | feature/ce-order-editing | done | 7ec3ccd backend + UI commit |
-| 8 | Regression pass + final deliverables (M9) | feature/customer-enhancements | todo | |
+| 7 | Order editing + modal (M7) | feature/ce-order-editing | done | 7ec3ccd backend + 9540768 UI (full suite 658 green; merged ceedcdd) |
+| 8 | Regression pass + final deliverables (M9) | feature/customer-enhancements | done | [FINAL_REPORT.md](FINAL_REPORT.md) |
 
 ## Notes
 
