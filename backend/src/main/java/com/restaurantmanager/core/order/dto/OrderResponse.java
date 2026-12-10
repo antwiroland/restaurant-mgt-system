@@ -58,6 +58,8 @@ public record OrderResponse(
         /** "TRK-XXXX-XXXX" for pickup/delivery orders; shown to the owner and staff. */
         String trackingCode,
         /** Delivery fee removed by a free-delivery promo code; {@code deliveryFee} is after it. */
-        BigDecimal deliveryFeeWaived
+        BigDecimal deliveryFeeWaived,
+        /** Send back when editing the items, so an edit made on an out-of-date copy is refused. */
+        int editVersion
 ) {
 }

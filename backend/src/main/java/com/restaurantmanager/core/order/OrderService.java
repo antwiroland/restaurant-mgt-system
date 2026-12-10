@@ -1058,7 +1058,7 @@ public class OrderService {
         }
     }
 
-    private String tableToken(OrderEntity order) {
+    String tableToken(OrderEntity order) {
         return order.getTable() == null ? null : order.getTable().getQrToken();
     }
 
@@ -1078,7 +1078,7 @@ public class OrderService {
         throw new ApiException(400, "tableId or tableToken is required for dine-in order");
     }
 
-    private List<MenuModifierOptionEntity> validateAndResolveModifiers(MenuItemEntity menuItem, List<UUID> modifierOptionIds) {
+    public List<MenuModifierOptionEntity> validateAndResolveModifiers(MenuItemEntity menuItem, List<UUID> modifierOptionIds) {
         List<MenuModifierGroupEntity> groups = modifierGroupRepository.findByMenuItem_IdAndActiveTrueOrderByDisplayOrderAsc(menuItem.getId());
         if (groups.isEmpty()) {
             return List.of();
@@ -1233,7 +1233,21 @@ public class OrderService {
         };
     }
 
-    private OrderResponse toResponse(OrderEntity order) {
+    /** For {@code OrderEditService}: the same response every order endpoint returns. */
+    public OrderResponse toResponseForEdit(OrderEntity order) {
+        return toResponse(order);
+    }
+
+    /** For {@code OrderEditService}: staff see orders of their branch (and branchless ones); customers their own. */
+    public void assertOrderAccessForEdit(OrderEntity order, UserPrincipal principal) {
+        assertOrderAccess(order, principal);
+    }
+
+    public String tableTokenOf(OrderEntity order) {
+        return tableToken(order);
+    }
+
+    OrderResponse toResponse(OrderEntity order) {
         return toResponses(List.of(order)).get(0);
     }
 
@@ -1325,7 +1339,8 @@ public class OrderService {
                     order.getCustomerPhone(),
                     order.getChannel(),
                     trackingService == null ? null : trackingService.codeOf(order),
-                    order.getDeliveryFeeWaived()
+                    order.getDeliveryFeeWaived(),
+                    order.getEditVersion()
             );
         }).toList();
     }
@@ -1410,7 +1425,7 @@ public class OrderService {
                         .isPresent();
     }
 
-    private void assertOrderAccess(OrderEntity order, UserPrincipal principal) {
+    void assertOrderAccess(OrderEntity order, UserPrincipal principal) {
         if (principal.role() == Role.CUSTOMER) {
             if (order.getCustomerUserId() == null || !order.getCustomerUserId().equals(principal.userId())) {
                 throw new ApiException(403, "Forbidden");

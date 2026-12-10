@@ -184,6 +184,10 @@ public class OrderEntity {
     @Column(name = "stock_deducted", nullable = false)
     private boolean stockDeducted;
 
+    /** Bumped by each item edit (see OrderEditService); an edit must name the version it was made against. */
+    @Column(name = "edit_version", nullable = false)
+    private int editVersion;
+
     /** Course dining: the meal (one party's sitting) this order is part of. */
     @Column(name = "dining_order_id")
     private UUID diningOrderId;
@@ -662,4 +666,7 @@ public class OrderEntity {
 
     public BigDecimal getDeliveryFeeWaived() { return deliveryFeeWaived; }
     public void setDeliveryFeeWaived(BigDecimal deliveryFeeWaived) { this.deliveryFeeWaived = deliveryFeeWaived; }
+
+    public int getEditVersion() { return editVersion; }
+    public void setEditVersion(int editVersion) { this.editVersion = editVersion; }
 }

@@ -109,6 +109,9 @@ public abstract class BaseIntegrationTest {
     protected com.restaurantmanager.core.cart.CustomerCartRepository customerCartRepository;
     @Autowired
     protected com.restaurantmanager.core.order.draft.PosDraftRepository posDraftRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    protected com.restaurantmanager.core.order.edit.OrderModificationRepository orderModificationRepository;
     @Autowired
     protected com.restaurantmanager.core.reservation.deposit.ReservationLedgerRepository reservationLedgerRepository;
     @Autowired
@@ -199,6 +202,7 @@ public abstract class BaseIntegrationTest {
         favouriteRepository.deleteAll();
         customerCartRepository.deleteAll();
         posDraftRepository.deleteAll();
+        orderModificationRepository.deleteAll();
         reservationLedgerRepository.deleteAll();
         depositApplicationRepository.deleteAll();
         reservationPaymentSettingsRepository.deleteAll();

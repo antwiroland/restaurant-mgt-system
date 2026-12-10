@@ -76,7 +76,10 @@ public class OrderPricingService {
                 throw new ApiException(400, "Promo code usage limit reached");
             }
             applyOutcome(order, promo.getCode(), outcome);
-            PromoRedemptionEntity redemption = new PromoRedemptionEntity();
+            // One redemption row per order: an edited order re-applies its code on the same row.
+            PromoRedemptionEntity redemption = redemptionRepository.findByOrderId(order.getId()).orElseGet(PromoRedemptionEntity::new);
+            redemption.setStatus(PromoRedemptionEntity.Status.APPLIED);
+            redemption.setReversedAt(null);
             redemption.setPromoCodeId(promo.getId());
             redemption.setOrderId(order.getId());
             redemption.setCustomerUserId(order.getCustomerUserId());

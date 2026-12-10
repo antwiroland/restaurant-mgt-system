@@ -117,11 +117,9 @@ public class InventoryService {
 
     // ------------------------------------------------------------ order hooks
 
-    @Transactional
-    public void deductForOrder(OrderEntity order, List<OrderItemEntity> items) {
-        UUID location = order.getBranch() == null ? null : order.getBranch().getId();
+    /** Ingredients these lines use (recipes and chosen options), with the dish each is first needed for. */
+    private Map<UUID, BigDecimal> requiredFor(List<OrderItemEntity> items, Map<UUID, String> neededFor) {
         Map<UUID, BigDecimal> required = new LinkedHashMap<>();
-        Map<UUID, String> neededFor = new HashMap<>();
 
         Map<UUID, Integer> quantityByMenuItem = new HashMap<>();
         Map<UUID, String> nameByMenuItem = new HashMap<>();
@@ -158,6 +156,68 @@ public class InventoryService {
                 }
             }
         }
+        return required;
+    }
+
+    /**
+     * After an order's items were edited: takes or returns only the difference between what the order has used so
+     * far (its stock movements) and what the edited items need. Insufficient stock blocks the edit like a new order.
+     */
+    @Transactional
+    public void adjustForEdit(OrderEntity order, List<OrderItemEntity> items) {
+        UUID location = order.getBranch() == null ? null : order.getBranch().getId();
+        Map<UUID, String> neededFor = new HashMap<>();
+        Map<UUID, BigDecimal> required = requiredFor(items, neededFor);
+        Map<UUID, BigDecimal> used = new HashMap<>();
+        Map<UUID, BigDecimal> costByIngredient = new HashMap<>();
+        for (StockMovementEntity movement : movementRepository.findByOrderId(order.getId())) {
+            if (!java.util.Objects.equals(movement.getBranchId(), location)) continue;
+            used.merge(movement.getIngredientId(), movement.getChangeQuantity().negate(), BigDecimal::add);
+            if (movement.getUnitCost() != null) costByIngredient.put(movement.getIngredientId(), movement.getUnitCost());
+        }
+        java.util.Set<UUID> ingredients = new java.util.HashSet<>(required.keySet());
+        ingredients.addAll(used.keySet());
+        if (ingredients.isEmpty()) {
+            return;
+        }
+        List<IngredientStockEntity> rows = stockRepository.findByIngredient_IdInAndBranchIdOrderByIngredient_IdAsc(ingredients, location);
+        if (rows.isEmpty()) {
+            return;
+        }
+        if (blockWhenInsufficient) {
+            for (IngredientStockEntity row : rows) {
+                UUID id = row.getIngredient().getId();
+                BigDecimal extra = required.getOrDefault(id, BigDecimal.ZERO).subtract(used.getOrDefault(id, BigDecimal.ZERO));
+                if (extra.signum() > 0 && row.getStockQuantity().compareTo(extra) < 0) {
+                    throw new ApiException(409, neededFor.get(id) + " is out of stock (not enough " + row.getIngredient().getName() + ")");
+                }
+            }
+        }
+        boolean moved = false;
+        for (IngredientStockEntity row : rows) {
+            IngredientEntity ingredient = row.getIngredient();
+            UUID id = ingredient.getId();
+            BigDecimal delta = required.getOrDefault(id, BigDecimal.ZERO).subtract(used.getOrDefault(id, BigDecimal.ZERO));
+            if (delta.signum() > 0) {
+                move(row, delta.negate(), StockMovementEntity.Reason.ORDER, order.getId(), null, null, ingredient.getCostPerUnit(), null);
+                moved = true;
+            } else if (delta.signum() < 0) {
+                move(row, delta.negate(), StockMovementEntity.Reason.ORDER_CANCELLED, order.getId(), null, null,
+                        costByIngredient.getOrDefault(id, ingredient.getCostPerUnit()), null);
+                moved = true;
+            }
+        }
+        if (moved) {
+            order.setStockDeducted(true);
+            afterStockChange(rows, location);
+        }
+    }
+
+    @Transactional
+    public void deductForOrder(OrderEntity order, List<OrderItemEntity> items) {
+        UUID location = order.getBranch() == null ? null : order.getBranch().getId();
+        Map<UUID, String> neededFor = new HashMap<>();
+        Map<UUID, BigDecimal> required = requiredFor(items, neededFor);
         if (required.isEmpty()) {
             return;
         }
