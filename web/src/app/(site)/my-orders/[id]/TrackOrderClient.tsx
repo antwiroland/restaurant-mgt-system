@@ -128,6 +128,12 @@ export function TrackOrderClient({ orderId }: { orderId: string }) {
         <div>
           <Link href="/my-account" className="text-sm font-semibold text-brand hover:underline">← Your orders</Link>
           <h1 className="heading-serif mt-2 text-4xl">Order #{order.id.slice(0, 8).toUpperCase()}</h1>
+          {order.trackingCode ? (
+            <p className="mt-2 text-sm text-ink-soft">
+              Tracking code <span className="select-all font-mono font-semibold text-ink">{order.trackingCode}</span>
+              <span className="ml-2 text-ink-muted">· share it or use it on the <Link href="/track" className="font-semibold text-brand hover:underline">tracking page</Link></span>
+            </p>
+          ) : null}
           <p className="mt-1 text-ink-soft">
             {order.type === "PICKUP" ? "Pickup" : order.type === "DELIVERY" ? "Delivery" : `Table ${order.tableNumber ?? ""}`} · {new Date(order.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
           </p>

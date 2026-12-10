@@ -105,6 +105,8 @@ export type Order = {
   notes?: string;
   createdAt: string;
   pickupCode?: string;
+  /** "TRK-XXXX-XXXX" for pickup/delivery orders. */
+  trackingCode?: string | null;
   promoCode?: string | null;
   discountTotal?: string;
   loyaltyPointsRedeemed?: number;

@@ -47,6 +47,8 @@ public record OrderResponse(
         List<com.restaurantmanager.core.billing.BillingService.TaxLine> taxLines,
         String customerName,
         String customerPhone,
-        OrderChannel channel
+        OrderChannel channel,
+        /** "TRK-XXXX-XXXX" for pickup/delivery orders; shown to the owner and staff. */
+        String trackingCode
 ) {
 }

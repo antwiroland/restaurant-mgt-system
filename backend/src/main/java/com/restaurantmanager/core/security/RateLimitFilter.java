@@ -77,7 +77,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
         // Secret-code endpoints: tight per-IP budget so codes cannot be guessed by volume.
         if ("/reservations/lookup".equals(path) || "/reservations/lookup/cancel".equals(path)
-                || "/reservations/guest/lookup".equals(path)) {
+                || "/reservations/guest/lookup".equals(path) || path.startsWith("/orders/public/track")) {
             return new LimitSpec("codes", rateLimitProps.getCodeLookupRequests(), rateLimitProps.getCodeLookupWindowSeconds() * 1000L);
         }
         if ("/hr/pos/clock".equals(path) || "/hr/pos/me".equals(path)) {

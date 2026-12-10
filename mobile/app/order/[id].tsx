@@ -5,7 +5,7 @@ import { BillLines } from '../../src/components/BillLines';
 import { RateOrder } from '../../src/components/RateOrder';
 import { SplitShares } from '../../src/components/SplitShares';
 import { useAuthStore } from '../../src/store/auth';
-import { fetchOrder, cancelOrder, fetchReceipt } from '../../src/api/orders';
+import { fetchOrder, cancelOrder, fetchReceipt, fetchOrderProgress, type OrderProgress } from '../../src/api/orders';
 import { fetchPayment, verifyPayment } from '../../src/api/payment';
 import type { Order, Receipt } from '../../src/types/api';
 import { fallbackPollMs, useRealtimeTopics } from '../../src/realtime/realtime';
@@ -35,6 +35,7 @@ export default function OrderTrackingScreen() {
   const [loading, setLoading] = useState(true);
   const pendingPaymentPollsRef = useRef(0);
   const [delivery, setDelivery] = useState<DeliveryTracking | null>(null);
+  const [progress, setProgress] = useState<OrderProgress | null>(null);
 
   // Live order and payment updates; polling remains as a slower fallback.
   const live = useRealtimeTopics(
@@ -52,6 +53,9 @@ export default function OrderTrackingScreen() {
     try {
       const nextOrder = await fetchOrder(id);
       setOrder(nextOrder);
+      if (nextOrder.trackingCode) {
+        fetchOrderProgress(nextOrder.trackingCode).then((t) => setProgress(t.progress)).catch(() => undefined);
+      }
       if (nextOrder.type === 'DELIVERY') {
         fetchDeliveryTracking(nextOrder.id).then(setDelivery).catch(() => undefined);
       }
@@ -121,7 +125,23 @@ export default function OrderTrackingScreen() {
         </View>
       </View>
 
-      {stepIdx >= 0 && (
+      {order.trackingCode ? (
+        <View style={styles.trackingRow}>
+          <Text style={styles.trackingLabel}>Tracking code</Text>
+          <Text style={styles.trackingCode} selectable>{order.trackingCode}</Text>
+        </View>
+      ) : null}
+
+      {progress ? (
+        <View style={styles.progressContainer} accessibilityLabel={`Order progress: ${progress.label}`}>
+          {progress.steps.map((step) => (
+            <View key={step.stage} style={styles.progressStep}>
+              <View style={[styles.dot, step.state !== 'UPCOMING' && styles.dotActive]} />
+              <Text style={[styles.stepLabel, step.state !== 'UPCOMING' && styles.stepLabelActive]}>{step.label}</Text>
+            </View>
+          ))}
+        </View>
+      ) : stepIdx >= 0 && (
         <View style={styles.progressContainer}>
           {steps.map((step, index) => (
             <View key={step} style={styles.progressStep}>
@@ -244,6 +264,9 @@ export default function OrderTrackingScreen() {
 }
 
 const styles = StyleSheet.create({
+  trackingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginHorizontal: 16, marginTop: 8 },
+  trackingLabel: { fontSize: 13, color: colors.inkMuted },
+  trackingCode: { fontSize: 15, fontWeight: '700', color: colors.ink, letterSpacing: 1 },
   container: { flex: 1, backgroundColor: colors.canvas },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   error: { fontSize: 16, color: colors.inkSoft },

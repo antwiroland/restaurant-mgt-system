@@ -40,6 +40,13 @@ public class OrderEntity {
     @Column(length = 10)
     private OrderChannel channel;
 
+    /** Keyed HMAC of the tracking code (pickup/delivery); the code itself is never stored in clear. */
+    @Column(name = "tracking_code_hash", length = 64)
+    private String trackingCodeHash;
+
+    @Column(name = "tracking_code_sealed", length = 200)
+    private String trackingCodeSealed;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private OrderType type;
@@ -546,5 +553,21 @@ public class OrderEntity {
 
     public void setStockDeducted(boolean stockDeducted) {
         this.stockDeducted = stockDeducted;
+    }
+
+    public String getTrackingCodeHash() {
+        return trackingCodeHash;
+    }
+
+    public void setTrackingCodeHash(String trackingCodeHash) {
+        this.trackingCodeHash = trackingCodeHash;
+    }
+
+    public String getTrackingCodeSealed() {
+        return trackingCodeSealed;
+    }
+
+    public void setTrackingCodeSealed(String trackingCodeSealed) {
+        this.trackingCodeSealed = trackingCodeSealed;
     }
 }
