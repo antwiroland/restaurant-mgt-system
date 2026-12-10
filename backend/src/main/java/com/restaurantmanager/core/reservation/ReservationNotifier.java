@@ -25,6 +25,7 @@ public class ReservationNotifier {
     private static final Logger log = LoggerFactory.getLogger(ReservationNotifier.class);
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a", Locale.ENGLISH);
 
+    private static final java.time.format.DateTimeFormatter TIME = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
     private final SmsGateway smsGateway;
     private final WhatsAppService whatsAppService;
     private final EmailGateway emailGateway;
@@ -70,6 +71,35 @@ public class ReservationNotifier {
         send(r, "New code for reservation " + r.getReference(),
                 "%s: your new reservation code for %s on %s is %s. Your previous code no longer works. Manage at %s."
                         .formatted(venueName, r.getReference(), when(r), code, manageUrl));
+    }
+
+    /** Deposit is due to confirm the booking; the guest pays from the manage page with their code. */
+    public void depositDue(ReservationEntity r, java.math.BigDecimal amount, java.time.Instant payBy) {
+        send(r, "Deposit for reservation " + r.getReference(),
+                "%s: to confirm reservation %s on %s please pay the GHS %s deposit by %s at %s."
+                        .formatted(venueName, r.getReference(), when(r), amount.toPlainString(),
+                                TIME.format(payBy.atZone(zone)), manageUrl));
+    }
+
+    public void depositReceived(ReservationEntity r, java.math.BigDecimal amount) {
+        send(r, "Deposit received for " + r.getReference(),
+                "%s: we received your GHS %s deposit for reservation %s on %s. Thank you."
+                        .formatted(venueName, amount.toPlainString(), r.getReference(), when(r)));
+    }
+
+    /** After a cancellation or no-show: what was refunded and what was kept. */
+    public void depositSettled(ReservationEntity r, java.math.BigDecimal refunded, java.math.BigDecimal kept, boolean cashRefundDue) {
+        StringBuilder text = new StringBuilder(venueName).append(": reservation ").append(r.getReference()).append(".");
+        if (refunded.signum() > 0) {
+            text.append(" GHS ").append(refunded.toPlainString()).append(" of your deposit has been refunded.");
+        }
+        if (cashRefundDue) {
+            text.append(" Your cash deposit can be collected at the restaurant.");
+        }
+        if (kept.signum() > 0) {
+            text.append(" GHS ").append(kept.toPlainString()).append(" was kept as a fee under our booking policy.");
+        }
+        send(r, "Deposit for reservation " + r.getReference(), text.toString());
     }
 
     private String when(ReservationEntity r) {

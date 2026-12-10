@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
-  TextInput, Modal, Alert, ActivityIndicator, ScrollView,
+  TextInput, Modal, Alert, ActivityIndicator, ScrollView, Linking,
 } from 'react-native';
 import {
   createReservation as apiCreate,
@@ -9,9 +9,41 @@ import {
   cancelReservation as apiCancel,
   lookupReservationByCode,
   cancelReservationByCode,
+  payDepositByCode,
+  verifyDepositByCode,
 } from '../src/api/reservation';
 import { useAuthStore } from '../src/store/auth';
-import type { PublicReservation, Reservation } from '../src/types/api';
+import type { CancellationQuote, DepositStatus, PublicReservation, Reservation, ReservationStatus } from '../src/types/api';
+
+const ACTIVE: ReservationStatus[] = ['PENDING_PAYMENT', 'PENDING', 'CONFIRMED'];
+
+const DEPOSIT_LABEL: Record<DepositStatus, string> = {
+  NONE: 'No deposit',
+  DUE: 'Deposit due',
+  PAID: 'Deposit paid',
+  APPLIED: 'Taken off your bill',
+  REFUNDED: 'Deposit refunded',
+  RETAINED: 'Deposit kept as a fee',
+  PARTIALLY_REFUNDED: 'Deposit partly refunded',
+};
+
+function ghs(value: number | null | undefined) {
+  return `GHS ${Number(value ?? 0).toFixed(2)}`;
+}
+
+function statusText(status: ReservationStatus) {
+  return status === 'PENDING_PAYMENT' ? 'AWAITING DEPOSIT' : status.replace('_', ' ');
+}
+
+/** What cancelling now does to the deposit, in words (amounts from the server). */
+function cancellationText(quote?: CancellationQuote | null) {
+  if (!quote) return 'Cancel this reservation?';
+  const parts: string[] = [];
+  if (quote.refund > 0) parts.push(`${ghs(quote.refund)} will be refunded`);
+  if (quote.kept > 0) parts.push(`${ghs(quote.kept)} will be kept as a fee`);
+  if (quote.owed > 0) parts.push(`${ghs(quote.owed)} will be recorded as owed`);
+  return parts.length ? `Cancel this reservation? ${parts.join(', ')}.` : 'Cancel this reservation?';
+}
 import { colors } from '../src/theme';
 
 export default function ReservationScreen() {
@@ -27,6 +59,9 @@ export default function ReservationScreen() {
   const [guestBooking, setGuestBooking] = useState<PublicReservation | null>(null);
   const [lookupError, setLookupError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [momoPhone, setMomoPhone] = useState('');
+  const [depositPaymentId, setDepositPaymentId] = useState<string | null>(null);
+  const [depositBusy, setDepositBusy] = useState(false);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -58,8 +93,48 @@ export default function ReservationScreen() {
     }
   }
 
+  async function payDeposit(code: string, method: 'MOBILE_MONEY' | 'CARD') {
+    if (method === 'MOBILE_MONEY' && !/^\+?[0-9\s-]{7,20}$/.test(momoPhone.trim())) {
+      Alert.alert('Mobile Money', 'Enter the Mobile Money number to charge');
+      return;
+    }
+    setDepositBusy(true);
+    try {
+      const started = await payDepositByCode(code, method, method === 'MOBILE_MONEY' ? momoPhone.replace(/\s+/g, '') : undefined);
+      setDepositPaymentId(started.paymentId);
+      if (method === 'CARD' && started.authorizationUrl) {
+        await Linking.openURL(started.authorizationUrl);
+      } else {
+        Alert.alert('Approve on your phone', started.message || "Approve the payment prompt, then tap \u201cI've paid\u201d.");
+      }
+    } catch (e: any) {
+      Alert.alert('Error', e?.response?.data?.message ?? 'Could not start the payment');
+    } finally {
+      setDepositBusy(false);
+    }
+  }
+
+  async function checkDeposit(code: string) {
+    if (!depositPaymentId) return;
+    setDepositBusy(true);
+    try {
+      const next = await verifyDepositByCode(code, depositPaymentId);
+      setGuestBooking(next);
+      if (next.deposit?.status === 'DUE') {
+        Alert.alert('Not received yet', 'If you approved the payment, give it a minute and check again.');
+      } else {
+        setDepositPaymentId(null);
+        if (isAuthenticated) void load();
+      }
+    } catch (e: any) {
+      Alert.alert('Error', e?.response?.data?.message ?? 'Could not check the payment');
+    } finally {
+      setDepositBusy(false);
+    }
+  }
+
   function cancelGuest() {
-    Alert.alert('Cancel', 'Cancel this reservation?', [
+    Alert.alert('Cancel', cancellationText(guestBooking?.deposit?.ifCancelledNow), [
       { text: 'No', style: 'cancel' },
       {
         text: 'Yes', style: 'destructive',
@@ -100,6 +175,9 @@ export default function ReservationScreen() {
         'Reservation made',
         created.manageCode
           ? `Your reservation code is ${created.manageCode}. We have also sent it by SMS. Use it to view or cancel your booking.`
+            + (created.status === 'PENDING_PAYMENT'
+              ? ` Pay the ${ghs(created.depositRequired)} deposit${created.paymentDueBy ? ` by ${new Date(created.paymentDueBy).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''} to keep your table.`
+              : '')
           : 'Your reservation has been made!',
       );
     } catch (e: any) {
@@ -149,8 +227,39 @@ export default function ReservationScreen() {
                 Table {guestBooking.tableNumber} | {new Date(guestBooking.reservedAt).toLocaleString()}
               </Text>
               <Text style={styles.cardMeta}>
-                Ref {guestBooking.reference} | Party of {guestBooking.partySize} | {guestBooking.status.replace('_', ' ')}
+                Ref {guestBooking.reference} | Party of {guestBooking.partySize} | {statusText(guestBooking.status)}
               </Text>
+              {guestBooking.deposit && guestBooking.deposit.required > 0 ? (
+                <Text style={styles.cardMeta}>
+                  Deposit {ghs(guestBooking.deposit.required)} | {DEPOSIT_LABEL[guestBooking.deposit.status]}
+                  {guestBooking.status === 'PENDING_PAYMENT' && guestBooking.deposit.payBy
+                    ? ` | pay by ${new Date(guestBooking.deposit.payBy).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                    : ''}
+                </Text>
+              ) : null}
+              {guestBooking.deposit?.policy ? <Text style={styles.cardMeta}>{guestBooking.deposit.policy}</Text> : null}
+              {guestBooking.deposit?.status === 'DUE' && guestBooking.cancellable ? (
+                <View>
+                  <TextInput
+                    style={styles.lookupInput}
+                    placeholder="Mobile Money number"
+                    keyboardType="phone-pad"
+                    value={momoPhone}
+                    onChangeText={setMomoPhone}
+                  />
+                  <TouchableOpacity style={styles.lookupBtn} disabled={depositBusy} onPress={() => void payDeposit(lookupCode.trim(), 'MOBILE_MONEY')}>
+                    <Text style={styles.lookupBtnText}>Pay {ghs(guestBooking.deposit.required)} with Mobile Money</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.lookupBtn, { marginTop: 8 }]} disabled={depositBusy} onPress={() => void payDeposit(lookupCode.trim(), 'CARD')}>
+                    <Text style={styles.lookupBtnText}>Pay with card</Text>
+                  </TouchableOpacity>
+                  {depositPaymentId ? (
+                    <TouchableOpacity style={[styles.lookupBtn, { marginTop: 8 }]} disabled={depositBusy} onPress={() => void checkDeposit(lookupCode.trim())}>
+                      <Text style={styles.lookupBtnText}>I&apos;ve paid</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              ) : null}
               <Text style={styles.cardMeta}>For {guestBooking.customerName} ({guestBooking.customerPhoneMasked})</Text>
               {guestBooking.cancellable ? (
                 <TouchableOpacity onPress={cancelGuest}>
@@ -182,15 +291,25 @@ export default function ReservationScreen() {
                 Table {reservation.tableNumber} | {new Date(reservation.reservedAt).toLocaleString()}
               </Text>
               <Text style={styles.cardMeta}>
-                Party of {reservation.partySize} | {reservation.durationMins} mins | {reservation.status}
+                Party of {reservation.partySize} | {reservation.durationMins} mins | {statusText(reservation.status)}
               </Text>
+              {(reservation.depositRequired ?? 0) > 0 && reservation.depositStatus ? (
+                <Text style={styles.cardMeta}>
+                  Deposit {ghs(reservation.depositRequired)} | {DEPOSIT_LABEL[reservation.depositStatus]}
+                </Text>
+              ) : null}
+              {reservation.depositStatus === 'DUE' && reservation.manageCode && ACTIVE.includes(reservation.status) ? (
+                <TouchableOpacity disabled={depositBusy} onPress={() => void payDeposit(reservation.manageCode!, 'CARD')}>
+                  <Text style={styles.cardMeta}>Pay deposit by card</Text>
+                </TouchableOpacity>
+              ) : null}
               {reservation.notes ? <Text style={styles.cardNotes}>{reservation.notes}</Text> : null}
-              {reservation.manageCode && (reservation.status === 'PENDING' || reservation.status === 'CONFIRMED') ? (
+              {reservation.manageCode && ACTIVE.includes(reservation.status) ? (
                 <Text style={styles.cardMeta} selectable>
                   Ref {reservation.reference} | Code {reservation.manageCode}
                 </Text>
               ) : null}
-              {reservation.status === 'PENDING' || reservation.status === 'CONFIRMED' ? (
+              {ACTIVE.includes(reservation.status) ? (
                 <TouchableOpacity onPress={() => void handleCancel(reservation.id)}>
                   <Text style={styles.cancelLink}>Cancel reservation</Text>
                 </TouchableOpacity>

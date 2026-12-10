@@ -180,6 +180,7 @@ public class AnalyticsReportService {
                 List.of(PaymentStatus.SUCCESS), toInstant)
                 .stream()
                 .filter(payment -> payment.getPaidAt() != null)
+                .filter(payment -> payment.getOrder() != null) // reservation deposits are not sales
                 .filter(payment -> !payment.getPaidAt().isBefore(fromInstant) && payment.getPaidAt().isBefore(toInstant))
                 .filter(payment -> branchId == null
                         || (payment.getOrder().getBranch() != null && branchId.equals(payment.getOrder().getBranch().getId())))
