@@ -106,6 +106,10 @@ public abstract class BaseIntegrationTest {
     @Autowired
     protected com.restaurantmanager.core.promotion.PromoRedemptionRepository promoRedemptionRepository;
     @Autowired
+    protected com.restaurantmanager.core.cart.CustomerCartRepository customerCartRepository;
+    @Autowired
+    protected com.restaurantmanager.core.order.draft.PosDraftRepository posDraftRepository;
+    @Autowired
     protected com.restaurantmanager.core.reservation.deposit.ReservationLedgerRepository reservationLedgerRepository;
     @Autowired
     protected com.restaurantmanager.core.reservation.deposit.DepositApplicationRepository depositApplicationRepository;
@@ -193,6 +197,8 @@ public abstract class BaseIntegrationTest {
         printerRepository.deleteAll();
         pushDeviceRepository.deleteAll();
         favouriteRepository.deleteAll();
+        customerCartRepository.deleteAll();
+        posDraftRepository.deleteAll();
         reservationLedgerRepository.deleteAll();
         depositApplicationRepository.deleteAll();
         reservationPaymentSettingsRepository.deleteAll();

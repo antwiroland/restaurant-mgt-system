@@ -10,7 +10,7 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 | 3 | Tracking codes (M5) | feature/ce-order-tracking | done | 335a206 (merged; main merged in f4a2b41, fixes 60ebba3) |
 | 4 | Promotions extension (M4) | feature/ce-promotions | done | 92920f7 (full suite 643 green; merged 1915548) |
 | 5 | Deposits & cancellation fees (M3) | feature/ce-reservation-deposits | done | 89cdb93 backend (full suite 651 green) + UI commit |
-| 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | todo | |
+| 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | in progress (backend done) | |
 | 7 | Order editing + modal (M7) | feature/ce-order-editing | todo | |
 | 8 | Regression pass + final deliverables (M9) | feature/customer-enhancements | todo | |
 
@@ -77,4 +77,9 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 - Notifications: deposit due (with pay-by time), received, and settled (refunded/kept).
 - Web: booking form shows the deposit and policy before booking; confirmation and Manage booking let the guest pay (MoMo/card) and check; cancel dialog states the cost. Staff reservations list shows deposit state, takes cash deposits, "cancel, refund all", ledger and refund of held money. Payments page: "Guest paid a reservation deposit?" to take it off the bill. Admin: policy form (default or per branch) and deposit report. Mobile: deposit status, pay by MoMo/card, cost shown before cancelling.
 - Limits: a provider refund failure makes the cancellation fail (retry); fees owed above the deposit are recorded, not collected; deposits are not split across several bills.
+
+### Step 6 — carts and POS drafts (backend done; web/mobile next)
+- V59: `customer_carts` (one row per customer, JSON payload, `version`) and `pos_drafts` (branch, creator, label, JSON payload, item count, `version`). Dry-run on the Docker Postgres with V57–V58: applies.
+- Payloads are stored as-is (JSON object, 32 KB cart / 64 KB draft) and never priced from; orders are always re-priced by the server. Drafts never create orders, payments or stock movements.
+- Endpoints: `GET|PUT|DELETE /cart` (CUSTOMER; PUT takes the version last seen, 409 if another device saved since); `GET|POST /pos/drafts`, `GET|PUT|DELETE /pos/drafts/{id}` (ADMIN/MANAGER/CASHIER; shared within the branch; PUT is versioned, 409 on a stale copy; at most 50 per branch).
 
