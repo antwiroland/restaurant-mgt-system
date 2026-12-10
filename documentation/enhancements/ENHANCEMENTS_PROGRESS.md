@@ -10,8 +10,8 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 | 3 | Tracking codes (M5) | feature/ce-order-tracking | done | 335a206 (merged; main merged in f4a2b41, fixes 60ebba3) |
 | 4 | Promotions extension (M4) | feature/ce-promotions | done | 92920f7 (full suite 643 green; merged 1915548) |
 | 5 | Deposits & cancellation fees (M3) | feature/ce-reservation-deposits | done | 89cdb93 backend (full suite 651 green) + UI commit |
-| 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | done | a8244f0 backend + UI commit |
-| 7 | Order editing + modal (M7) | feature/ce-order-editing | todo | |
+| 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | done | a8244f0 backend + a7fdb69 UI (full suite 653 green; merged f56d535) |
+| 7 | Order editing + modal (M7) | feature/ce-order-editing | done | 7ec3ccd backend + UI commit |
 | 8 | Regression pass + final deliverables (M9) | feature/customer-enhancements | todo | |
 
 ## Notes
@@ -86,3 +86,9 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 - POS: the open ticket autosaves to `sessionStorage` (restored after reload or navigation). "Park" saves it as a draft for the branch (named after the table by default); "Parked" lists drafts from all tills to resume or delete; resuming replaces the open ticket only after confirmation; placing the order (or sending courses) deletes the draft. A stale copy (changed on another till) is refused with a clear message.
 - Mobile: the pickup/delivery cart is kept in AsyncStorage and synced to `/cart` with the same rules and the website's line format (website checkout choices are passed through untouched). Table (QR) orders are tied to the visit and are not saved or shared.
 
+### Step 7 — editing a placed order
+- V60: `orders.edit_version` (bumped by each edit) and `order_modifications` (one row per edit: actor, approver, reason, before/after JSON snapshots of lines and totals, totals, refunded amount; unique per order + version). Dry-run on the Docker Postgres: applies.
+- Endpoints (ADMIN/MANAGER/CASHIER, branch-scoped like other order endpoints): `POST /orders/{id}/items/preview` (same work in a rolled-back transaction, so the preview equals the save), `PUT /orders/{id}/items`, `GET /orders/{id}/modifications`. The request is the whole list of lines plus the `version` it was made against; a stale version gets 409.
+- Rules: pending, confirmed or preparing orders only; not voided, course (dining) or group orders, nor split bills. Existing lines keep the price they were sold at (quantity and notes can change; to change options, remove and re-add); new lines are priced at today's menu price with validated modifiers. Cashiers need a manager PIN (VOID or REFUND override) for orders being prepared, for taking items off once the order is past pending, and for any refund.
+- Money: re-priced with the same code as a new order (offers, promo code re-checked on the same redemption row, loyalty points, service charge, taxes, delivery fee). If the promo no longer applies the edit is refused with 409 until "remove promo" is chosen. Stock moves by the difference only (`InventoryService.adjustForEdit`, insufficient stock blocks). Overpayment is refunded through `PaymentService.refund` from the newest payments (never from a reservation deposit); underpayment becomes the balance due. Audit `ORDER_MODIFIED`; realtime order update.
+- Web: "Edit order" on the staff order page opens a wide modal (stacks on phones): order info, lines with quantity/notes/remove, menu search to add dishes with an option picker, reason, server-priced summary (new total, paid, refund, still to pay), remove-promo switch and manager PIN when needed; a stale copy offers a reload. The page lists past changes with before/after.
