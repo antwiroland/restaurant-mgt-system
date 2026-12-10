@@ -16,4 +16,3 @@ ALTER TABLE reservations ALTER COLUMN reference SET NOT NULL;
 
 CREATE UNIQUE INDEX ux_reservations_reference ON reservations (reference);
 CREATE UNIQUE INDEX ux_reservations_manage_code_hash ON reservations (manage_code_hash) WHERE manage_code_hash IS NOT NULL;
-CREATE INDEX idx_reservations_table_time ON reservations (table_id, reserved_at);

@@ -91,10 +91,17 @@ class OrderTrackingIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.pickupCode").doesNotExist())
                 .andExpect(jsonPath("$.customerPhone").doesNotExist());
 
-        mockMvc.perform(patch("/orders/" + order.get("id").asText() + "/status")
-                        .header("Authorization", "Bearer " + accessToken(cashier))
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CONFIRMED\"}"))
-                .andExpect(status().isOk());
+        // Pickup orders only go to the kitchen once paid.
+        mockMvc.perform(post("/payments/initiate").header("Authorization", "Bearer " + accessToken(cashier))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\":\"" + order.get("id").asText() + "\",\"method\":\"CASH\",\"idempotencyKey\":\"cash-"
+                                + order.get("id").asText() + "\",\"amountTendered\":" + order.get("total").asText() + "}"))
+                .andExpect(status().isCreated());
+        // Paying confirms a pickup order.
+        mockMvc.perform(track(code, null))
+                .andExpect(jsonPath("$.paymentStatus").value("PAID"))
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.progress.stage").value("PAYMENT_CONFIRMED"));
         mockMvc.perform(patch("/orders/" + order.get("id").asText() + "/status")
                         .header("Authorization", "Bearer " + accessToken(cashier))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PREPARING\"}"))
