@@ -90,6 +90,7 @@ public class OrderService {
     private final PaymentRepository paymentRepository;
     private final WhatsAppService whatsAppService;
     private final OrderPricingService pricingService;
+    private OrderTrackingService trackingService;
     private final TableSessionService tableSessionService;
     private final DeliveryService deliveryService;
     private final com.restaurantmanager.core.inventory.InventoryService inventoryService;
@@ -138,6 +139,11 @@ public class OrderService {
         this.tableSessionService = tableSessionService;
         this.deliveryService = deliveryService;
         this.inventoryService = inventoryService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTrackingService(OrderTrackingService trackingService) {
+        this.trackingService = trackingService;
     }
 
     @Transactional
@@ -682,6 +688,9 @@ public class OrderService {
             branchResolver.resolve(request.branchId(), order.getDeliveryZoneId()).ifPresent(order::setBranch);
         }
         order.recalculateTotal();
+        if (OrderTrackingService.isTrackable(order.getType())) {
+            trackingService.assignCode(order);
+        }
         OrderEntity saved = orderRepository.save(order);
 
         for (OrderItemEntity item : items) {
@@ -976,7 +985,8 @@ public class OrderService {
                     taxLinesByOrder.getOrDefault(order.getId(), List.of()),
                     order.getCustomerName(),
                     order.getCustomerPhone(),
-                    order.getChannel()
+                    order.getChannel(),
+                    trackingService == null ? null : trackingService.codeOf(order)
             );
         }).toList();
     }

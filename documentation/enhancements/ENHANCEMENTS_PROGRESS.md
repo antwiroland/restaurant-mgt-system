@@ -6,8 +6,8 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 |---|---|---|---|---|
 | 0 | Assessment & plan | feature/customer-enhancements | done | — |
 | 1 | Phone normalisation + customer identity (M2 core) | feature/ce-customer-identity | done | d3bf6fb |
-| 2 | Reservation codes (M1) | feature/ce-reservation-codes | done | (this commit) |
-| 3 | Tracking codes (M5) | feature/ce-order-tracking | todo | |
+| 2 | Reservation codes (M1) | feature/ce-reservation-codes | done | 8dfa0db (full suite 412 green) |
+| 3 | Tracking codes (M5) | feature/ce-order-tracking | done | (this commit) |
 | 4 | Promotions extension (M4) | feature/ce-promotions | todo | |
 | 5 | Deposits & cancellation fees (M3) | feature/ce-reservation-deposits | todo | |
 | 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | todo | |
@@ -40,3 +40,12 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 - Clash check is a DB query under a table row lock (no more `findAll`).
 - Notifications (SMS + WhatsApp + email if known) are sent after commit via `ReservationNotifier`.
 - Web: code on confirmation, `/reserve/manage`, code in My account; staff page shows reference, all statuses and "Resend code". Mobile: code lookup/cancel, code shown on owner's cards.
+
+### Step 3 — order tracking codes
+- `TRK-XXXX-XXXX` (40 bits) on every PICKUP/DELIVERY order (`OrderTrackingService.assignCode`), HMAC + sealed copy (V35). `OrderResponse.trackingCode` for owner/staff.
+- `POST /orders/public/track {code, accessToken?}`: progress, items, totals, payment status. No ids, names, address, pickup code or rider position unless `accessToken` is valid.
+- `POST /orders/public/track/verify/request {code}` texts an `ORDER_TRACKING` OTP to the phone on the order; `POST /orders/public/track/verify {code, otp}` returns a 12-hour HMAC token bound to that order.
+- `CustomerOrderProgress` maps the existing `OrderStatus` (+ paid flag) to customer steps; no new status machine. Delivery READY means "waiting for rider".
+- All `/orders/public/track*` paths are in the `codes` rate-limit bucket.
+- Web: tracking code on `/my-orders/[id]`, public `/track` page (polls every 15 s while active; token kept in sessionStorage), footer links. Mobile: tracking code and server progress on the order screen (existing STOMP topic + polling refresh).
+- Orders placed before V35 have no tracking code.

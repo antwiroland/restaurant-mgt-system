@@ -363,6 +363,11 @@ export type OrderItemRecord = {
 export type OrderRecord = {
   id: string;
   customerUserId?: string;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  channel?: "POS" | "WEB" | "MOBILE" | "QR" | null;
+  /** "TRK-XXXX-XXXX" for pickup/delivery orders. */
+  trackingCode?: string | null;
   type: "DINE_IN" | "PICKUP" | "DELIVERY";
   status: "PENDING" | "CONFIRMED" | "PREPARING" | "READY" | "OUT_FOR_DELIVERY" | "DELIVERED" | "COMPLETED" | "CANCELLED" | "VOIDED";
   tableId?: string;
@@ -2101,6 +2106,50 @@ export async function createGuestReservation(payload: {
   notes?: string;
 }): Promise<ReservationRecord> {
   return apiRequest<ReservationRecord>("/reservations", { method: "POST", body: payload });
+}
+
+export type TrackStage = "ORDER_CONFIRMED" | "PAYMENT_CONFIRMED" | "PREPARING" | "READY_FOR_PICKUP" | "OUT_FOR_DELIVERY" | "COMPLETED" | "CANCELLED";
+
+/** Public order tracking (by tracking code). `details` is only present after SMS verification. */
+export type PublicOrderTrackView = {
+  trackingCode: string;
+  type: "PICKUP" | "DELIVERY" | "DINE_IN";
+  status: OrderRecord["status"];
+  progress: { stage: TrackStage; label: string; steps: { stage: TrackStage; label: string; state: "DONE" | "CURRENT" | "UPCOMING" }[] };
+  paymentStatus: "PAID" | "PARTIALLY_PAID" | "UNPAID";
+  branchName?: string | null;
+  placedAt: string;
+  updatedAt: string;
+  estimatedReadyAt?: string | null;
+  cancelReason?: string | null;
+  items: { name: string; quantity: number; options: string[] }[];
+  subtotal: string;
+  discountTotal: string;
+  deliveryFee: string;
+  total: string;
+  verificationPhoneMasked?: string | null;
+  verified: boolean;
+  details?: {
+    customerName?: string | null;
+    customerPhone?: string | null;
+    deliveryAddress?: string | null;
+    pickupCode?: string | null;
+    riderLatitude?: number | null;
+    riderLongitude?: number | null;
+    riderLocationAt?: string | null;
+  } | null;
+};
+
+export async function trackOrderPublic(code: string, accessToken?: string): Promise<PublicOrderTrackView> {
+  return apiRequest<PublicOrderTrackView>("/orders/public/track", { method: "POST", body: { code, accessToken } });
+}
+
+export async function requestTrackVerification(code: string): Promise<{ phoneMasked: string; expiresInSeconds: number; resendAfterSeconds: number }> {
+  return apiRequest("/orders/public/track/verify/request", { method: "POST", body: { code } });
+}
+
+export async function verifyTrack(code: string, otp: string): Promise<{ accessToken: string; expiresInSeconds: number }> {
+  return apiRequest("/orders/public/track/verify", { method: "POST", body: { code, otp } });
 }
 
 /** Find a booking by its reservation code (sent in the body so it stays out of URLs and logs). */

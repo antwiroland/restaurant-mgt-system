@@ -28,7 +28,8 @@ export async function SiteFooter() {
           <p className="mb-1 text-[11px] font-bold uppercase tracking-[0.16em] text-espresso-ink">Explore</p>
           <Link className="hover:text-espresso-ink" href="/explore">Menu</Link>
           <Link className="hover:text-espresso-ink" href="/reserve">Book a table</Link>
-          <Link className="hover:text-espresso-ink" href="/reserve#manage">Manage a booking</Link>
+          <Link className="hover:text-espresso-ink" href="/reserve/manage">Manage a booking</Link>
+          <Link className="hover:text-espresso-ink" href="/track">Track an order</Link>
           <Link className="hover:text-espresso-ink" href="/orders-status">Order status board</Link>
         </nav>
 

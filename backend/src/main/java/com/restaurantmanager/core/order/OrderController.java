@@ -43,9 +43,11 @@ import java.util.UUID;
 @RequestMapping("/orders")
 public class OrderController {
     private final OrderService orderService;
+    private final OrderTrackingService trackingService;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService, OrderTrackingService trackingService) {
         this.orderService = orderService;
+        this.trackingService = trackingService;
     }
 
     @PostMapping
@@ -78,6 +80,27 @@ public class OrderController {
     }
 
     public record TipRequest(java.math.BigDecimal amount, java.math.BigDecimal percent) {}
+
+    /** Public: progress of a pickup/delivery order by tracking code; private details need {@code accessToken}. */
+    @PostMapping("/public/track")
+    public com.restaurantmanager.core.order.dto.PublicOrderTrackView track(
+            @Valid @RequestBody com.restaurantmanager.core.order.dto.OrderTrackRequests.Track request) {
+        return trackingService.track(request);
+    }
+
+    /** Public: text a verification code to the phone on the order. */
+    @PostMapping("/public/track/verify/request")
+    public com.restaurantmanager.core.order.dto.OrderTrackRequests.VerifyChallenge requestTrackVerification(
+            @Valid @RequestBody com.restaurantmanager.core.order.dto.OrderTrackRequests.VerifyRequest request) {
+        return trackingService.requestVerification(request.code());
+    }
+
+    /** Public: exchange the SMS code for a short-lived token that unlocks private details. */
+    @PostMapping("/public/track/verify")
+    public com.restaurantmanager.core.order.dto.OrderTrackRequests.AccessGrant verifyTrack(
+            @Valid @RequestBody com.restaurantmanager.core.order.dto.OrderTrackRequests.Verify request) {
+        return trackingService.verify(request.code(), request.otp());
+    }
 
     @GetMapping("/public/status")
     public List<OrderPublicStatusView> listPublicOrders() {

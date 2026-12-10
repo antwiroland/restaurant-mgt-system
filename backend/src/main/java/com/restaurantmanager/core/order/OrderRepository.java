@@ -14,6 +14,10 @@ import java.util.UUID;
 public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
     Optional<OrderEntity> findByPickupCode(String pickupCode);
 
+    Optional<OrderEntity> findByTrackingCodeHash(String trackingCodeHash);
+
+    boolean existsByTrackingCodeHash(String trackingCodeHash);
+
     List<OrderEntity> findByTableIdOrderByCreatedAtAsc(UUID tableId);
 
     List<OrderEntity> findByTable_QrTokenOrderByCreatedAtAsc(String tableToken);
