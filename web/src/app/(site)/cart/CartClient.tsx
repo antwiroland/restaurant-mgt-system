@@ -280,7 +280,11 @@ export function CartClient() {
             {quote && Number(quote.discountTotal) - Number(quote.offerDiscount ?? 0) > 0 ? (
               <Row label="Other discounts" value={-(Number(quote.discountTotal) - Number(quote.offerDiscount ?? 0))} />
             ) : null}
-            {type === "DELIVERY" ? <Row label="Delivery" value={quote ? quote.deliveryFee : zone?.fee ?? 0} /> : null}
+            {type === "DELIVERY" ? (
+              quote && Number(quote.deliveryFeeWaived ?? 0) > 0
+                ? <Row label={`Delivery (free with ${quote.promoCode ?? "promo"}, was ${formatMoney(quote.deliveryFeeWaived ?? 0)})`} value={quote.deliveryFee} />
+                : <Row label="Delivery" value={quote ? quote.deliveryFee : zone?.fee ?? 0} />
+            ) : null}
             {quote && Number(quote.serviceCharge ?? 0) > 0 ? <Row label="Service charge" value={quote.serviceCharge ?? 0} /> : null}
             {quote?.taxLines?.map((tax) => <Row key={tax.code} label={`${tax.name}${quote.taxInclusive ? " (incl.)" : ""}`} value={tax.amount} />)}
             {tip > 0 ? <Row label={t("checkout.tip")} value={tip} /> : null}

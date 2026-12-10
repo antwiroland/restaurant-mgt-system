@@ -138,6 +138,10 @@ public class OrderEntity {
     @Column(name = "delivery_fee", nullable = false, precision = 12, scale = 2)
     private BigDecimal deliveryFee = BigDecimal.ZERO;
 
+    /** Delivery fee removed by a free-delivery promo code; {@link #deliveryFee} is what the customer pays. */
+    @Column(name = "delivery_fee_waived", nullable = false, precision = 12, scale = 2)
+    private BigDecimal deliveryFeeWaived = BigDecimal.ZERO;
+
     @Column(name = "voided_at")
     private Instant voidedAt;
 
@@ -655,4 +659,7 @@ public class OrderEntity {
     public void setReleasedAt(Instant releasedAt) { this.releasedAt = releasedAt; }
     public UUID getReleasedBy() { return releasedBy; }
     public void setReleasedBy(UUID releasedBy) { this.releasedBy = releasedBy; }
+
+    public BigDecimal getDeliveryFeeWaived() { return deliveryFeeWaived; }
+    public void setDeliveryFeeWaived(BigDecimal deliveryFeeWaived) { this.deliveryFeeWaived = deliveryFeeWaived; }
 }

@@ -13,14 +13,19 @@ import {
   getMenuItemModifiers,
   getMenuItems,
   getPromoCodes,
+  getBranches,
   updatePromoCode,
   updatePromoCodeStatus,
+  type BranchRecord,
   type MenuItemRecord,
   type MenuModifierGroupRecord,
   type PromoCodeRecord,
   type PromoCodeUpsertRequest,
   type PromoDiscountType,
 } from "@/lib/apiClient";
+import { formatMoney } from "@/lib/brand";
+import { EMPTY_RULES, PromoRulesFields, describeRules, type PromoRulesDraft } from "./PromoRulesFields";
+import { PromoReportPanel } from "./PromoReportPanel";
 
 type GroupDraft = {
   name: string;
@@ -47,6 +52,7 @@ type PromoDraft = {
   expiryDate: string;
   usageLimit: string;
   active: boolean;
+  rules: PromoRulesDraft;
 };
 
 const EMPTY_GROUP: GroupDraft = {
@@ -74,6 +80,7 @@ const EMPTY_PROMO: PromoDraft = {
   expiryDate: "",
   usageLimit: "",
   active: true,
+  rules: EMPTY_RULES,
 };
 
 function toIntOrUndefined(value: string): number | undefined {
@@ -106,16 +113,32 @@ function toPromoPayload(draft: PromoDraft): PromoCodeUpsertRequest {
     throw new Error("Promo code is required");
   }
 
+  const freeDelivery = draft.discountType === "FREE_DELIVERY";
+  const rules = draft.rules;
+  const customerPhones = rules.customerSpecific
+    ? rules.customerPhones.split(/[\n,]/).map((p) => p.trim()).filter(Boolean)
+    : [];
+  if (rules.customerSpecific && customerPhones.length === 0) {
+    throw new Error("Add at least one customer phone number");
+  }
   return {
     code,
     description: draft.description.trim() || undefined,
     discountType: draft.discountType,
-    discountValue: requireDecimal(draft.discountValue, "Discount value"),
+    discountValue: freeDelivery ? 0 : requireDecimal(draft.discountValue, "Discount value"),
     minOrderAmount: requireDecimal(draft.minOrderAmount, "Minimum order amount"),
-    maxDiscount: optionalDecimal(draft.maxDiscount, "Max discount"),
+    maxDiscount: freeDelivery ? undefined : optionalDecimal(draft.maxDiscount, "Max discount"),
     expiryDate: draft.expiryDate ? new Date(draft.expiryDate).toISOString() : undefined,
     usageLimit: toIntOrUndefined(draft.usageLimit),
     active: draft.active,
+    startsAt: rules.startsAt ? new Date(rules.startsAt).toISOString() : undefined,
+    perCustomerLimit: toIntOrUndefined(rules.perCustomerLimit),
+    channels: rules.channels,
+    branchIds: rules.branchIds,
+    menuItemIds: freeDelivery ? [] : rules.menuItemIds,
+    categoryIds: freeDelivery ? [] : rules.categoryIds,
+    customerSpecific: rules.customerSpecific,
+    customerPhones,
   };
 }
 
@@ -130,6 +153,16 @@ function promoToDraft(promo: PromoCodeRecord): PromoDraft {
     expiryDate: toDateTimeLocalValue(promo.expiryDate),
     usageLimit: promo.usageLimit ? String(promo.usageLimit) : "",
     active: promo.active,
+    rules: {
+      startsAt: toDateTimeLocalValue(promo.startsAt ?? undefined),
+      perCustomerLimit: promo.perCustomerLimit ? String(promo.perCustomerLimit) : "",
+      channels: promo.channels ?? [],
+      branchIds: promo.branchIds ?? [],
+      menuItemIds: promo.menuItemIds ?? [],
+      categoryIds: promo.categoryIds ?? [],
+      customerSpecific: promo.customerSpecific ?? false,
+      customerPhones: (promo.customerPhones ?? []).join("\n"),
+    },
   };
 }
 
@@ -142,6 +175,7 @@ export default function AdminPage() {
   const [groups, setGroups] = useState<MenuModifierGroupRecord[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [promos, setPromos] = useState<PromoCodeRecord[]>([]);
+  const [branches, setBranches] = useState<BranchRecord[]>([]);
   const [loadingPromos, setLoadingPromos] = useState(false);
   const [promoQuery, setPromoQuery] = useState("");
   const [promoMode, setPromoMode] = useState<"create" | "edit">("create");
@@ -196,6 +230,10 @@ export default function AdminPage() {
         }
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load menu items"));
+
+    authenticatedFetch(getBranches)
+      .then((list) => setBranches(list.filter((b) => b.active)))
+      .catch(() => setBranches([]));
 
     setLoadingPromos(true);
     authenticatedFetch(getPromoCodes)
@@ -582,11 +620,12 @@ export default function AdminPage() {
                   value={promoDraft.discountType}
                   onChange={(event) => setPromoDraft((current) => ({ ...current, discountType: event.target.value as PromoDiscountType }))}
                 >
-                  <option value="PERCENTAGE">PERCENTAGE</option>
-                  <option value="FLAT">FLAT</option>
+                  <option value="PERCENTAGE">Percentage off</option>
+                  <option value="FLAT">Fixed amount off</option>
+                  <option value="FREE_DELIVERY">Free delivery</option>
                 </select>
               </label>
-              <label className="grid gap-2 text-sm text-ink-soft">
+              <label className={`grid gap-2 text-sm text-ink-soft ${promoDraft.discountType === "FREE_DELIVERY" ? "invisible" : ""}`}>
                 <span>Discount Value</span>
                 <input
                   className="input"
@@ -605,7 +644,7 @@ export default function AdminPage() {
                   onChange={(event) => setPromoDraft((current) => ({ ...current, minOrderAmount: event.target.value }))}
                 />
               </label>
-              <label className="grid gap-2 text-sm text-ink-soft">
+              <label className={`grid gap-2 text-sm text-ink-soft ${promoDraft.discountType === "FREE_DELIVERY" ? "invisible" : ""}`}>
                 <span>Max Discount</span>
                 <input
                   className="input"
@@ -636,6 +675,14 @@ export default function AdminPage() {
                 />
               </label>
             </div>
+
+            <PromoRulesFields
+              value={promoDraft.rules}
+              onChange={(rules) => setPromoDraft((current) => ({ ...current, rules }))}
+              menuItems={menuItems}
+              branches={branches}
+              freeDelivery={promoDraft.discountType === "FREE_DELIVERY"}
+            />
 
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -707,17 +754,27 @@ export default function AdminPage() {
                   </div>
 
                   <div className="mt-4 grid gap-2 text-sm text-ink-soft md:grid-cols-2 xl:grid-cols-3">
-                    <p>Discount: {promo.discountValue} {promo.discountType === "PERCENTAGE" ? "%" : "GHS"}</p>
+                    <p>Discount: {promo.discountType === "FREE_DELIVERY" ? "Free delivery"
+                      : promo.discountType === "PERCENTAGE" ? `${promo.discountValue}%` : formatMoney(promo.discountValue)}</p>
                     <p>Minimum order: {promo.minOrderAmount}</p>
                     <p>Max discount: {promo.maxDiscount ?? "none"}</p>
                     <p>Usage limit: {promo.usageLimit ?? "unlimited"}</p>
                     <p>Used: {promo.usageCount}</p>
                     <p>Expires: {promo.expiryDate ? new Date(promo.expiryDate).toLocaleString() : "never"}</p>
+                    <p>Orders: {promo.redemptionCount ?? 0} · given {formatMoney(promo.discountGiven ?? "0")}</p>
                   </div>
+                  {describeRules(promo, branches).length ? (
+                    <ul className="mt-2 flex flex-wrap gap-2 text-xs">
+                      {describeRules(promo, branches).map((rule) => (
+                        <li key={rule} className="rounded-full bg-ivory px-2 py-1 text-ink-soft">{rule}</li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </article>
               ))}
             </div>
           )}
+          <PromoReportPanel />
         </div>
       </section>
 

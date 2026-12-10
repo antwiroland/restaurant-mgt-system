@@ -92,5 +92,7 @@ public enum AuditAction {
     CUSTOMER_ACCOUNT_CREATED,
     RESERVATION_CANCELLED,
     RESERVATION_STATUS_CHANGED,
-    RESERVATION_CODE_REISSUED
+    RESERVATION_CODE_REISSUED,
+    /** A promo code was created, edited, switched on or off. */
+    PROMO_CODE_CHANGED
 }

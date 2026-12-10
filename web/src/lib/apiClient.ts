@@ -342,7 +342,8 @@ export type ModifierOptionUpsertRequest = {
   active?: boolean;
 };
 
-export type PromoDiscountType = "PERCENTAGE" | "FLAT";
+export type PromoDiscountType = "PERCENTAGE" | "FLAT" | "FREE_DELIVERY";
+export type OrderChannelName = "POS" | "WEB" | "MOBILE" | "QR";
 
 export type PromoCodeRecord = {
   id: string;
@@ -357,6 +358,18 @@ export type PromoCodeRecord = {
   usageCount: number;
   active: boolean;
   createdAt: string;
+  startsAt?: string | null;
+  perCustomerLimit?: number | null;
+  /** Empty = every channel. */
+  channels?: OrderChannelName[];
+  branchIds?: string[];
+  menuItemIds?: string[];
+  categoryIds?: string[];
+  customerSpecific?: boolean;
+  customerPhones?: string[];
+  redemptionCount?: number;
+  /** Item discounts plus delivery fees waived, for live redemptions. */
+  discountGiven?: string;
 };
 
 export type PromoCodeUpsertRequest = {
@@ -369,7 +382,29 @@ export type PromoCodeUpsertRequest = {
   expiryDate?: string;
   usageLimit?: number;
   active: boolean;
+  startsAt?: string;
+  perCustomerLimit?: number;
+  channels?: OrderChannelName[];
+  branchIds?: string[];
+  menuItemIds?: string[];
+  categoryIds?: string[];
+  customerSpecific?: boolean;
+  customerPhones?: string[];
 };
+
+export type PromoReport = {
+  from: string;
+  to: string;
+  totalUses: number;
+  totalDiscount: string;
+  totalDeliveryFeeWaived: string;
+  codes: { promoCodeId: string; code: string; uses: number; reversed: number; discountTotal: string; deliveryFeeWaived: string }[];
+};
+
+export async function getPromoReport(session: StaffSession, from: string, to: string): Promise<PromoReport> {
+  const params = new URLSearchParams({ from, to });
+  return apiRequest<PromoReport>(`/promotions/codes/report?${params}`, { token: session.accessToken });
+}
 
 export type OrderItemRecord = {
   id: string;
@@ -415,6 +450,7 @@ export type OrderRecord = {
   loyaltyDiscount?: string;
   manualDiscount?: string;
   deliveryFee?: string;
+  deliveryFeeWaived?: string;
   discountTotal?: string;
   voidedAt?: string | null;
   deliveryZoneId?: string | null;
@@ -1528,7 +1564,7 @@ export async function deleteMenuOffer(session: StaffSession, id: string): Promis
   await apiRequest<void>(`/promotions/offers/${id}`, { method: "DELETE", token: session.accessToken });
 }
 
-export type PromoValidationRecord = { code: string; discountType: "FLAT" | "PERCENTAGE"; discountValue: string; valid: boolean };
+export type PromoValidationRecord = { code: string; discountType: PromoDiscountType; discountValue: string; valid: boolean; itemScoped?: boolean };
 
 export async function validatePromoCode(session: StaffSession, code: string, subtotal: number): Promise<PromoValidationRecord> {
   return apiRequest<PromoValidationRecord>(
@@ -2572,6 +2608,8 @@ export type OrderQuoteRecord = {
   loyaltyPointsRedeemed: number;
   loyaltyDiscount: string;
   deliveryFee: string;
+  /** Delivery fee removed by a free-delivery code (deliveryFee is after it). */
+  deliveryFeeWaived?: string;
   serviceCharge?: string | null;
   taxTotal?: string | null;
   taxInclusive?: boolean;
@@ -2588,7 +2626,13 @@ export async function quoteOrder(
   session: StaffSession,
   payload: Parameters<typeof createOrder>[1],
 ): Promise<OrderQuoteRecord> {
-  return apiRequest<OrderQuoteRecord>("/orders/quote", { method: "POST", token: session.accessToken, body: payload });
+  // Same channel header as order creation, so channel-limited promo codes are quoted exactly as they will be charged.
+  return apiRequest<OrderQuoteRecord>("/orders/quote", {
+    method: "POST",
+    token: session.accessToken,
+    body: payload,
+    headers: session.user.role === "CUSTOMER" ? { "X-Client-Channel": "WEB" } : undefined,
+  });
 }
 
 
@@ -2774,7 +2818,7 @@ export async function setFavourite(session: StaffSession, menuItemId: string, fa
 
 /** Guest cart estimate (no sign-in): same pricing rules as the authenticated quote. */
 export async function quoteOrderPublic(payload: Parameters<typeof createOrder>[1]): Promise<OrderQuoteRecord> {
-  return apiRequest<OrderQuoteRecord>("/orders/public/quote", { method: "POST", body: payload });
+  return apiRequest<OrderQuoteRecord>("/orders/public/quote", { method: "POST", body: payload, headers: { "X-Client-Channel": "WEB" } });
 }
 
 /* ------------------------------------------------------------------------------------------------------------------

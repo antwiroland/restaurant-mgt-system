@@ -63,14 +63,19 @@ public class OrderController {
     @PostMapping("/quote")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CUSTOMER')")
     public OrderService.OrderQuoteResponse quote(@Valid @RequestBody OrderCreateRequest request,
-                                                 @AuthenticationPrincipal UserPrincipal principal) {
-        return orderService.quote(request, principal);
+                                                 @AuthenticationPrincipal UserPrincipal principal,
+                                                 @org.springframework.web.bind.annotation.RequestHeader(value = OrderChannel.HEADER, required = false) String clientChannel) {
+        return orderService.quote(request, principal, OrderChannel.resolve(principal, clientChannel));
     }
 
     /** Public cart estimate (guests ordering from the web or a table QR). */
     @PostMapping("/public/quote")
-    public OrderService.OrderQuoteResponse publicQuote(@Valid @RequestBody OrderCreateRequest request) {
-        return orderService.quote(request, null);
+    public OrderService.OrderQuoteResponse publicQuote(@Valid @RequestBody OrderCreateRequest request,
+                                                       @org.springframework.web.bind.annotation.RequestHeader(value = OrderChannel.HEADER, required = false) String clientChannel) {
+        // A guest on the website or app becomes a customer at checkout (SMS code), so quote for that channel.
+        OrderChannel channel = "WEB".equalsIgnoreCase(clientChannel) ? OrderChannel.WEB
+                : "MOBILE".equalsIgnoreCase(clientChannel) ? OrderChannel.MOBILE : OrderChannel.QR;
+        return orderService.quote(request, null, channel);
     }
 
     @PutMapping("/{id}/tip")

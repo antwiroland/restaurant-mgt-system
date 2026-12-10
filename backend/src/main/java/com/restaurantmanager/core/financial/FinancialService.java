@@ -136,6 +136,9 @@ public class FinancialService {
             throw new ApiException(409, "Order already has a payment in progress or completed; refund instead");
         }
 
+        if (request.mode() == DiscountType.FREE_DELIVERY) {
+            throw new ApiException(400, "Manual discounts are a fixed amount or a percentage");
+        }
         // The manual discount applies to what is payable after automatic discounts; it replaces any earlier manual discount.
         BigDecimal payable = order.getSubtotal().add(order.getDeliveryFee())
                 .subtract(order.getPromoDiscount()).subtract(order.getOfferDiscount()).subtract(order.getLoyaltyDiscount());

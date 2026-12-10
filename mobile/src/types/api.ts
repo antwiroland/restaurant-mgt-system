@@ -356,9 +356,11 @@ export type TableBill = {
 
 export type PromoValidation = {
   code: string;
-  discountType: 'PERCENTAGE' | 'FLAT';
+  discountType: 'PERCENTAGE' | 'FLAT' | 'FREE_DELIVERY';
   discountValue: string;
   valid: boolean;
+  /** Only some dishes are discounted; the checkout quote shows the exact amount. */
+  itemScoped?: boolean;
 };
 
 export type ApiError = {

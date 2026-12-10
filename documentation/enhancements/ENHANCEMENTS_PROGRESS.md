@@ -7,8 +7,8 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 | 0 | Assessment & plan | feature/customer-enhancements | done | — |
 | 1 | Phone normalisation + customer identity (M2 core) | feature/ce-customer-identity | done | d3bf6fb |
 | 2 | Reservation codes (M1) | feature/ce-reservation-codes | done | 8dfa0db (full suite 412 green) |
-| 3 | Tracking codes (M5) | feature/ce-order-tracking | done | (this commit) |
-| 4 | Promotions extension (M4) | feature/ce-promotions | todo | |
+| 3 | Tracking codes (M5) | feature/ce-order-tracking | done | 335a206 (merged; main merged in f4a2b41, fixes 60ebba3) |
+| 4 | Promotions extension (M4) | feature/ce-promotions | done | (this commit) |
 | 5 | Deposits & cancellation fees (M3) | feature/ce-reservation-deposits | todo | |
 | 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | todo | |
 | 7 | Order editing + modal (M7) | feature/ce-order-editing | todo | |
@@ -54,3 +54,13 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 - `origin/main` was merged into `feature/customer-enhancements`. main already used V33–V53, so this work's migrations were renumbered: V33→**V54** customer identity, V34→**V55** reservation codes, V35→**V56** tracking codes. Step 4 onwards starts at V57.
 - Conflicts resolved: reservation cancellation now also releases main's table hold (inside `markCancelled`); main's separate WhatsApp confirmation is dropped because `ReservationNotifier` already sends WhatsApp; `createOrderInternal` carries both main's QR guest name/phone + course-dining placement and this work's channel.
 - Web Docker image (`web/Dockerfile`, Next `output: "standalone"`) and a `web` service in `docker-compose.yml` were added.
+
+### Step 4 — promotions (extends `promo_codes`; menu offers untouched)
+- V57: `promo_codes` gains `starts_at`, `per_customer_limit`, `channels` (POS/WEB/MOBILE/QR, null = all), `customer_specific`, `updated_at`, CHECKs; scope tables `promo_code_branches`, `promo_code_menu_items`, `promo_code_categories`, `promo_code_customers`; `promo_redemptions` (one per order, APPLIED/REVERSED) backfilled from existing orders; `orders.delivery_fee_waived`. Dry-run on the Docker Postgres: applies, backfills 7 existing promo orders (6 applied, 1 reversed).
+- `PromoCodeRules` is the single, side-effect-free rule check used by both `/orders/quote` and order creation: window, global and per-customer limits, channel, branch, customer list, minimum, item/category scope (discount only on matching lines), `FREE_DELIVERY` (waives the delivery fee instead of discounting items, so service charge and tax stay correct; delivery orders only).
+- Concurrency: the promo row is locked (`PESSIMISTIC_WRITE`) for the order transaction, so per-customer counts cannot be raced; the global limit keeps the conditional `UPDATE`. Tested with 4 parallel orders by one customer: exactly one redeems.
+- Cancel/void before payment marks the redemption REVERSED and frees the use (per-customer and global).
+- Customers are identified by account or E.164 phone (guest/POS orders). Customer-specific codes are chosen by phone number on the admin form.
+- Endpoints: `GET /promotions/codes/{id}/redemptions`, `GET /promotions/codes/report?from&to` (ADMIN/MANAGER); `GET /promotions/codes/validate/{code}` now applies the same rules (optional `type`, `branchId`; staff checks skip customer rules until the order is placed); `POST /promotions/apply` (priced from client values) returns **410**. Create/update/status are audited (`PROMO_CODE_CHANGED`).
+- Quotes now carry the order channel (`X-Client-Channel`), and `deliveryFeeWaived` is on quotes and orders.
+- Web: admin promo form gains a Rules section (start, per-customer limit, channels, branches, dishes/categories, named customers), rule chips and usage on each code, and a usage report. Checkout/order pages show waived delivery. Mobile: free-delivery wording and waived-delivery row.

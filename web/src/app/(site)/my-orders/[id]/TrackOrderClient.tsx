@@ -219,6 +219,7 @@ export function TrackOrderClient({ orderId }: { orderId: string }) {
         </ul>
         <dl className="mt-3 grid gap-1 border-t border-line pt-3 text-sm">
           {Number(order.discountTotal ?? 0) > 0 ? <div className="flex justify-between"><dt className="text-ink-soft">Discounts</dt><dd className="money">- {formatMoney(order.discountTotal)}</dd></div> : null}
+          {Number(order.deliveryFeeWaived ?? 0) > 0 ? <div className="flex justify-between"><dt className="text-ink-soft">Delivery (free with {order.promoCode ?? "promo"})</dt><dd className="money">{formatMoney(0)}</dd></div> : null}
           {Number(order.deliveryFee ?? 0) > 0 ? <div className="flex justify-between"><dt className="text-ink-soft">Delivery</dt><dd className="money">{formatMoney(order.deliveryFee)}</dd></div> : null}
           {Number(order.tipAmount ?? 0) > 0 ? <div className="flex justify-between"><dt className="text-ink-soft">Tip</dt><dd className="money">{formatMoney(order.tipAmount)}</dd></div> : null}
           <div className="flex justify-between font-display text-base font-bold"><dt>Total</dt><dd className="money">{formatMoney(order.total)}</dd></div>
