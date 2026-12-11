@@ -429,6 +429,19 @@ function OrderCard({
           ) : null}
         </div>
       ) : null}
+      {card.editVersion && card.changeSummary ? (
+        <p
+          className="mt-2 rounded-lg border-2 border-brand bg-brand/15 px-3 py-2 text-sm font-semibold text-night-ink"
+          role="status"
+          aria-label={`Order updated: ${card.changeSummary}`}
+        >
+          <span className="mr-1.5 rounded bg-brand px-1.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white">
+            Updated{card.editVersion > 1 ? ` ×${card.editVersion}` : ""}
+          </span>
+          {card.changedAt ? <span className="text-xs text-night-soft">{new Date(card.changedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · </span> : null}
+          {card.changeSummary}
+        </p>
+      ) : null}
       <div className="mt-2 flex justify-end">
         <button type="button" onClick={() => onPrint(card.orderId)} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-night-soft hover:bg-night-raised hover:text-night-ink">
           <Icon name="print" size={14} /> Print ticket

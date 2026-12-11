@@ -13,7 +13,7 @@ Detailed notes per step: [ENHANCEMENTS_PROGRESS.md](ENHANCEMENTS_PROGRESS.md).
 | M4 Promotions | Existing promo codes extended: start date, per-customer limit, channels, branches, dishes/categories, named customers, free delivery. One rule engine used by quote and order; promo row locked during the order; redemptions recorded and reversed on cancel/void; usage report. |
 | M5 Tracking codes | `TRK-XXXX-XXXX` on every pickup/delivery order. Public tracking page shows progress, items and totals; personal details only after an SMS code to the phone on the order. |
 | M6 Carts & drafts | Customer carts saved on the server and synced between web and mobile (versioned, last device wins without overwriting). Website checkout choices survive reloads. POS ticket autosaves; tickets can be parked and resumed on any till of the branch. |
-| M7 Edit Order | Staff edit the items of a placed order (pending/confirmed; preparing with a manager). Server re-prices with the order code path, moves stock by the difference, refunds overpayment or leaves a balance, versioned against concurrent edits, full before/after history. Web modal with server-priced preview. |
+| M7 Edit Order | Staff edit the items of a placed order (pending/confirmed; preparing with a manager). Server re-prices with the order code path, moves stock by the difference, refunds overpayment or leaves a balance, versioned against concurrent edits, full before/after history. Web modal with server-priced preview, dish images and fulfilment details. The kitchen is told what changed: "Updated" banner on the KDS card, marked kitchen tickets, reprint prompt. |
 | M8 Standards | Flyway migrations V54–V60 (additive; dry-run on PostgreSQL), transactions and row locks on every money path, audit actions, no prices trusted from clients, no fees or promos hard-coded. |
 | M9 Tests | Integration tests per module; full suites below. |
 
@@ -60,6 +60,7 @@ New or changed (roles in brackets; "public" endpoints are rate limited in the `c
 - `POST /orders/public/track`, `POST /orders/public/track/verify/request`, `POST /orders/public/track/verify` (public).
 - `POST /orders/{orderId}/reservation-deposit` (staff) — use a deposit on the bill.
 - `POST /orders/{id}/items/preview`, `PUT /orders/{id}/items`, `GET /orders/{id}/modifications` (ADMIN/MANAGER/CASHIER).
+- `GET /orders/{id}/modifications` entries carry a `summary`; KDS cards carry `editVersion`, `changedAt`, `changeSummary`; realtime event `ORDER_UPDATED`.
 - Order responses gain `trackingCode`, `channel`, `customerName`, `customerPhone`, `deliveryFeeWaived`, `editVersion`.
 
 **Promotions**

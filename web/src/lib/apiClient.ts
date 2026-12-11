@@ -567,6 +567,8 @@ export type OrderRecord = {
   taxLines?: TaxLineRecord[];
   groupSessionId?: string | null;
   diningOrderId?: string | null;
+  pickupTime?: string | null;
+  estimatedDeliveryTime?: string | null;
   /** Send back when editing the items; an edit made on an out-of-date copy is refused (409). */
   editVersion?: number;
 };
@@ -630,6 +632,10 @@ export type KdsOrderCard = {
   diningOrderCourseId?: string | null;
   releasedByName?: string | null;
   releasedAt?: string | null;
+  /** Items changed after the order was placed: how many times, when last, and what changed. */
+  editVersion?: number;
+  changedAt?: string | null;
+  changeSummary?: string | null;
 };
 
 export type KdsBoardRecord = {
@@ -3374,6 +3380,8 @@ export type OrderModificationRecord = {
   actorName?: string | null;
   approvedBy?: string | null;
   reason?: string | null;
+  /** What changed, e.g. "Jollof 1→2 · +1 Juice · removed Kelewele". */
+  summary?: string;
   totalBefore: string;
   totalAfter: string;
   refunded: string;

@@ -119,6 +119,8 @@ public class OrderEditService {
     }
 
     public record ModificationView(UUID id, int editVersion, UUID actorId, String actorName, UUID approvedBy, String reason,
+                                   /** What changed, in kitchen words (see {@link OrderChangeSummary}). */
+                                   String summary,
                                    BigDecimal totalBefore, BigDecimal totalAfter, BigDecimal refunded,
                                    com.fasterxml.jackson.databind.JsonNode before, com.fasterxml.jackson.databind.JsonNode after,
                                    java.time.Instant at) {
@@ -131,9 +133,39 @@ public class OrderEditService {
         return modificationRepository.findByOrderIdOrderByCreatedAtDesc(orderId).stream()
                 .map(m -> new ModificationView(m.getId(), m.getEditVersion(), m.getActorId(),
                         m.getActorId() == null ? null : userRepository.findById(m.getActorId()).map(u -> u.getName()).orElse(null),
-                        m.getApprovedBy(), m.getReason(), m.getTotalBefore(), m.getTotalAfter(), m.getRefundedAmount(),
+                        m.getApprovedBy(), m.getReason(), summaryOf(m), m.getTotalBefore(), m.getTotalAfter(), m.getRefundedAmount(),
                         read(m.getBeforeSnapshot()), read(m.getAfterSnapshot()), m.getCreatedAt()))
                 .toList();
+    }
+
+    /** The latest edit of an order, for the kitchen (screen and ticket). */
+    public record LatestChange(int editVersion, java.time.Instant at, String summary) {
+    }
+
+    @Transactional(readOnly = true)
+    public java.util.Optional<LatestChange> latestChange(UUID orderId) {
+        return modificationRepository.findFirstByOrderIdOrderByEditVersionDesc(orderId).map(this::latest);
+    }
+
+    /** Latest edit per order, for the orders that have been edited. */
+    @Transactional(readOnly = true)
+    public Map<UUID, LatestChange> latestChanges(java.util.Collection<UUID> orderIds) {
+        Map<UUID, LatestChange> latest = new HashMap<>();
+        if (orderIds.isEmpty()) {
+            return latest;
+        }
+        for (OrderModificationEntity m : modificationRepository.findByOrderIdInOrderByEditVersionDesc(orderIds)) {
+            latest.putIfAbsent(m.getOrderId(), latest(m));
+        }
+        return latest;
+    }
+
+    private LatestChange latest(OrderModificationEntity m) {
+        return new LatestChange(m.getEditVersion(), m.getCreatedAt(), summaryOf(m));
+    }
+
+    private String summaryOf(OrderModificationEntity m) {
+        return OrderChangeSummary.text(OrderChangeSummary.describe(read(m.getBeforeSnapshot()), read(m.getAfterSnapshot())));
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -303,7 +335,7 @@ public class OrderEditService {
                     "{\"version\":%d,\"totalBefore\":\"%s\",\"totalAfter\":\"%s\",\"refunded\":\"%s\",\"approvedBy\":%s}".formatted(
                             saved.getEditVersion(), totalBefore, saved.getTotal(), refunded,
                             approver == null ? "null" : "\"" + approver + "\""), null);
-            realtimePublisher.publishOrderUpdated(saved.getId(), saved.getStatus(), orderService.tableTokenOf(saved));
+            realtimePublisher.publishOrderUpdated(saved.getId(), saved.getStatus(), saved.getEditVersion(), orderService.tableTokenOf(saved));
         }
         return new OrderEditResult(orderService.toResponseForEdit(saved), totalBefore, saved.getTotal(), paid, balanceDue,
                 preview ? refund : refunded, needsApproval, preview);

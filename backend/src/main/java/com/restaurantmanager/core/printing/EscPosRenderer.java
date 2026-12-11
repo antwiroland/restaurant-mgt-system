@@ -79,9 +79,18 @@ public final class EscPosRenderer {
     }
 
     public static byte[] kitchenTicket(OrderResponse order, int paperWidthMm, ZoneId zone) {
+        return kitchenTicket(order, null, paperWidthMm, zone);
+    }
+
+    /** {@code changeSummary}: set when the items were changed after the order was placed; printed at the top. */
+    public static byte[] kitchenTicket(OrderResponse order, String changeSummary, int paperWidthMm, ZoneId zone) {
         EscPosRenderer r = new EscPosRenderer(paperWidthMm, zone);
         r.align(1).bold(true).size(true).line(where(order).toUpperCase(Locale.ROOT)).size(false).bold(false);
         r.line("#" + shortId(order) + "  " + r.time(order.createdAt()));
+        if (changeSummary != null) {
+            r.bold(true).size(true).line("** UPDATED ORDER **").size(false);
+            r.line("Change " + order.editVersion() + ": " + changeSummary).bold(false);
+        }
         r.align(0).rule();
         for (OrderItemResponse item : order.items()) {
             r.bold(true).size(true).line(item.quantity() + " x " + item.name()).size(false).bold(false);

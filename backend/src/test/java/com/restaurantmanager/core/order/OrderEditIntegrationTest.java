@@ -82,7 +82,18 @@ class OrderEditIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$[0].totalBefore").value(40.00))
                 .andExpect(jsonPath("$[0].totalAfter").value(48.00))
                 .andExpect(jsonPath("$[0].before.items.length()").value(2))
-                .andExpect(jsonPath("$[0].after.items[1].name").value("Juice"));
+                .andExpect(jsonPath("$[0].after.items[1].name").value("Juice"))
+                .andExpect(jsonPath("$[0].summary").value("Jollof 1→2 · +1 Juice · removed Kelewele"));
+
+        // The kitchen sees that the order changed, and what (a pickup reaches the kitchen once confirmed).
+        OrderEntity confirmed = orderRepository.findById(orderId).orElseThrow();
+        confirmed.setStatus(OrderStatus.CONFIRMED);
+        orderRepository.save(confirmed);
+        mockMvc.perform(get("/kds/board").header("Authorization", bearer(cashier)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.columns.CONFIRMED[?(@.orderId == '" + orderId + "')].editVersion").value(1))
+                .andExpect(jsonPath("$.columns.CONFIRMED[?(@.orderId == '" + orderId + "')].changeSummary")
+                        .value("Jollof 1→2 · +1 Juice · removed Kelewele"));
         assertThat(auditLogRepository.findAll()).anyMatch(log -> log.getAction().name().equals("ORDER_MODIFIED"));
     }
 

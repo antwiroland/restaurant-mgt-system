@@ -55,6 +55,23 @@ public class StompOrderRealtimePublisher implements OrderRealtimePublisher {
         }
     }
 
+    /** Sent on the same topics as status changes, so the KDS, dining board and order screens reload. */
+    @Override
+    public void publishOrderUpdated(UUID orderId, OrderStatus status, int editVersion, String tableToken) {
+        Map<String, Object> payload = Map.of(
+                "event", "ORDER_UPDATED",
+                "orderId", orderId,
+                "status", status.name(),
+                "editVersion", editVersion,
+                "updatedAt", Instant.now().toString()
+        );
+        send("/topic/orders.status", payload);
+        send("/topic/orders." + orderId, payload);
+        if (tableToken != null && !tableToken.isBlank()) {
+            send("/topic/public.tables." + tableToken + ".orders", payload);
+        }
+    }
+
     @Override
     public void publishGroupCartUpdated(String sessionCode, UUID participantId, BigDecimal groupTotal) {
         // participantId is null when the whole session changed (cancelled or expired); Map.of rejects nulls.
