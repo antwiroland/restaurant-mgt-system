@@ -259,9 +259,20 @@ public class ReservationService {
     // ---------------------------------------------------------------------------------------------------------
 
     private ReservationEntity requireByCode(String rawCode) {
-        return SecureCodes.canonical(rawCode, CODE_PREFIX, CODE_LENGTH)
-                .flatMap(code -> reservationRepository.findByManageCodeHash(secureCodes.hash(code)))
-                .orElseThrow(() -> new ApiException(404, NOT_FOUND));
+        String code = SecureCodes.canonical(rawCode, CODE_PREFIX, CODE_LENGTH).orElseThrow(() -> new ApiException(404, NOT_FOUND));
+        for (String hash : secureCodes.candidateHashes(code)) {
+            java.util.Optional<ReservationEntity> found = reservationRepository.findByManageCodeHash(hash);
+            if (found.isPresent()) {
+                ReservationEntity reservation = found.get();
+                if (!hash.equals(secureCodes.hash(code))) {
+                    // Stored under a previous secret: re-store under the current one (kept when the transaction writes).
+                    reservation.setManageCodeHash(secureCodes.hash(code));
+                    reservation.setManageCodeSealed(secureCodes.encrypt(code));
+                }
+                return reservation;
+            }
+        }
+        throw new ApiException(404, NOT_FOUND);
     }
 
     private void assertCancellable(ReservationEntity reservation, Instant now) {

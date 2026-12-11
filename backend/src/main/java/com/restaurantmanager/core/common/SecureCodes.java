@@ -32,11 +32,50 @@ public final class SecureCodes {
 
     private final byte[] macKey;
     private final SecretKeySpec aesKey;
+    /** Keys derived from earlier secrets: still accepted for lookups, decryption and tokens, never used to write. */
+    private final java.util.List<SecureCodes> previous;
 
-    /** {@code secret} is the server secret (JWT secret); separate keys are derived for hashing and encryption. */
+    /** {@code secret}: the codes secret; separate keys are derived for hashing and encryption. */
     public SecureCodes(String secret) {
+        this(secret, java.util.List.of());
+    }
+
+    /**
+     * {@code previousSecrets}: secrets used before a rotation. Codes stored under them keep working (and are re-stored
+     * under the current secret when looked up); new codes and tokens always use {@code secret}.
+     */
+    public SecureCodes(String secret, java.util.List<String> previousSecrets) {
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalArgumentException("A codes secret is required");
+        }
         this.macKey = sha256("codes-hmac:" + secret);
         this.aesKey = new SecretKeySpec(sha256("codes-aes:" + secret), "AES");
+        this.previous = previousSecrets.stream()
+                .filter(old -> old != null && !old.isBlank() && !old.equals(secret))
+                .distinct()
+                .map(SecureCodes::new)
+                .toList();
+    }
+
+    /** The hash under the current secret first, then under each previous secret (for lookups during a rotation). */
+    public java.util.List<String> candidateHashes(String canonicalCode) {
+        java.util.List<String> hashes = new java.util.ArrayList<>();
+        hashes.add(hash(canonicalCode));
+        previous.forEach(old -> hashes.add(old.hash(canonicalCode)));
+        return hashes;
+    }
+
+    /** Constant-time check of a hash made by {@link #hash} under the current or a previous secret. */
+    public boolean verify(String value, String givenHash) {
+        if (givenHash == null) {
+            return false;
+        }
+        byte[] given = givenHash.getBytes(StandardCharsets.UTF_8);
+        boolean ok = false;
+        for (String candidate : candidateHashes(value)) {
+            ok |= MessageDigest.isEqual(candidate.getBytes(StandardCharsets.UTF_8), given);
+        }
+        return ok;
     }
 
     /** Random characters from {@link #ALPHABET}. */
@@ -108,8 +147,16 @@ public final class SecureCodes {
         }
     }
 
-    /** Empty when the value is missing or cannot be decrypted (e.g. the server secret was rotated). */
+    /** Empty when the value is missing or cannot be decrypted with the current or a previous secret. */
     public Optional<String> decrypt(String sealedBase64) {
+        Optional<String> plain = decryptWithThisKey(sealedBase64);
+        for (int i = 0; plain.isEmpty() && i < previous.size(); i++) {
+            plain = previous.get(i).decryptWithThisKey(sealedBase64);
+        }
+        return plain;
+    }
+
+    private Optional<String> decryptWithThisKey(String sealedBase64) {
         if (sealedBase64 == null || sealedBase64.isBlank()) {
             return Optional.empty();
         }
