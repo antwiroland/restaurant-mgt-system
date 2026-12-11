@@ -25,6 +25,8 @@ export default function OrderDetailPage() {
   const [busyCancel, setBusyCancel] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState(false);
+  /** After an edit of an order the kitchen already has: offer the updated kitchen ticket. */
+  const [kitchenChanged, setKitchenChanged] = useState(false);
   const [changes, setChanges] = useState<OrderModificationRecord[]>([]);
 
   const subtotal = useMemo(() => {
@@ -125,6 +127,15 @@ export default function OrderDetailPage() {
 
         {error ? <p className="mt-3 alert alert-danger">{error}</p> : null}
         {message ? <p className="mt-3 alert alert-success">{message}</p> : null}
+        {kitchenChanged && order ? (
+          <div className="mt-3 alert alert-info flex flex-wrap items-center justify-between gap-2" role="status">
+            <span>The kitchen screen shows the change. If the kitchen works from printed tickets, send the updated one.</span>
+            <span className="flex gap-2">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { void sendToPrinter("kitchen"); setKitchenChanged(false); }}>Send to kitchen printer</button>
+              <a className="btn btn-secondary btn-sm" href={`/print/kitchen/${order.id}`} target="_blank" rel="noreferrer" onClick={() => setKitchenChanged(false)}>Print here</a>
+            </span>
+          </div>
+        ) : null}
       </section>
 
       {order ? (
@@ -195,6 +206,7 @@ export default function OrderDetailPage() {
                       {formatMoney(change.totalBefore)} → {formatMoney(change.totalAfter)}
                       {Number(change.refunded) > 0 ? ` · refunded ${formatMoney(change.refunded)}` : ""}
                     </p>
+                    {change.summary ? <p className="font-medium text-ink">{change.summary}</p> : null}
                     {change.reason ? <p className="text-ink-soft">“{change.reason}”</p> : null}
                     <p className="mt-1 text-xs text-ink-soft">
                       Before: {change.before.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
@@ -218,6 +230,7 @@ export default function OrderDetailPage() {
             onSaved={(result) => {
               setEditing(false);
               setOrder(result.order);
+              setKitchenChanged(result.order.status === "CONFIRMED" || result.order.status === "PREPARING");
               const refund = Number(result.refund);
               const due = Number(result.balanceDue);
               setMessage(

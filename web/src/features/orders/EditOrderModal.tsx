@@ -115,6 +115,8 @@ export function EditOrderModal({ open, order, onClose, onSaved, onStale }: Props
   }, [authenticatedFetch, blocked, changed, lines.length, open, order.id, request]);
 
   const needsApproval = preview ? preview.needsApproval : approvalLikely(order, lines, role);
+  const imageOf = useMemo(() => new Map((menu ?? []).map((item) => [item.id, item.imageUrl])), [menu]);
+  const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : null);
   const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!menu || !q) return [];
@@ -226,7 +228,7 @@ export function EditOrderModal({ open, order, onClose, onSaved, onStale }: Props
 
   return (
     <Modal open={open} onClose={onClose} title={`Edit order #${order.id.slice(0, 8).toUpperCase()}`} footer={footer} size="wide">
-      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_260px]">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
         <div className="grid content-start gap-4">
           <section aria-label="Order information" className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-soft">
             <span>{order.type.replace("_", " ")}</span>
@@ -234,6 +236,8 @@ export function EditOrderModal({ open, order, onClose, onSaved, onStale }: Props
             {order.tableNumber ? <span>Table {order.tableNumber}</span> : null}
             {order.pickupCode ? <span>Pickup {order.pickupCode}</span> : null}
             {order.customerName || order.guestName ? <span>{order.customerName ?? order.guestName}</span> : null}
+            <span>Placed {when(order.createdAt)}</span>
+            {order.channel ? <span>Via {order.channel}</span> : null}
           </section>
 
           {blocked ? <p className="alert alert-info">{blocked}</p> : null}
@@ -251,7 +255,11 @@ export function EditOrderModal({ open, order, onClose, onSaved, onStale }: Props
               {lines.map((line) => (
                 <li key={line.key} className="rounded-xl border border-line bg-surface p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
+                    {imageOf.get(line.menuItemId) ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- menu images come from the media service at any size
+                      <img src={imageOf.get(line.menuItemId)} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" />
+                    ) : null}
+                    <div className="min-w-0 flex-1">
                       <p className="font-medium text-ink">
                         {line.name}
                         {!line.itemId ? <span className="ml-2 rounded bg-brand/10 px-1.5 py-0.5 text-xs text-brand">new</span> : null}
@@ -344,6 +352,23 @@ export function EditOrderModal({ open, order, onClose, onSaved, onStale }: Props
                 </div>
               </div>
             ) : null}
+          </section>
+
+          <section aria-label="Fulfilment" className="grid gap-1 rounded-xl border border-line p-3 text-sm">
+            <h3 className="font-semibold text-ink">Fulfilment</h3>
+            {order.type === "DINE_IN" ? <p>Dine-in{order.tableNumber ? ` · table ${order.tableNumber}` : ""}</p> : null}
+            {order.type === "PICKUP" ? (
+              <p>Pickup{order.pickupTime ? ` at ${when(order.pickupTime)}` : ""}{order.pickupCode ? ` · code ${order.pickupCode}` : ""}</p>
+            ) : null}
+            {order.type === "DELIVERY" ? (
+              <>
+                <p>Delivery{order.estimatedDeliveryTime ? ` · expected ${when(order.estimatedDeliveryTime)}` : ""}</p>
+                {order.deliveryAddress ? <p className="text-ink-soft">{order.deliveryAddress}</p> : null}
+              </>
+            ) : null}
+            {order.customerPhone || order.guestPhone ? <p className="text-ink-soft">Contact {order.customerPhone ?? order.guestPhone}</p> : null}
+            {order.notes ? <p className="text-ink-soft">Order note: {order.notes}</p> : null}
+            <p className="text-xs text-ink-soft">To change how the order is served, cancel it and place a new one.</p>
           </section>
 
           {!blocked ? (

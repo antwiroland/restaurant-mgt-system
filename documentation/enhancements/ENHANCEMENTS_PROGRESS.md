@@ -12,6 +12,7 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 | 5 | Deposits & cancellation fees (M3) | feature/ce-reservation-deposits | done | 89cdb93 backend (full suite 651 green) + UI commit |
 | 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | done | a8244f0 backend + a7fdb69 UI (full suite 653 green; merged f56d535) |
 | 7 | Order editing + modal (M7) | feature/ce-order-editing | done | 7ec3ccd backend + 9540768 UI (full suite 658 green; merged ceedcdd) |
+| 7b | Order edits reach the kitchen; modal per design | feature/ce-order-edit-kitchen | done | cff50fc backend + UI commit |
 | 8 | Regression pass + final deliverables (M9) | feature/customer-enhancements | done | [FINAL_REPORT.md](FINAL_REPORT.md) |
 
 ## Notes
@@ -92,3 +93,9 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 - Rules: pending, confirmed or preparing orders only; not voided, course (dining) or group orders, nor split bills. Existing lines keep the price they were sold at (quantity and notes can change; to change options, remove and re-add); new lines are priced at today's menu price with validated modifiers. Cashiers need a manager PIN (VOID or REFUND override) for orders being prepared, for taking items off once the order is past pending, and for any refund.
 - Money: re-priced with the same code as a new order (offers, promo code re-checked on the same redemption row, loyalty points, service charge, taxes, delivery fee). If the promo no longer applies the edit is refused with 409 until "remove promo" is chosen. Stock moves by the difference only (`InventoryService.adjustForEdit`, insufficient stock blocks). Overpayment is refunded through `PaymentService.refund` from the newest payments (never from a reservation deposit); underpayment becomes the balance due. Audit `ORDER_MODIFIED`; realtime order update.
 - Web: "Edit order" on the staff order page opens a wide modal (stacks on phones): order info, lines with quantity/notes/remove, menu search to add dishes with an option picker, reason, server-priced summary (new total, paid, refund, still to pay), remove-promo switch and manager PIN when needed; a stale copy offers a reload. The page lists past changes with before/after.
+
+### Step 7b — order edits reach the kitchen; modal completed to the design
+- Realtime event `ORDER_UPDATED` (topics `orders.status`, `orders.{id}`, table topic) instead of a fake status change; the KDS, dining board and customer screens reload on it.
+- `OrderChangeSummary` turns the before/after snapshots into kitchen wording ("Jollof 1→2 · +1 Juice · removed Kelewele · promo BIG5 removed"). It is on `GET /orders/{id}/modifications` (`summary`), on KDS cards (`editVersion`, `changedAt`, `changeSummary`, shown as an "Updated" banner even in compact view) and on kitchen tickets (ESC/POS and browser print: "** UPDATED ORDER **" + the change).
+- After an edit of a confirmed or preparing order, the order page offers "Send to kitchen printer" / "Print here".
+- Modal: dish images, Fulfilment section (type, table, pickup time and code, delivery address and ETA, contact, order note; read-only: changing how the order is served means cancel and re-order), placed time and channel; two columns from 1024 px, stacked below.
