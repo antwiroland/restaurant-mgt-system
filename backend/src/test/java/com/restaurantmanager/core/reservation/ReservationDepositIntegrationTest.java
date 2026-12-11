@@ -22,6 +22,8 @@ import com.restaurantmanager.core.user.UserEntity;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import com.restaurantmanager.core.payment.PaystackClient;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -42,6 +44,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Module 3: reservation deposits, cancellation and no-show fees. */
 class ReservationDepositIntegrationTest extends BaseIntegrationTest {
+    @SpyBean
+    private PaystackClient paystackClient;
     private static final long HOUR = 3600;
 
     @Autowired
@@ -143,6 +147,37 @@ class ReservationDepositIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.deposit.status").value("REFUNDED"))
                 .andExpect(jsonPath("$.deposit.refunded").value(50.00));
+        assertThat(paymentRefundRepository.findAll()).hasSize(1);
+    }
+
+    @Test
+    void providerRefusingTheRefund_stillCancels_andLeavesARefundDueForStaff() throws Exception {
+        policy(PaymentMode.REQUIRED, "50.00", FeeType.PERCENT_OF_DEPOSIT, "50", FeeType.NONE, "0");
+        JsonNode created = book("DP-9", Instant.now().plusSeconds(48 * HOUR), 2);
+        String code = created.get("manageCode").asText();
+        sendWebhook(webhook(payOnline(code), "evt-dp9"));
+        org.mockito.Mockito.doReturn(new PaystackClient.RefundResult(null, "failed", "Insufficient balance"))
+                .when(paystackClient).refund(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+
+        mockMvc.perform(post("/reservations/lookup/cancel").header("X-Forwarded-For", "10.9.0.9")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + code + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.deposit.refundDue").value(true))
+                .andExpect(jsonPath("$.deposit.refunded").value(0));
+        assertThat(paymentRefundRepository.findAll()).isEmpty();
+        UUID id = UUID.fromString(created.get("id").asText());
+
+        // Staff retry: while the provider still refuses, they see why.
+        UserEntity manager = createUser("Mgr9", "+233240000309", "m9@x.com", "secret123", Role.MANAGER);
+        mockMvc.perform(post("/reservations/" + id + "/deposit/refund").header("Authorization", "Bearer " + accessToken(manager)))
+                .andExpect(status().isBadGateway());
+
+        // Once the provider takes it, the money goes back.
+        org.mockito.Mockito.reset(paystackClient);
+        mockMvc.perform(post("/reservations/" + id + "/deposit/refund").header("Authorization", "Bearer " + accessToken(manager)))
+                .andExpect(status().isOk());
+        assertThat(reservationRepository.findById(id).orElseThrow().getDepositStatus()).isEqualTo(DepositStatus.REFUNDED);
         assertThat(paymentRefundRepository.findAll()).hasSize(1);
     }
 

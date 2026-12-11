@@ -77,11 +77,13 @@ New or changed (roles in brackets; "public" endpoints are rate limited in the `c
 |---|---|---|
 | `app.rate-limit.code-lookup-requests` / `RATE_LIMIT_CODE_LOOKUP_REQUESTS` | 20 | Requests per window per IP for code lookups and tracking. |
 | `app.rate-limit.code-lookup-window-seconds` / `RATE_LIMIT_CODE_LOOKUP_WINDOW_SECONDS` | 60 | Window for the above. |
+| `app.codes.secret` / `CODES_SECRET` | (JWT secret) | Key for reservation and tracking codes and tracking tokens. Set it to the current JWT secret before rotating the JWT secret. |
+| `app.codes.previous-secrets` / `CODES_PREVIOUS_SECRETS` | — | Comma-separated earlier codes secrets: codes made with them still work and are re-stored under the current secret when used. |
 | `app.public-web-url` | `http://localhost:3000` | Links in reservation messages. |
 | `app.venue-name`, `app.timezone` | Restaurant, Africa/Accra | Wording and times in messages. |
 | Header `X-Client-Channel` | — | Sent by the web and mobile apps (and forwarded by the Next proxy) so orders and promo rules know the channel. |
 
-Deposit and fee policy is data, not configuration: admin → Reservation deposits (default row plus optional per-branch rows; mode starts at NONE). Code hashing and sealing keys are derived from the JWT secret.
+Deposit and fee policy is data, not configuration: admin → Reservation deposits (default row plus optional per-branch rows; mode starts at NONE). Code hashing and sealing keys are derived from `app.codes.secret` (the JWT secret when unset).
 
 ## 6. Test results (2026-12-10)
 
@@ -97,7 +99,7 @@ Known items that were already present before this work: 11 web lint errors of th
 
 ## 7. Limitations and follow-ups
 
-- **Reservations**: a provider refund failure makes the cancellation fail (retry needed); fees above the deposit are recorded as owed, not collected; a deposit is applied to one bill only. Rotating the JWT secret invalidates existing reservation and tracking codes.
+- **Reservations**: fees above the deposit are recorded as owed, not collected; a deposit is applied to one bill only. If the payment provider refuses a deposit refund, the cancellation (or no-show, or bill) still goes through and the money shows as "refund due" for staff to retry; it is not retried automatically.
 - **Tracking**: orders placed before V56 have no tracking code.
 - **Promotions**: menu offers (automatic deals) are unchanged and separate from promo codes.
 - **Carts**: table (QR) carts are tied to the visit and are not synced; carts store lines only, prices are always re-quoted.

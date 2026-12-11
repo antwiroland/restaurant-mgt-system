@@ -597,7 +597,7 @@ public class PaymentService {
      * Refunds a successful payment (fully or partially) through the payment provider and records the refund.
      * Loyalty points awarded for the order are clawed back proportionally.
      */
-    @Transactional
+    @Transactional(noRollbackFor = ProviderRefundException.class)
     public RefundOutcome refund(UUID paymentId, BigDecimal requestedAmount, String reason, UUID requestedBy, UUID approvedBy) {
         PaymentEntity payment = paymentRepository.findById(paymentId)
                 .orElseThrow(() -> new ApiException(404, "Payment not found"));
@@ -623,11 +623,22 @@ public class PaymentService {
         UUID refundShiftId = payment.getMethod() == PaymentMethod.CASH && requestedBy != null
                 ? cashDrawer.shiftForCash(requestedBy)
                 : null;
-        PaystackClient.RefundResult result = payment.getMethod() == PaymentMethod.CASH
-                ? new PaystackClient.RefundResult(null, "processed", "Cash refund recorded")
-                : paystackClient.refund(payment.getPaystackReference(), amount, payment.getCurrency());
+        // Nothing is written before this point, so a provider failure leaves no trace (see ProviderRefundException).
+        PaystackClient.RefundResult result;
+        try {
+            result = payment.getMethod() == PaymentMethod.CASH
+                    ? new PaystackClient.RefundResult(null, "processed", "Cash refund recorded")
+                    : paystackClient.refund(payment.getPaystackReference(), amount, payment.getCurrency());
+        } catch (ProviderRefundException ex) {
+            throw ex;
+        } catch (ApiException ex) {
+            if (ex.getStatus() >= 500) {
+                throw new ProviderRefundException(ex.getMessage());
+            }
+            throw ex;
+        }
         if (result.failed()) {
-            throw new ApiException(502, "Payment provider rejected refund: " + result.message());
+            throw new ProviderRefundException("Payment provider rejected refund: " + result.message());
         }
 
         PaymentRefundEntity refund = new PaymentRefundEntity();

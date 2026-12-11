@@ -42,6 +42,7 @@ import java.util.UUID;
  */
 @Service
 public class ReservationDepositService implements ReservationDepositPayments {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ReservationDepositService.class);
     private final ReservationPaymentSettingsRepository settingsRepository;
     private final ReservationLedgerRepository ledgerRepository;
     private final DepositApplicationRepository applicationRepository;
@@ -254,7 +255,7 @@ public class ReservationDepositService implements ReservationDepositPayments {
         if (held.signum() <= 0) {
             throw new ApiException(409, "Nothing is left to refund");
         }
-        BigDecimal refunded = refundHeld(reservation, held, actorId, "Remaining deposit refunded by staff");
+        BigDecimal refunded = refundHeld(reservation, held, actorId, "Remaining deposit refunded by staff", false);
         updateStatus(reservation);
         audit(actorId, reservation, "refunded", refunded);
         return refunded;
@@ -435,6 +436,16 @@ public class ReservationDepositService implements ReservationDepositPayments {
      * only be handed back by a staff member (it comes out of their drawer), so without one it stays held: refund due.
      */
     private BigDecimal refundHeld(ReservationEntity reservation, BigDecimal amount, UUID actorId, String reason) {
+        return refundHeld(reservation, amount, actorId, reason, true);
+    }
+
+    /**
+     * {@code keepOnProviderFailure}: when the provider does not take a refund, leave that money held (the booking
+     * shows "refund due" and staff can retry) instead of failing the cancellation, no-show or payment it is part of.
+     * A staff member pressing "refund" passes false and sees the provider's error.
+     */
+    private BigDecimal refundHeld(ReservationEntity reservation, BigDecimal amount, UUID actorId, String reason,
+                                  boolean keepOnProviderFailure) {
         BigDecimal left = amount;
         for (PaymentEntity payment : paymentRepository.findByReservationIdOrderByCreatedAtDesc(reservation.getId())) {
             if (left.signum() <= 0) {
@@ -447,7 +458,17 @@ public class ReservationDepositService implements ReservationDepositPayments {
                 continue;
             }
             BigDecimal take = left.min(payment.refundableAmount());
-            paymentService.refund(payment.getId(), take, reason, actorId, actorId);
+            try {
+                paymentService.refund(payment.getId(), take, reason, actorId, actorId);
+            } catch (com.restaurantmanager.core.payment.ProviderRefundException ex) {
+                if (!keepOnProviderFailure) {
+                    throw ex;
+                }
+                log.warn("Deposit refund of {} for reservation {} not taken by the provider; left as refund due: {}",
+                        take, reservation.getReference(), ex.getMessage());
+                audit(actorId, reservation, "refund failed at the payment provider (left as refund due)", take);
+                continue;
+            }
             ledgerRepository.save(new ReservationLedgerEntity(reservation.getId(), EntryType.DEPOSIT_REFUNDED, take, payment.getId(),
                     null, reason, actorId));
             left = left.subtract(take);

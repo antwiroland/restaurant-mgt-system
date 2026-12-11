@@ -13,6 +13,7 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 | 6 | Cart persistence + POS drafts (M6) | feature/ce-cart-drafts | done | a8244f0 backend + a7fdb69 UI (full suite 653 green; merged f56d535) |
 | 7 | Order editing + modal (M7) | feature/ce-order-editing | done | 7ec3ccd backend + 9540768 UI (full suite 658 green; merged ceedcdd) |
 | 7b | Order edits reach the kitchen; modal per design | feature/ce-order-edit-kitchen | done | cff50fc backend + UI commit |
+| 7c | Hardening: codes secret rotation, provider refund failures | feature/ce-hardening | done | 481d434 + refund commit |
 | 8 | Regression pass + final deliverables (M9) | feature/customer-enhancements | done | [FINAL_REPORT.md](FINAL_REPORT.md) |
 
 ## Notes
@@ -99,3 +100,7 @@ Read `ENHANCEMENTS_ASSESSMENT.md` first (design + decisions). Integration branch
 - `OrderChangeSummary` turns the before/after snapshots into kitchen wording ("Jollof 1→2 · +1 Juice · removed Kelewele · promo BIG5 removed"). It is on `GET /orders/{id}/modifications` (`summary`), on KDS cards (`editVersion`, `changedAt`, `changeSummary`, shown as an "Updated" banner even in compact view) and on kitchen tickets (ESC/POS and browser print: "** UPDATED ORDER **" + the change).
 - After an edit of a confirmed or preparing order, the order page offers "Send to kitchen printer" / "Print here".
 - Modal: dish images, Fulfilment section (type, table, pickup time and code, delivery address and ETA, contact, order note; read-only: changing how the order is served means cancel and re-order), placed time and channel; two columns from 1024 px, stacked below.
+
+### Step 7c — hardening
+- Codes secret: `app.codes.secret` (`CODES_SECRET`, defaults to the JWT secret, so nothing changes for existing data) and `app.codes.previous-secrets` (`CODES_PREVIOUS_SECRETS`). `SecureCodes` hashes and encrypts with the current secret and accepts previous ones for lookups, decryption and tracking tokens; a reservation or order found under an old secret is re-stored under the current one when the request writes (e.g. cancel). To rotate the JWT secret safely, first set `CODES_SECRET` to its current value.
+- Provider refund failures: `PaymentService.refund` throws `ProviderRefundException` (502, declared no-rollback, raised before anything is written) when the provider rejects or cannot be reached. Deposit settlement (cancel, no-show, money arriving for a closed booking, deposit larger than the bill) catches it, leaves that money held and audits "refund failed" — the booking shows "refund due". Staff "refund" (`POST /reservations/{id}/deposit/refund`) still returns the provider's error so they can retry later.
