@@ -28,11 +28,15 @@ public class KdsService {
     private final OrderItemModifierRepository orderItemModifierRepository;
     private final com.restaurantmanager.core.dining.DiningOrderCourseRepository diningCourses;
 
+    private final com.restaurantmanager.core.order.edit.OrderEditService orderEdits;
+
     public KdsService(OrderRepository orderRepository,
                       OrderItemRepository orderItemRepository,
                       OrderItemModifierRepository orderItemModifierRepository,
-                      com.restaurantmanager.core.dining.DiningOrderCourseRepository diningCourses) {
+                      com.restaurantmanager.core.dining.DiningOrderCourseRepository diningCourses,
+                      com.restaurantmanager.core.order.edit.OrderEditService orderEdits) {
         this.diningCourses = diningCourses;
+        this.orderEdits = orderEdits;
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.orderItemModifierRepository = orderItemModifierRepository;
@@ -90,10 +94,12 @@ public class KdsService {
             }
         }
 
+        Map<UUID, com.restaurantmanager.core.order.edit.OrderEditService.LatestChange> changes = orderEdits.latestChanges(
+                orders.stream().filter(order -> order.getEditVersion() > 0).map(OrderEntity::getId).toList());
         for (OrderStatus status : List.of(OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING, OrderStatus.READY)) {
             List<KdsOrderCard> cards = orders.stream()
                     .filter(order -> order.getStatus() == status)
-                    .map(order -> toCard(order, itemsByOrderId, modifiersByItemId, courses))
+                    .map(order -> toCard(order, itemsByOrderId, modifiersByItemId, courses, changes.get(order.getId())))
                     .toList();
             columns.put(status, cards);
         }
@@ -135,7 +141,8 @@ public class KdsService {
     private KdsOrderCard toCard(OrderEntity order,
                                 Map<UUID, List<OrderItemEntity>> itemsByOrderId,
                                 Map<UUID, List<String>> modifiersByItemId,
-                                Map<UUID, com.restaurantmanager.core.dining.DiningOrderCourseEntity> courses) {
+                                Map<UUID, com.restaurantmanager.core.dining.DiningOrderCourseEntity> courses,
+                                com.restaurantmanager.core.order.edit.OrderEditService.LatestChange change) {
         com.restaurantmanager.core.dining.DiningOrderCourseEntity course =
                 order.getDiningOrderCourseId() == null ? null : courses.get(order.getDiningOrderCourseId());
         List<KdsOrderItem> items = itemsByOrderId.getOrDefault(order.getId(), List.of()).stream()
@@ -159,7 +166,10 @@ public class KdsService {
                 order.getDiningOrderId(),
                 order.getDiningOrderCourseId(),
                 course == null ? null : course.getReleasedByName(),
-                order.getReleasedAt()
+                order.getReleasedAt(),
+                order.getEditVersion(),
+                change == null ? null : change.at(),
+                change == null ? null : change.summary()
         );
     }
 }
