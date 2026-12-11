@@ -57,4 +57,24 @@ class SecureCodesTest {
     void groupFormatsForReading() {
         assertThat(SecureCodes.group("ABCDEFGHJK", 5)).isEqualTo("ABCDE-FGHJK");
     }
+
+    @org.junit.jupiter.api.Test
+    void codesStoredUnderAPreviousSecretStillWorkAfterRotation() {
+        SecureCodes before = new SecureCodes("old-secret");
+        String code = "ABCDE12345";
+        String storedHash = before.hash(code);
+        String sealed = before.encrypt(code);
+        String token = before.hash("track-access:payload");
+
+        SecureCodes after = new SecureCodes("new-secret", java.util.List.of("old-secret"));
+        org.assertj.core.api.Assertions.assertThat(after.hash(code)).isNotEqualTo(storedHash);
+        org.assertj.core.api.Assertions.assertThat(after.candidateHashes(code)).containsExactly(after.hash(code), storedHash);
+        org.assertj.core.api.Assertions.assertThat(after.decrypt(sealed)).contains(code);
+        org.assertj.core.api.Assertions.assertThat(after.verify("track-access:payload", token)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(after.verify("track-access:payload", "nope")).isFalse();
+
+        SecureCodes unrelated = new SecureCodes("new-secret");
+        org.assertj.core.api.Assertions.assertThat(unrelated.decrypt(sealed)).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(unrelated.verify("track-access:payload", token)).isFalse();
+    }
 }

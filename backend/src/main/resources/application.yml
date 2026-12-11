@@ -66,6 +66,11 @@ management:
       endpoint: ${ZIPKIN_ENDPOINT:http://localhost:9411/api/v2/spans}
 
 app:
+  codes:
+    # Key for reservation and tracking codes. Empty: the JWT secret (set this to the current JWT secret before
+    # rotating the JWT secret). To rotate it, move the old value into previous-secrets (comma-separated).
+    secret: ${CODES_SECRET:}
+    previous-secrets: ${CODES_PREVIOUS_SECRETS:}
   public-web-url: ${PUBLIC_WEB_URL:http://localhost:3000}
   venue-name: ${VENUE_NAME:Restaurant}
   timezone: ${APP_TIMEZONE:Africa/Accra}

@@ -16,7 +16,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
@@ -121,9 +120,20 @@ public class OrderTrackingService {
     // ---------------------------------------------------------------------------------------------------------
 
     private OrderEntity requireByCode(String raw) {
-        return SecureCodes.canonical(raw, CODE_PREFIX, CODE_LENGTH)
-                .flatMap(code -> orderRepository.findByTrackingCodeHash(secureCodes.hash(code)))
-                .orElseThrow(() -> new ApiException(404, NOT_FOUND));
+        String code = SecureCodes.canonical(raw, CODE_PREFIX, CODE_LENGTH).orElseThrow(() -> new ApiException(404, NOT_FOUND));
+        for (String hash : secureCodes.candidateHashes(code)) {
+            Optional<OrderEntity> found = orderRepository.findByTrackingCodeHash(hash);
+            if (found.isPresent()) {
+                OrderEntity order = found.get();
+                if (!hash.equals(secureCodes.hash(code))) {
+                    // Stored under a previous secret: re-store under the current one (kept when the transaction writes).
+                    order.setTrackingCodeHash(secureCodes.hash(code));
+                    order.setTrackingCodeSealed(secureCodes.encrypt(code));
+                }
+                return order;
+            }
+        }
+        throw new ApiException(404, NOT_FOUND);
     }
 
     private boolean tokenGrantsAccess(String token, OrderEntity order) {
@@ -136,9 +146,7 @@ public class OrderTrackingService {
         }
         try {
             String payload = new String(Base64.getUrlDecoder().decode(token.substring(0, dot)), StandardCharsets.UTF_8);
-            String expected = secureCodes.hash("track-access:" + payload);
-            if (!MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
-                    token.substring(dot + 1).getBytes(StandardCharsets.UTF_8))) {
+            if (!secureCodes.verify("track-access:" + payload, token.substring(dot + 1))) {
                 return false;
             }
             String[] parts = payload.split(":");
