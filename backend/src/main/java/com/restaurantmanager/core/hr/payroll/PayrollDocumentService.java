@@ -95,7 +95,7 @@ public class PayrollDocumentService {
 
     public record PayoutDetails(UUID employeeId, String employeeName, PaymentMethod method, String bankName, String bankBranch,
                                 String bankAccountName, String bankAccountNumber, String momoNetwork, String momoNumber,
-                                boolean masked, boolean complete, Instant updatedAt) {}
+                                boolean masked, boolean complete, Instant updatedAt, String bankCode) {}
 
     public record PayoutRequest(PaymentMethod method,
                                 @Size(max = 120) String bankName,
@@ -103,7 +103,9 @@ public class PayrollDocumentService {
                                 @Size(max = 160) String bankAccountName,
                                 @Pattern(regexp = "^[0-9A-Za-z -]{0,40}$", message = "Account number may only contain letters, digits, spaces and dashes") String bankAccountNumber,
                                 @Size(max = 30) String momoNetwork,
-                                @Pattern(regexp = "^\\+?[0-9 ()-]{0,20}$", message = "Enter a valid Mobile Money number") String momoNumber) {}
+                                @Pattern(regexp = "^\\+?[0-9 ()-]{0,20}$", message = "Enter a valid Mobile Money number") String momoNumber,
+                                /** The provider bank code, chosen from the provider list (needed for bank transfers). */
+                                @Pattern(regexp = "^[0-9A-Za-z_-]{0,20}$", message = "Choose the bank from the list") String bankCode) {}
 
     @Transactional(readOnly = true)
     public PayoutDetails payout(UserPrincipal principal, UUID employeeId) {
@@ -176,6 +178,7 @@ public class PayrollDocumentService {
         e.setBankBranch(bank ? trim(r.bankBranch()) : null);
         e.setBankAccountName(bank ? trim(r.bankAccountName()) : null);
         e.setBankAccountNumber(bank ? trim(r.bankAccountNumber()) : null);
+        e.setBankCode(bank ? trim(r.bankCode()) : null);
         e.setMomoNetwork(momo ? trim(r.momoNetwork()) : null);
         e.setMomoNumber(momo ? digits(r.momoNumber()) : null);
         e.setPayoutUpdatedAt(Instant.now());
@@ -308,7 +311,7 @@ public class PayrollDocumentService {
     private PayoutDetails view(EmployeeEntity e, boolean mask) {
         return new PayoutDetails(e.getId(), e.fullName(), e.getPayoutMethod(), e.getBankName(), e.getBankBranch(), e.getBankAccountName(),
                 mask ? mask(e.getBankAccountNumber()) : e.getBankAccountNumber(), e.getMomoNetwork(),
-                mask ? mask(e.getMomoNumber()) : e.getMomoNumber(), mask, problem(e) == null, e.getPayoutUpdatedAt());
+                mask ? mask(e.getMomoNumber()) : e.getMomoNumber(), mask, problem(e) == null, e.getPayoutUpdatedAt(), e.getBankCode());
     }
 
     static String mask(String value) {

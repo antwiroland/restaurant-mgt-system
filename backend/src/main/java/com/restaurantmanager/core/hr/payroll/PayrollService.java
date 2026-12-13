@@ -99,6 +99,14 @@ public class PayrollService {
     private final RecurringInstallmentRepository installmentRepository;
     private final com.restaurantmanager.core.hr.leave.LeaveService leaveService;
 
+    /** Payslips in a payout batch are paid (or not) by the provider, never marked by hand. */
+    private org.springframework.beans.factory.ObjectProvider<com.restaurantmanager.core.hr.payroll.disbursement.DisbursementService> disbursements;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDisbursements(org.springframework.beans.factory.ObjectProvider<com.restaurantmanager.core.hr.payroll.disbursement.DisbursementService> disbursements) {
+        this.disbursements = disbursements;
+    }
+
     public PayrollService(PayrollRunRepository runRepository, PayslipRepository payslipRepository, PayslipLineRepository lineRepository,
                           PayrollAdjustmentRepository adjustmentRepository, PayrollRuleService ruleService, EmployeeRepository employeeRepository,
                           EmployeeService employeeService, ContractRepository contractRepository, TimesheetRepository timesheetRepository,
@@ -549,10 +557,15 @@ public class PayrollService {
         if (chosen != null && !slips.stream().map(PayslipEntity::getId).collect(Collectors.toSet()).containsAll(chosen)) {
             throw new ApiException(400, "Some payslips are not part of this run");
         }
+        Set<UUID> inPayout = disbursements == null || disbursements.getIfAvailable() == null ? Set.of()
+                : disbursements.getObject().lockedPayslips(slips.stream().filter(p -> p.getPaidAt() == null).map(PayslipEntity::getId).toList());
+        if (chosen != null && chosen.stream().anyMatch(inPayout::contains)) {
+            throw new ApiException(409, "Some of these payslips are in a payout batch. Cancel the batch, or take the failed payment out of it, first.");
+        }
         Instant now = Instant.now();
         int marked = 0;
         for (PayslipEntity p : slips) {
-            if (p.getPaidAt() == null && (chosen == null || chosen.contains(p.getId()))) {
+            if (p.getPaidAt() == null && !inPayout.contains(p.getId()) && (chosen == null || chosen.contains(p.getId()))) {
                 p.setPaymentMethod(r.method());
                 p.setPaymentReference(blank(r.reference()));
                 p.setPaidAt(now);

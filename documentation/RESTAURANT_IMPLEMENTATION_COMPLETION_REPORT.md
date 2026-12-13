@@ -31,7 +31,7 @@ Phase order follows the brief. Phase 1 (bootstrap) first because it is self-cont
 - [x] Performance → training recommendations → assignments, with traceability (§3.5)
 
 ### Phase 3: HR operational
-- [ ] Payroll disbursement through a provider (§4): provider interface, statuses, idempotency, callbacks, status checks, retries, reconciliation, failed-transfer report
+- [x] Payroll disbursement through a provider (§4): provider interface, statuses, idempotency, callbacks, status checks, retries, reconciliation, failed-transfer report (awaiting provider credentials for live transfers)
 - [ ] Offline POS clocking (§5): persistent local queue, event ids, sync, idempotent endpoint, conflict flagging for HR, status UI
 
 ### Phase 4: Reservations and money
@@ -233,6 +233,130 @@ screen; staff use the web self-service page.
 
 ---
 
+## 4. Payroll disbursement through a payout provider (§4) — **Done / Awaiting provider credentials**
+
+The workflow is complete and tested against a mocked provider. No real transfer has been made: sending needs a
+Paystack secret key with Transfers enabled (`PAYROLL_DISBURSEMENT_PROVIDER=paystack`, `PAYSTACK_SECRET_KEY=sk_…`).
+Until then the provider is "none", and batches can be prepared and approved but sending answers 503 with the reason.
+
+**Existing implementation discovered.** Payroll runs went FINALIZED → PAID by recording a manual payment per payslip
+(method and reference), and offered bank/Mobile Money CSV files for bulk upload. Payout details were stored as
+plain text. Paystack was already integrated for customer payments (`PaystackClient`, signed webhook at
+`POST /payments/webhook`, HMAC-SHA512).
+
+**Design.**
+- **Batch** (one finalized run, optionally chosen payslips): DRAFT → PENDING_APPROVAL → APPROVED → PROCESSING →
+  SUCCESSFUL / FAILED, or CANCELLED before sending. Number `PB-yyyyMM-NNNN`. Left out, each with the reason:
+  already paid, nothing to pay, in another open batch, cash, missing or invalid details, or a bank not chosen from
+  the provider's list.
+- **Payment** (one per payslip): QUEUED → PROCESSING → SUCCESSFUL / FAILED / REVERSED, or CANCELLED. Each one
+  snapshots the destination: the account number is encrypted, the label is masked, and a keyed fingerprint is kept.
+  The reference `prl-<payment id>-<attempt>` is the provider's idempotency key. A unique partial index stops a payslip
+  being in two live payments.
+- **Explicit authorisation.**
+  - The approver must have `hr.payroll.approve`.
+  - The approver must not be the person who prepared or submitted the batch, and must not be paid in it.
+  - The approver must re-type the exact total.
+  - Destinations are re-checked at approval and again just before each transfer. A change after approval stops that
+    payment (FAILED, "Payout details changed after approval"), so nothing goes to an account nobody approved.
+  - Sending needs `hr.payroll.pay` and an approved batch.
+- **Never paid on submission.**
+  - Before calling the provider, the payment is committed as PROCESSING with "outcome unknown".
+  - A payslip is marked paid only when the provider reports success, either in the transfer response, a verify call,
+    or a signed `transfer.success` webhook.
+  - When every payslip in the run is paid, the run becomes PAID.
+  - `transfer.failed` and `transfer.reversed` un-pay the payslip, and the run goes back to FINALIZED.
+- **Unknown outcomes.**
+  - A timeout, a 5xx, a 429, or a duplicate-reference answer leaves the payment PROCESSING and unconfirmed.
+  - Retry always verifies with the provider first:
+    - success or pending: nothing is resent;
+    - not found: resent with the same reference, so the provider deduplicates it;
+    - failed: a new attempt with a new reference;
+    - provider unreachable: 503, nothing is resent.
+  - A scheduled reconciliation (every 5 minutes) verifies payments PROCESSING for more than 5 minutes. It never
+    resends.
+- **Webhooks.** Transfer events arrive on the existing signed endpoint (`TransferEventHandler`) and are deduplicated
+  by provider event id. An event for an earlier attempt's reference is recorded. If an earlier attempt succeeded
+  while a later one exists, a possible double payment is logged and audited.
+- **Manual payment.** Recording a payment by hand is refused for a payslip in an open batch. A failed or reversed
+  payment can be taken out (with a reason) so the person can be paid another way.
+- **Failed-transfer report.** The batch page lists each payment's status, failure reason, attempts and full event
+  history (recipient, send, verify, callback, manual). The batch list shows payments that are awaiting confirmation.
+
+**Security.**
+- **Encryption at rest.** Payout numbers are encrypted with AES-256-GCM in `hr_employees.bank_account_number` and
+  `momo_number`, and in `hr_payout_items.account_number` (format `enc:v1:<key id>:…`).
+- **Key source.** The key comes from `DATA_ENCRYPTION_KEY` (base64, 32 bytes), or from a key file generated once
+  with owner-only permissions (`DATA_ENCRYPTION_KEY_FILE`; a Docker volume in compose). `DATA_ENCRYPTION_PREVIOUS_KEYS`
+  allows key rotation.
+- **Migration of existing data.** On startup, values stored in plain text before this change, or written with a
+  previous key, are re-encrypted.
+- **Startup checks.** The app refuses to start, before the web server opens, if stored values were written with a
+  key that is not configured. When it refuses this way, it deletes any key it generated during that start.
+- **Secrets and logs.**
+  - No secret is in source control.
+  - Provider logs carry only the path (with the reference masked), the status code and the provider's message.
+  - The audit trail records no amounts and no account numbers.
+
+**Database.** `V64__payroll_disbursement.sql`: widens the payout number columns and adds `bank_code`. Creates
+`hr_payout_batches`, `hr_payout_items` (unique reference; one live payment per payslip) and `hr_payout_events`
+(unique provider event id).
+
+**API** (`/hr/payroll/payouts`).
+- `GET /provider`, `GET /banks`, `GET ?runId=`, `POST /`, `GET /{id}`, `DELETE /{id}/items/{itemId}`
+- `POST /{id}/submit|approve|reject|cancel|send`
+- `POST /items/{itemId}/check|retry|cancel`
+
+**Web.**
+- Payroll page: a "Payouts" tab listing all batches.
+- Run drawer: "Pay through the payout provider" lets you prepare a batch and shows who was left out and why.
+- `/hr/payroll/payouts/[id]`:
+  - submit, approve (with the typed total), send back, cancel and send, each with a confirmation;
+  - per payment: check, retry, take out and history;
+  - banners when no provider is configured and for unconfirmed payments.
+- Payout details: when a provider is configured, the bank is chosen from the provider's bank list, which sets the
+  bank code.
+- Shared `Modal` fix: an inline `onClose` no longer steals focus on every re-render.
+
+**Notifications.** A push to the employee when their salary is confirmed sent.
+
+**Audit.** `HR_PAYOUT_BATCH_CHANGED` (create, remove, submit, approve, reject, cancel, send) and
+`HR_PAYOUT_PAYMENT_CHANGED` (each status change, retry, take out, possible double payment).
+
+**Tests.**
+- **Backend `HrPayrollDisbursementIntegrationTest` (4).**
+  - Approval rules, sending, callbacks, duplicate events, the run moving to PAID, manual payment blocked, and
+    encryption checked in the database.
+  - Unknown outcome: verified before any resend, no resend when the provider can't be reached, and a resend with the
+    same reference when the transfer was never received.
+  - Definite failure: retried with a new reference; reversal un-pays the payslip; a payment taken out.
+  - A detail change after approval stops payment; an unconfigured provider answers 503; a second batch is refused;
+    permissions.
+- **Unit tests:** `DataEncryptorTest` (6) and `PaystackPayoutProviderTest` (4: pesewas, error mapping, verify
+  statuses, networks).
+- **Regression:** payroll (9) and payment/webhook (56) tests pass.
+- **Web:** `payouts.test.tsx` (8); the full web suite passes (189).
+- **PostgreSQL copy:**
+  - V64 applied and the schema validated.
+  - 21 plain-text payout numbers were encrypted on first start and read back correctly.
+  - A batch was built from a finalized run (5 Mobile Money payments; bank accounts left out because no provider bank
+    is chosen).
+  - Self-approval answered 403.
+  - Startup without the key was refused before the server opened, and no key file was left.
+  - With the key restored, startup succeeded.
+
+**Remaining limitations.**
+- Only Paystack is implemented (as a `PayoutProvider` bean, so others can be added).
+- No transfer OTP handling: Paystack OTP must be disabled for API transfers. Payments needing OTP stay PROCESSING
+  with the provider's message.
+- Bank accounts saved before this change need their bank chosen from the provider's list once a provider is
+  configured.
+- There is no live end-to-end test until credentials exist.
+- The bank and Mobile Money CSV payment files remain as the manual alternative.
+
+---
+
 ## Session log
 
 - 2026-12-13: branches created; Phase 1 bootstrap implemented and tested; HR Performance implemented and tested. HR Training (with §3.5 review recommendations) implemented and tested; Phase 2 complete.
+- 2026-12-13: Phase 3 §4 payroll disbursement implemented and tested (provider workflow, encryption at rest); live transfers await Paystack credentials.

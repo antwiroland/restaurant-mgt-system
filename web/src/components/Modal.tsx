@@ -24,6 +24,10 @@ function focusableElements(container: HTMLElement): HTMLElement[] {
 
 export function Modal({ open, title, onClose, children, footer, size = "default" }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  // Latest onClose without re-running the open effect: callers often pass an inline function, and re-running would
+  // move focus back to the first control on every re-render (e.g. while typing in the dialog).
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -37,7 +41,7 @@ export function Modal({ open, title, onClose, children, footer, size = "default"
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab" || !panelRef.current) return;
@@ -65,7 +69,7 @@ export function Modal({ open, title, onClose, children, footer, size = "default"
       if (previouslyFocused && document.contains(previouslyFocused)) previouslyFocused.focus();
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open || typeof document === "undefined") return null;
 

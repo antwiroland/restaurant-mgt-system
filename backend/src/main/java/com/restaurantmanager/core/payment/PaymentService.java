@@ -74,6 +74,14 @@ public class PaymentService {
         this.depositPayments = depositPayments;
     }
 
+    /** Handlers for webhook events that are not customer payments (payroll payouts: {@code transfer.*}). */
+    private java.util.List<TransferEventHandler> transferHandlers = java.util.List.of();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTransferHandlers(java.util.List<TransferEventHandler> transferHandlers) {
+        this.transferHandlers = transferHandlers;
+    }
+
     public PaymentService(PaymentRepository paymentRepository,
                           PaymentWebhookEventRepository paymentWebhookEventRepository,
                           OrderRepository orderRepository,
@@ -440,6 +448,13 @@ public class PaymentService {
         }
 
         JsonNode root = parseJson(payload);
+        String webhookEvent = root.path("event").asText("");
+        for (TransferEventHandler handler : transferHandlers) {
+            if (handler.handles(webhookEvent)) {
+                handler.onTransferEvent(root);
+                return;
+            }
+        }
         String providerStatus = root.path("data").path("status").asText("");
         String reference = root.path("data").path("reference").asText("");
         if (reference.isBlank()) {
