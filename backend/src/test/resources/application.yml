@@ -1,4 +1,7 @@
 app:
+  security:
+    # Generated on first test run (target/ is not committed).
+    data-key-file: target/test-secrets/data-encryption.key
   rate-limit:
     enabled: false
   shifts:

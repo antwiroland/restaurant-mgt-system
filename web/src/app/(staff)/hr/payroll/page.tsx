@@ -9,13 +9,14 @@ import { useStaffSession } from "@/components/SessionProvider";
 import { useHrAccess } from "@/features/hr/HrAccessContext";
 import { HrGuard, Field, errorMessage, formatDate } from "@/features/hr/ui";
 import { PayrollRulesPanel } from "@/features/hr/payroll/PayrollRulesPanel";
+import { PayoutBatchesPanel } from "@/features/hr/payroll/payouts/PayoutBatchesPanel";
 import { PayrollRunDrawer } from "@/features/hr/payroll/PayrollRunDrawer";
 import { money, runTone } from "@/features/hr/payroll/payrollUtils";
 import { isoDate } from "@/features/workforce/time";
 import { getBranches, type BranchRecord } from "@/lib/apiClient";
 import { createPayrollRun, getPayrollRuns, type PayrollRunSummary } from "@/lib/hrApi";
 
-type Tab = "runs" | "rules";
+type Tab = "runs" | "payouts" | "rules";
 
 export default function PayrollPage() {
   return (
@@ -80,6 +81,9 @@ function Payroll() {
       />
       <div className="segmented max-w-full overflow-x-auto" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "runs"} onClick={() => setTab("runs")}>Payroll runs</button>
+        {can("hr.payroll.pay", "hr.payroll.approve", "hr.payroll.view") ? (
+          <button type="button" role="tab" aria-selected={tab === "payouts"} onClick={() => setTab("payouts")}>Payouts</button>
+        ) : null}
         <button type="button" role="tab" aria-selected={tab === "rules"} onClick={() => setTab("rules")}>Deductions &amp; contributions</button>
       </div>
       {error ? <ErrorState message={error} onRetry={load} /> : null}
@@ -109,6 +113,7 @@ function Payroll() {
           )}
         </section>
       ) : null}
+      {tab === "payouts" ? <PayoutBatchesPanel /> : null}
       {tab === "rules" ? <PayrollRulesPanel branchId={branchId || undefined} /> : null}
 
       {creating ? (

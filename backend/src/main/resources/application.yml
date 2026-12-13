@@ -74,6 +74,13 @@ app:
   public-web-url: ${PUBLIC_WEB_URL:http://localhost:3000}
   venue-name: ${VENUE_NAME:Restaurant}
   timezone: ${APP_TIMEZONE:Africa/Accra}
+  security:
+    # Key for encrypting sensitive data at rest (payout account and Mobile Money numbers): base64 of 32 random bytes,
+    # e.g. "openssl rand -base64 32". Empty: read from data-key-file, which is generated once if missing. Back it up:
+    # encrypted values cannot be read without it. To rotate, set the new key and list the old one in previous-data-keys.
+    data-key: ${DATA_ENCRYPTION_KEY:}
+    previous-data-keys: ${DATA_ENCRYPTION_PREVIOUS_KEYS:}
+    data-key-file: ${DATA_ENCRYPTION_KEY_FILE:./secrets/data-encryption.key}
   setup:
     # One-time token for the first-administrator setup page (/setup). Empty: a random token is generated at startup
     # and written to the log while no administrator exists. Set it to allow recovery when every admin is gone.
@@ -258,3 +265,12 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
     display-request-duration: true
+
+payroll:
+  disbursement:
+    # none (default): batches can be prepared and approved, but nothing is sent. paystack: Paystack Transfers using
+    # PAYSTACK_SECRET_KEY (disable transfer OTP on the Paystack account; point its webhook at /payments/webhook).
+    provider: ${PAYROLL_DISBURSEMENT_PROVIDER:none}
+    # Payments in flight are re-checked with the provider when unconfirmed for this long (never resent automatically).
+    reconcile-after-minutes: ${PAYROLL_PAYOUT_RECONCILE_AFTER_MINUTES:5}
+    reconcile-delay-ms: ${PAYROLL_PAYOUT_RECONCILE_DELAY_MS:300000}

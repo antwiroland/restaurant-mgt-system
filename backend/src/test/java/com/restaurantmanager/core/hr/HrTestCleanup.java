@@ -55,6 +55,9 @@ public class HrTestCleanup {
         entityManager.createQuery("update TimesheetEntity t set t.payrollRunId = null").executeUpdate();
         entityManager.createQuery("delete from com.restaurantmanager.core.hr.payroll.RecurringInstallmentEntity").executeUpdate();
         entityManager.createQuery("delete from com.restaurantmanager.core.hr.payroll.RecurringDeductionEntity").executeUpdate();
+        entityManager.createQuery("delete from com.restaurantmanager.core.hr.payroll.disbursement.PayoutEventEntity").executeUpdate();
+        entityManager.createQuery("delete from com.restaurantmanager.core.hr.payroll.disbursement.PayoutItemEntity").executeUpdate();
+        entityManager.createQuery("delete from com.restaurantmanager.core.hr.payroll.disbursement.PayoutBatchEntity").executeUpdate();
         entityManager.createQuery("delete from PayslipLineEntity").executeUpdate();
         entityManager.createQuery("delete from PayslipEntity").executeUpdate();
         entityManager.createQuery("delete from PayrollAdjustmentEntity").executeUpdate();
