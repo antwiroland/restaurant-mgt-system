@@ -74,7 +74,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if ("/auth/login".equals(path) || "/auth/register".equals(path) || "/auth/refresh".equals(path)
                 || "/auth/otp/request".equals(path) || "/auth/otp/verify".equals(path) || "/auth/otp/login".equals(path) || "/auth/otp/checkout".equals(path)
                 || "/auth/password/forgot".equals(path) || "/auth/password/reset".equals(path)
-                || "/auth/email/verify".equals(path)) {
+                || "/auth/email/verify".equals(path) || "/setup/admin".equals(path)) {
             return new LimitSpec("auth", rateLimitProps.getAuthRequests(), rateLimitProps.getAuthWindowSeconds() * 1000L);
         }
         // Secret-code endpoints: tight per-IP budget so codes cannot be guessed by volume.

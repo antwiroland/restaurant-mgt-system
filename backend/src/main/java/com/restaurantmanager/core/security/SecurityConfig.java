@@ -57,6 +57,9 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.FORWARD).permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/auth/register", "/auth/login", "/auth/refresh", "/actuator/health").permitAll()
+                        // First-administrator setup: open only while no active admin exists, and needs the setup token
+                        .requestMatchers(HttpMethod.GET, "/setup/status").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/setup/admin").permitAll()
                         .requestMatchers("/auth/otp/request", "/auth/otp/verify", "/auth/otp/login", "/auth/otp/checkout").permitAll()
                         .requestMatchers("/auth/password/forgot", "/auth/password/reset", "/auth/email/verify").permitAll()
                         .requestMatchers("/actuator/prometheus", "/actuator/info").permitAll()

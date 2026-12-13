@@ -74,6 +74,10 @@ app:
   public-web-url: ${PUBLIC_WEB_URL:http://localhost:3000}
   venue-name: ${VENUE_NAME:Restaurant}
   timezone: ${APP_TIMEZONE:Africa/Accra}
+  setup:
+    # One-time token for the first-administrator setup page (/setup). Empty: a random token is generated at startup
+    # and written to the log while no administrator exists. Set it to allow recovery when every admin is gone.
+    token: ${SETUP_TOKEN:}
   push:
     # "expo" sends through the Expo push service (Expo Go and EAS builds); "log" only writes messages to the log.
     provider: ${PUSH_PROVIDER:log}

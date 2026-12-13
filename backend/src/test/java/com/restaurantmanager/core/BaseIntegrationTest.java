@@ -191,9 +191,12 @@ public abstract class BaseIntegrationTest {
     protected com.restaurantmanager.core.dining.DiningOrderRepository diningOrderRepository;
     @Autowired
     protected com.restaurantmanager.core.dining.DiningCourseRepository diningCourseRepository;
+    @Autowired
+    protected com.restaurantmanager.core.setup.SystemSetupRepository systemSetupRepository;
 
     @BeforeEach
     void cleanupDb() {
+        systemSetupRepository.deleteAll();
         storeTestCleanup.clean();
         hrTestCleanup.clean();
         serviceRequestRepository.deleteAll();

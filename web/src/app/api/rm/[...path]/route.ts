@@ -20,6 +20,11 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
   if (clientChannel) {
     headers.set("x-client-channel", clientChannel);
   }
+  // First-administrator setup (POST /setup/admin) proves itself with the one-time setup token.
+  const setupToken = request.headers.get("x-setup-token");
+  if (setupToken) {
+    headers.set("x-setup-token", setupToken);
+  }
 
   const init: RequestInit = {
     method: request.method,
