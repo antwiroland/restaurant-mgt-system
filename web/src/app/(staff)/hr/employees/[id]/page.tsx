@@ -2,6 +2,7 @@
 
 import { LoansPanel } from "@/features/hr/payroll/LoansPanel";
 import { PayoutPanel } from "@/features/hr/payroll/PayoutPanel";
+import { PerformanceHistoryPanel } from "@/features/hr/performance/PerformanceHistoryPanel";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -45,7 +46,7 @@ import {
   type Position,
 } from "@/lib/hrApi";
 
-type Tab = "overview" | "branches" | "contracts" | "documents" | "leave" | "payout" | "history";
+type Tab = "overview" | "branches" | "contracts" | "documents" | "leave" | "payout" | "performance" | "history";
 
 export default function EmployeeProfilePage() {
   return (
@@ -162,6 +163,7 @@ function EmployeeProfile() {
     { key: "documents", label: "Documents", show: employee.manageable && can("hr.document.view") },
     { key: "leave", label: "Leave", show: can("hr.leave.approve", "hr.leave.manage") },
     { key: "payout", label: "Payout", show: can("hr.payroll.view", "hr.payroll.process", "hr.payroll.pay", "hr.payroll.approve", "hr.payroll.finalize") },
+    { key: "performance", label: "Performance", show: can("hr.performance.manage") },
     { key: "history", label: "History", show: employee.manageable },
   ];
 
@@ -235,6 +237,7 @@ function EmployeeProfile() {
           </div>
         ) : null}
         {tab === "leave" ? <EmployeeLeavePanel employeeId={id} employeeName={s.fullName} manageable={employee.manageable} /> : null}
+        {tab === "performance" ? <PerformanceHistoryPanel employeeId={id} /> : null}
         {tab === "history" ? <History entries={audit} /> : null}
         {tab === "branches" ? <BranchesPanel employee={employee} onEmployeeChanged={(updated) => { setEmployee(updated); setNotice("Transfer recorded."); }} /> : null}
       </div>
