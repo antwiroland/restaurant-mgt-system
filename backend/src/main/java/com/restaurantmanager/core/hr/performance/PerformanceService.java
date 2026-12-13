@@ -65,6 +65,7 @@ public class PerformanceService {
     private final HrAccessService accessService;
     private final HrAuditService audit;
     private final PushNotificationService push;
+    private final com.restaurantmanager.core.hr.training.TrainingService training;
     private final ZoneId zone;
 
     public PerformanceService(ReviewTemplateRepository templateRepository, ReviewCriterionRepository criterionRepository,
@@ -73,6 +74,7 @@ public class PerformanceService {
                               EmployeeRepository employeeRepository, DepartmentRepository departmentRepository,
                               BranchRepository branchRepository, UserRepository userRepository, HrAccessService accessService,
                               HrAuditService audit, PushNotificationService push,
+                              @org.springframework.context.annotation.Lazy com.restaurantmanager.core.hr.training.TrainingService training,
                               @Value("${app.timezone:Africa/Accra}") String timeZone) {
         this.templateRepository = templateRepository;
         this.criterionRepository = criterionRepository;
@@ -87,6 +89,7 @@ public class PerformanceService {
         this.accessService = accessService;
         this.audit = audit;
         this.push = push;
+        this.training = training;
         this.zone = ZoneId.of(timeZone);
     }
 
@@ -483,6 +486,8 @@ public class PerformanceService {
         review.setFinalizedBy(access.userId());
         review.setFinalizedAt(Instant.now());
         reviewRepository.save(review);
+        // Training recommendations written by evaluators become open recommendations for HR (Training > Recommendations).
+        training.captureFromReview(id, access.userId());
         audit.log(access.userId(), AuditAction.HR_PERFORMANCE_REVIEW_FINALIZED, "Review", id,
                 Map.of("score", overall.toPlainString(), "rating", review.getRatingLabel()));
         return reviewDetail(review, false);
