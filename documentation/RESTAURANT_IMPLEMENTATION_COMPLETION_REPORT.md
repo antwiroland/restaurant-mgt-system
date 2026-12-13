@@ -26,7 +26,7 @@ Phase order follows the brief. Phase 1 (bootstrap) first because it is self-cont
 - [x] First-administrator bootstrap (§7): detection, setup page, one-time token, concurrency lock, strong password, audit, auto-close, recovery
 
 ### Phase 2: HR completion
-- [ ] HR Performance management (§2): cycles, templates, criteria and weights, evaluations (manager/self/supervisor/peer), weighted score, release, history, dashboard, export, permissions
+- [x] HR Performance management (§2): cycles, templates, criteria and weights, evaluations (manager/self/supervisor/peer), weighted score, release, history, dashboard, export, permissions
 - [ ] HR Training and development (§3): courses, enrolment and requests, approval, attendance, completion, assessment, certificates, history, dashboard, export
 - [ ] Performance → training recommendations → assignments, with traceability (§3.5)
 
@@ -110,6 +110,63 @@ after it, setup reports COMPLETE).
 
 ---
 
+## 2. HR Performance management (§2) — **Done**
+
+**Existing implementation discovered.** Only the permission `hr.performance.manage` existed (HR and ADMIN by default;
+grantable). Employees already carry `reportingManager`, department and primary branch; `PushNotificationService.notifyUsers`
+and `HrAuditService` are reused.
+
+**Design.**
+- **Template**: rating scale (e.g. 1–5) and weighted criteria. Once a cycle uses it, scale and criteria are frozen
+  (rename/archive only), so past scores keep their meaning.
+- **Cycle**: one template, a review period, self-assessment and review deadlines, options for self-assessment and
+  peer reviews. DRAFT → OPEN (evaluators notified) → CLOSED.
+- **Participants**: by employee, department or branch (active/on-leave only, branches the user can see). Each review
+  stores the employee's branch and department at that time (branch isolation and reporting).
+- **Evaluations**: MANAGER (the reporting manager, added automatically when they have a login), SELF (when enabled and
+  the employee has a login), SUPERVISOR and PEER (peer only when the cycle allows) added by HR. Each holds a rating per
+  criterion, strengths, areas to improve, goals achieved, challenges, training recommendations and comments. Drafts,
+  then submit (all criteria required). Optimistic version check against concurrent edits.
+- **Scores**: evaluation score = Σ(rating × weight) / Σ(weight). Overall = mean of submitted manager and supervisor
+  scores (self and peer inform HR but cannot raise the score). Labels by position on the scale: Outstanding ≥ 87.5 %,
+  Exceeds ≥ 70 %, Meets ≥ 45 %, Needs improvement ≥ 25 %, else Unsatisfactory.
+- **Review status**: PENDING → IN_PROGRESS → SUBMITTED (all evaluations in) → REVIEWED (HR finalised: score, label,
+  recommendations, development objectives, private HR notes) → COMPLETED (released; the employee is notified).
+- **Employee view**: only released reviews, only submitted evaluations, peers shown as "A colleague", HR notes hidden.
+- **Dashboard**: counts by status, outstanding and overdue evaluations, average score, by department, by branch, trend
+  across cycles. CSV export per cycle (formula-injection safe).
+
+**Permissions.** `hr.performance.manage`: templates, cycles, participants, evaluators, finalise, release, history,
+dashboard, export, limited to visible branches (a review outside them answers 404). Evaluators: only their own
+evaluations, only while the cycle is open. Employees: their self-assessment and released reviews.
+
+**Database.** `V62__hr_performance.sql`: `hr_review_templates`, `hr_review_criteria`, `hr_review_cycles`, `hr_reviews`
+(unique cycle + employee), `hr_review_evaluations` (unique review + evaluator + kind), `hr_review_ratings`.
+
+**API** (`/hr/performance`). `GET/POST /templates`, `PUT /templates/{id}`; `GET/POST /cycles`, `GET/PUT /cycles/{id}`,
+`POST /cycles/{id}/participants|open|close`, `GET /cycles/{id}/export`; `GET/DELETE /reviews/{id}`,
+`POST /reviews/{id}/evaluators|finalize|release`; `GET/PUT/DELETE /evaluations/{id}`; `GET /my-evaluations`, `GET /my-reviews`;
+`GET /employees/{id}/history`; `GET /dashboard?cycleId&branchId`; `GET /evaluator-candidates`.
+
+**Web.** `/hr/performance` (Overview, Review cycles, Templates); `/hr/performance/cycles/[id]` (participants by
+employee/department/branch, open/close with confirmation, CSV, review drawer with evaluators, finalise, release with
+confirmation); `/hr/my-reviews` and `/hr/my-reviews/evaluations/[id]` (rating form with live weighted score, draft,
+confirmed submit); Performance tab on the employee page. Navigation: "Performance" (permission), "My Reviews" (linked
+employees).
+
+**Audit.** `HR_PERFORMANCE_CHANGED` (templates, cycles, participants, evaluators, export),
+`HR_PERFORMANCE_EVALUATION_SUBMITTED`, `HR_PERFORMANCE_REVIEW_FINALIZED`, `HR_PERFORMANCE_REVIEW_RELEASED`.
+
+**Tests.** Backend `HrPerformanceIntegrationTest` (4: full cycle with weighted scores, self excluded from the overall,
+release visibility, history, dashboard, CSV, audit; finalising needs a manager/supervisor evaluation; permissions and
+branch isolation, peer/self rules; template frozen once used) and `PerformanceScoringTest` (5). Web
+`performance.test.tsx` (8) and updated navigation tests. V62 applied on the PostgreSQL copy and the flow
+smoke-tested there with the seeded staff (14 reviews from one branch, open, dashboard, export).
+
+**Remaining limitations.** Turning review training recommendations into training assignments is §3.5 (next step).
+
+---
+
 ## Session log
 
-- 2026-12-13: branches created; Phase 1 bootstrap implemented and tested.
+- 2026-12-13: branches created; Phase 1 bootstrap implemented and tested; HR Performance implemented and tested.

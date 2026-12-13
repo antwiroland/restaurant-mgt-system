@@ -99,5 +99,9 @@ public enum AuditAction {
     /** Items of a placed order were changed (see order_modifications for before/after). */
     ORDER_MODIFIED,
     /** The first administrator was created by the one-time setup (or a recovery setup). */
-    SYSTEM_SETUP_COMPLETED
+    SYSTEM_SETUP_COMPLETED,
+    HR_PERFORMANCE_CHANGED,
+    HR_PERFORMANCE_EVALUATION_SUBMITTED,
+    HR_PERFORMANCE_REVIEW_FINALIZED,
+    HR_PERFORMANCE_REVIEW_RELEASED
 }
