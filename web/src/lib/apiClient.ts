@@ -3401,3 +3401,24 @@ export async function editOrderItems(session: StaffSession, orderId: string, pay
 export async function getOrderModifications(session: StaffSession, orderId: string): Promise<OrderModificationRecord[]> {
   return apiRequest<OrderModificationRecord[]>(`/orders/${orderId}/modifications`, { token: session.accessToken });
 }
+
+// ---- First-administrator setup ----
+
+export type SetupStatus = { setupRequired: boolean; mode: "INITIAL" | "RECOVERY" | "COMPLETE"; tokenConfigured: boolean };
+
+export type SetupPayload = {
+  admin: { name: string; phone: string; email?: string; password: string };
+  restaurant?: { name: string; address?: string; phone?: string; email?: string; currency?: string };
+  branch?: { code: string; name: string };
+};
+
+export type SetupResult = { userId: string; name: string; phone: string; mode: "INITIAL" | "RECOVERY"; branchId: string | null };
+
+export async function getSetupStatus(): Promise<SetupStatus> {
+  return apiRequest<SetupStatus>("/setup/status");
+}
+
+/** Creates the first administrator. `token` is the one-time setup token (server log, or the configured SETUP_TOKEN). */
+export async function completeSetup(token: string, payload: SetupPayload): Promise<SetupResult> {
+  return apiRequest<SetupResult>("/setup/admin", { method: "POST", body: payload, headers: { "X-Setup-Token": token } });
+}

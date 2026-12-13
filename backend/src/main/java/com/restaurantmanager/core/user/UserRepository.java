@@ -34,6 +34,8 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
         return findByPhoneAnyFormat(raw).isPresent();
     }
 
+    boolean existsByRoleAndActiveTrue(com.restaurantmanager.core.common.Role role);
+
     java.util.List<UserEntity> findByRoleAndActiveTrueOrderByNameAsc(com.restaurantmanager.core.common.Role role);
 
     java.util.List<UserEntity> findByRoleInAndActiveTrueOrderByNameAsc(java.util.Collection<com.restaurantmanager.core.common.Role> roles);

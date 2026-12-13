@@ -97,5 +97,7 @@ public enum AuditAction {
     PROMO_CODE_CHANGED,
     RESERVATION_DEPOSIT_CHANGED,
     /** Items of a placed order were changed (see order_modifications for before/after). */
-    ORDER_MODIFIED
+    ORDER_MODIFIED,
+    /** The first administrator was created by the one-time setup (or a recovery setup). */
+    SYSTEM_SETUP_COMPLETED
 }
