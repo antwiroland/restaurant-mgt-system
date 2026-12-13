@@ -27,8 +27,8 @@ Phase order follows the brief. Phase 1 (bootstrap) first because it is self-cont
 
 ### Phase 2: HR completion
 - [x] HR Performance management (§2): cycles, templates, criteria and weights, evaluations (manager/self/supervisor/peer), weighted score, release, history, dashboard, export, permissions
-- [ ] HR Training and development (§3): courses, enrolment and requests, approval, attendance, completion, assessment, certificates, history, dashboard, export
-- [ ] Performance → training recommendations → assignments, with traceability (§3.5)
+- [x] HR Training and development (§3): courses, enrolment and requests, approval, attendance, completion, assessment, certificates, history, dashboard, export
+- [x] Performance → training recommendations → assignments, with traceability (§3.5)
 
 ### Phase 3: HR operational
 - [ ] Payroll disbursement through a provider (§4): provider interface, statuses, idempotency, callbacks, status checks, retries, reconciliation, failed-transfer report
@@ -163,10 +163,76 @@ branch isolation, peer/self rules; template frozen once used) and `PerformanceSc
 `performance.test.tsx` (8) and updated navigation tests. V62 applied on the PostgreSQL copy and the flow
 smoke-tested there with the seeded staff (14 reviews from one branch, open, dashboard, export).
 
-**Remaining limitations.** Turning review training recommendations into training assignments is §3.5 (next step).
+**Remaining limitations.** None known. Review training recommendations flow into Training (§3.5, below).
+
+---
+
+## 3. HR Training and development (§3, §3.5) — **Done**
+
+**Existing implementation discovered.** The permission `hr.training.manage` and the document type
+`TRAINING_CERTIFICATE` already existed; nothing else. Certificates reuse `HrDocumentService` (private storage, file
+type checked by magic bytes, 5 MB limit, removed again if the transaction rolls back).
+
+**Design.**
+- **Course**: title, description, category, internal/external, provider, trainer, location, dates, duration (hours),
+  cost per participant, optional maximum, prerequisites (free text plus an optional required course), certificate
+  validity in months, and a branch (empty = organisation-wide, only for HR who see every branch).
+  PLANNED ⇄ OPEN → IN_PROGRESS → COMPLETED, or CANCELLED (pending requests rejected, places withdrawn, people notified).
+  A course cannot be completed while anyone still has a place without a result.
+- **Enrolment** (one per course and employee): REQUESTED → ENROLLED or REJECTED; ENROLLED → COMPLETED / FAILED /
+  INCOMPLETE, or WITHDRAWN. Source ASSIGNED (HR), REQUESTED (employee) or RECOMMENDED (from a review).
+  HR assigns by employee, department or branch (active and on-leave staff in visible branches). The maximum and the
+  required course are checked for every person; anyone skipped is listed with the reason, and HR can override the
+  prerequisite on purpose. The maximum cannot be lowered below places already taken.
+- **Attendance and results**: hours attended, result, result date (not in the future), assessment score, note.
+  Completion sets the certificate expiry from the course validity unless given. A certificate upload is stored as
+  the employee's `TRAINING_CERTIFICATE` document and linked to the enrolment.
+- **Employees**: see planned/open courses for their branch or the whole organisation with places left, request a
+  place with a reason, withdraw a request or a place until the course starts, and see their own record (hours,
+  results, certificates; cost hidden).
+- **Totals**: hours = hours attended, otherwise the course duration for completed courses. Spend = cost per
+  participant × people who took part (completed, failed or incomplete).
+- **Dashboard** (date range): employees trained, completion rate, spend, hours and hours per trained employee, pending
+  requests, open recommendations, by department and by branch, certificates expiring within 60 days or expired,
+  failed/incomplete. CSV export with one row per enrolment (formula-injection safe).
+- **§3.5 Performance → training.** When HR finalises a performance review, each submitted evaluation's training
+  recommendation becomes an OPEN recommendation (one per evaluation; safe to repeat). HR assigns it to a course,
+  creating a RECOMMENDED enrolment that keeps the recommendation id, so the chain review → recommendation → enrolment →
+  result is traceable. Otherwise HR dismisses it.
+
+**Permissions.** `hr.training.manage`, limited to visible branches (a course, enrolment or recommendation outside
+them answers 404; enrolling someone outside them answers 403). Self-service needs a linked employee record.
+
+**Database.** `V63__hr_training.sql`: `hr_training_courses`, `hr_training_recommendations` (unique evaluation),
+`hr_training_enrollments` (unique course + employee, optimistic version, certificate document link).
+
+**API** (`/hr/training`). `GET/POST /courses`, `GET/PUT /courses/{id}`, `POST /courses/{id}/status|enroll|request`;
+`POST /enrollments/{id}/decision|attendance|result|withdraw`, `POST /enrollments/{id}/certificate` (multipart);
+`GET /employees/{id}`; `GET/POST /recommendations`, `POST /recommendations/{id}/assign|dismiss`;
+`GET /dashboard`, `GET /export` (`from`, `to`, `branchId`); `GET /catalog`, `GET /me`.
+
+**Web.** `/hr/training` (Overview with CSV export, Courses, Review recommendations); `/hr/training/courses/[id]`
+(edit, assign by employee/department/branch, approve or reject requests, record attendance/result/certificate,
+download certificates, status changes with confirmation); `/hr/my-training` (record, withdraw, request a place);
+Training tab on the employee page. Navigation: "Training" (permission), "My Training" (linked employees).
+
+**Notifications.** Push to the employee on assignment, approval or rejection, completion and course cancellation.
+
+**Audit.** `HR_TRAINING_CHANGED` (courses, status, recommendations, export), `HR_TRAINING_ENROLLMENT_CHANGED`
+(assign, request, decision, withdraw), `HR_TRAINING_RESULT_RECORDED` (attendance, result, certificate).
+
+**Tests.** Backend `HrTrainingIntegrationTest` (4: capacity, attendance, result, certificate stored as an
+employee document, record totals, dashboard, CSV, audit; request, prerequisite override, withdraw and re-request,
+cancellation; permissions and branch isolation, maximum not below places taken; review recommendation → assignment
+with traceability). Web `training.test.tsx` (8) and updated navigation tests. V63 applied on the PostgreSQL copy
+(schema validated at startup); smoke test as the seeded admin: course with 5 places, one branch assigned (5 added,
+9 skipped as full), dashboard, recommendations, export, catalogue and own record all 200, cancellation 200.
+
+**Remaining limitations.** No training calendar view (courses are listed by date). The mobile app has no training
+screen; staff use the web self-service page.
 
 ---
 
 ## Session log
 
-- 2026-12-13: branches created; Phase 1 bootstrap implemented and tested; HR Performance implemented and tested.
+- 2026-12-13: branches created; Phase 1 bootstrap implemented and tested; HR Performance implemented and tested. HR Training (with §3.5 review recommendations) implemented and tested; Phase 2 complete.

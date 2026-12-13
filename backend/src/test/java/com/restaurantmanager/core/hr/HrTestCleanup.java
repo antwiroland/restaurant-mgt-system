@@ -34,6 +34,10 @@ public class HrTestCleanup {
     /** Keeps migration-seeded departments, positions and sequences (PostgreSQL/Flyway tests). */
     @Transactional
     public void cleanEmployees() {
+        entityManager.createQuery("delete from com.restaurantmanager.core.hr.training.TrainingEnrollmentEntity").executeUpdate();
+        entityManager.createQuery("delete from com.restaurantmanager.core.hr.training.TrainingRecommendationEntity").executeUpdate();
+        entityManager.createQuery("update com.restaurantmanager.core.hr.training.TrainingCourseEntity c set c.prerequisiteCourseId = null").executeUpdate();
+        entityManager.createQuery("delete from com.restaurantmanager.core.hr.training.TrainingCourseEntity").executeUpdate();
         entityManager.createQuery("delete from com.restaurantmanager.core.hr.performance.ReviewRatingEntity").executeUpdate();
         entityManager.createQuery("delete from com.restaurantmanager.core.hr.performance.ReviewEvaluationEntity").executeUpdate();
         entityManager.createQuery("delete from com.restaurantmanager.core.hr.performance.ReviewEntity").executeUpdate();
