@@ -26,7 +26,7 @@ import java.util.UUID;
 /** Staff screens for biometric attendance: devices, gateways, device user links, the review queue and health. */
 @RestController
 @RequestMapping("/hr/attendance-devices")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','HR')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','HR','CHEF')")
 public class AttendanceDeviceController {
     private final DeviceAdminService service;
 

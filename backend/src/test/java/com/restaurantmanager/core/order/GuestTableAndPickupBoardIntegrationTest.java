@@ -46,11 +46,13 @@ class GuestTableAndPickupBoardIntegrationTest extends BaseIntegrationTest {
 
     private MenuItemEntity jollof;
     private UserEntity cashier;
+    private UserEntity chef;
 
     @BeforeEach
     void setUpData() {
         jollof = menuItem("Jollof", "40.00");
         cashier = createUser("Cashier", "+233300000101", "cashier-guest@x.com", "secret123", Role.CASHIER);
+        chef = createUser("Chef", "+233300000191", null, "secret123", Role.CHEF);
     }
 
     @Test
@@ -181,7 +183,7 @@ class GuestTableAndPickupBoardIntegrationTest extends BaseIntegrationTest {
 
     private void setStatus(String orderId, String next) throws Exception {
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/orders/" + orderId + "/status")
-                        .header("Authorization", "Bearer " + accessToken(cashier))
+                        .header("Authorization", "Bearer " + accessToken(next.equals("PREPARING") || next.equals("READY") ? chef : cashier))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"" + next + "\"}"))
                 .andExpect(status().isOk());
     }
@@ -249,7 +251,7 @@ class GuestTableAndPickupBoardIntegrationTest extends BaseIntegrationTest {
     }
 
     private List<String> kdsOrderIds() throws Exception {
-        JsonNode columns = json(mockMvc.perform(get("/kds/board").header("Authorization", "Bearer " + accessToken(cashier)))
+        JsonNode columns = json(mockMvc.perform(get("/kds/board").header("Authorization", "Bearer " + accessToken(chef)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("columns");
         List<String> ids = new ArrayList<>();
         columns.forEach(column -> column.forEach(card -> ids.add(card.get("orderId").asText())));

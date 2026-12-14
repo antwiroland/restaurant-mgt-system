@@ -101,7 +101,7 @@ public class StoreAccessService {
         return switch (role) {
             case ADMIN -> EnumSet.allOf(StorePermission.class);
             case MANAGER -> EnumSet.copyOf(StorePermission.MANAGER_DEFAULTS);
-            case CASHIER, RIDER -> EnumSet.copyOf(StorePermission.STAFF_DEFAULTS);
+            case CASHIER, RIDER, CHEF -> EnumSet.copyOf(StorePermission.STAFF_DEFAULTS);
             default -> EnumSet.noneOf(StorePermission.class);
         };
     }

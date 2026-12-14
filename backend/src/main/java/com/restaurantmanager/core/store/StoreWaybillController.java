@@ -34,7 +34,7 @@ import java.util.UUID;
 /** Waybills: list, the printable document, the recipient's signature, print logging, PDF and reversal. */
 @RestController
 @RequestMapping("/store/waybills")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')")
 public class StoreWaybillController {
     private final StoreAccessService accessService;
     private final WaybillService waybills;

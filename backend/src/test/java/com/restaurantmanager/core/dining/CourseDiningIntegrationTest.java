@@ -69,6 +69,7 @@ class CourseDiningIntegrationTest extends BaseIntegrationTest {
     private String managerAuth;
     private String waiterAuth;
     private String cashierAuth;
+    private String chefAuth;
     private String otherBranchCashierAuth;
     private MenuItemEntity soup;
     private MenuItemEntity springRolls;
@@ -90,6 +91,7 @@ class CourseDiningIntegrationTest extends BaseIntegrationTest {
         managerAuth = staffAuth("Mensah Manager", "+233300009002", Role.MANAGER, osu);
         waiterAuth = staffAuth("Kofi Waiter", "+233300009003", Role.CASHIER, osu);
         cashierAuth = staffAuth("Esi Cashier", "+233300009004", Role.CASHIER, osu);
+        chefAuth = staffAuth("Ato Chef", "+233300009006", Role.CHEF, osu);
         otherBranchCashierAuth = staffAuth("Yaw Legon", "+233300009005", Role.CASHIER, legon);
 
         CategoryEntity starters = category("Starters", false, null);
@@ -517,11 +519,12 @@ class CourseDiningIntegrationTest extends BaseIntegrationTest {
     }
 
     private JsonNode kdsBoard(String station) throws Exception {
-        return json(perform(get("/kds/board" + (station == null ? "" : "?station=" + station)), cashierAuth).andExpect(status().isOk()));
+        return json(perform(get("/kds/board" + (station == null ? "" : "?station=" + station)), chefAuth).andExpect(status().isOk()));
     }
 
     private void setStatus(UUID orderId, String next) throws Exception {
-        perform(patch("/orders/" + orderId + "/status").content("{\"status\":\"" + next + "\"}"), cashierAuth).andExpect(status().isOk());
+        perform(patch("/orders/" + orderId + "/status").content("{\"status\":\"" + next + "\"}"),
+                next.equals("PREPARING") || next.equals("READY") ? chefAuth : cashierAuth).andExpect(status().isOk());
     }
 
     private void pay(OrderEntity order) throws Exception {

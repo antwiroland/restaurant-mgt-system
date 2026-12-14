@@ -1,6 +1,6 @@
 export type TokenPair = { accessToken: string; refreshToken: string; expiresAtEpochMs: number };
 
-export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "CUSTOMER" | "RIDER" | "HR";
+export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "CUSTOMER" | "RIDER" | "HR" | "CHEF";
 
 export type StaffUser = {
   id: string;

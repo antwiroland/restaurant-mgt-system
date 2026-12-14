@@ -58,7 +58,7 @@ import java.util.UUID;
 @Service
 public class EmployeeService {
     static final String SEQUENCE = "EMPLOYEE";
-    private static final Set<Role> STAFF_ROLES = EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER, Role.HR);
+    private static final Set<Role> STAFF_ROLES = EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER, Role.HR, Role.CHEF);
     private static final int MAX_PAGE_SIZE = 100;
 
     private final EmployeeRepository employeeRepository;
@@ -486,7 +486,7 @@ public class EmployeeService {
     }
 
     /** Roles HR may give from the employee page; manager, HR and admin logins are given by an admin only. */
-    private static final Set<Role> HR_GRANTABLE_ROLES = EnumSet.of(Role.CASHIER, Role.RIDER);
+    private static final Set<Role> HR_GRANTABLE_ROLES = EnumSet.of(Role.CASHIER, Role.RIDER, Role.CHEF);
 
     /**
      * Creates the employee's login (their phone and email, their home branch) and links it, so a new hire does not

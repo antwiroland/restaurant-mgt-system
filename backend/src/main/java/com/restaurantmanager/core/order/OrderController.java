@@ -144,7 +144,7 @@ public class OrderController {
 
     /** Kitchen: mark one item ready / not ready (the order follows automatically). */
     @PatchMapping("/{id}/items/{itemId}/ready")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CHEF')")
     public OrderResponse setItemReady(@PathVariable UUID id,
                                       @PathVariable UUID itemId,
                                       @RequestBody ItemReadyRequest request,
@@ -155,7 +155,7 @@ public class OrderController {
     public record ItemReadyRequest(Boolean ready) {}
 
     @PatchMapping("/{id}/status")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CHEF')")
     public OrderResponse updateStatus(@PathVariable UUID id,
                                       @Valid @RequestBody OrderStatusUpdateRequest request,
                                       @AuthenticationPrincipal UserPrincipal principal) {

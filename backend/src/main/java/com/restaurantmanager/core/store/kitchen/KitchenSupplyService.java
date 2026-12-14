@@ -1,5 +1,7 @@
 package com.restaurantmanager.core.store.kitchen;
 
+import com.restaurantmanager.core.common.ApiException;
+
 import com.restaurantmanager.core.common.AuditAction;
 import com.restaurantmanager.core.inventory.InventoryService;
 import com.restaurantmanager.core.inventory.InventoryService.SupplyLine;
@@ -35,11 +37,40 @@ public class KitchenSupplyService {
     private final InventoryService inventory;
     private final StoreItemRepository itemRepository;
     private final StoreAuditService audit;
+    private final com.restaurantmanager.core.kitchen.KitchenAccessService kitchenAccess;
 
-    public KitchenSupplyService(InventoryService inventory, StoreItemRepository itemRepository, StoreAuditService audit) {
+    public KitchenSupplyService(InventoryService inventory, StoreItemRepository itemRepository, StoreAuditService audit,
+                                com.restaurantmanager.core.kitchen.KitchenAccessService kitchenAccess) {
         this.inventory = inventory;
         this.itemRepository = itemRepository;
         this.audit = audit;
+        this.kitchenAccess = kitchenAccess;
+    }
+
+    /** Whether signing this waybill adds to kitchen stock (a consumable store item linked to a kitchen ingredient). */
+    @Transactional(readOnly = true)
+    public boolean suppliesKitchen(WaybillEntity waybill) {
+        List<UUID> consumables = waybill.getItems().stream()
+                .filter(l -> l.getClassification() == IssueClassification.NON_RETURNABLE)
+                .map(WaybillItemEntity::getItemId).toList();
+        return !consumables.isEmpty()
+                && itemRepository.findAllById(consumables).stream().anyMatch(i -> i.getIngredientId() != null);
+    }
+
+    /**
+     * Kitchen supplies are received by kitchen staff (kitchen.items.receive: chefs and managers by role). Checked when
+     * the storekeeper names the recipient and again when the recipient signs, so the kitchen's stock is always
+     * received by someone answerable for it.
+     */
+    @Transactional(readOnly = true)
+    public void assertKitchenReceiver(WaybillEntity waybill, UUID recipientUserId, String recipientName) {
+        if (recipientUserId == null || !suppliesKitchen(waybill)) {
+            return;
+        }
+        if (!kitchenAccess.permissionsOf(recipientUserId).contains(com.restaurantmanager.core.kitchen.KitchenPermission.RECEIVE_ITEMS)) {
+            throw new ApiException(403, "These are kitchen supplies, so they must be received by kitchen staff (a chef or manager). "
+                    + recipientName + " cannot receive items for the kitchen");
+        }
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

@@ -27,7 +27,7 @@ import java.util.UUID;
 /** Settings in the admin dashboard. Each section checks its own view/manage access (SettingsAccessService). */
 @RestController
 @RequestMapping("/settings")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','HR')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','HR','CHEF')")
 public class SettingsController {
     private static final Logger log = LoggerFactory.getLogger(SettingsController.class);
 

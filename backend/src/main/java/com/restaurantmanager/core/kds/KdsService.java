@@ -126,7 +126,7 @@ public class KdsService {
         if (principal.role() == Role.ADMIN) {
             return requestedBranchId;
         }
-        if (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER) {
+        if (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER || principal.role() == Role.CHEF) {
             if (principal.branchId() == null) {
                 return requestedBranchId;
             }

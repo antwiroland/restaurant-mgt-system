@@ -73,7 +73,8 @@ public abstract class StoreIntegrationTestSupport extends BaseIntegrationTest {
         manager = staff("Mavis Manager", Role.MANAGER, branchA);
         keeper = staff("Kofi Keeper", Role.CASHIER, branchA);
         grant(keeper, StorePermission.presets().get("Storekeeper").toArray(StorePermission[]::new));
-        requester = staff("Rita Requester", Role.CASHIER, branchA);
+        // the requester works in the kitchen department, as a chef: kitchen supplies are received by kitchen staff
+        requester = staff("Rita Requester", Role.CHEF, branchA);
         requester.setPinHash(passwordEncoder.encode(PIN));
         requester = userRepository.save(requester);
         keeperB = staff("Ben Keeper", Role.CASHIER, branchB);

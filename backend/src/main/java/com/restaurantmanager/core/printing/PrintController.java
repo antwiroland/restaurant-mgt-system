@@ -70,7 +70,7 @@ public class PrintController {
     }
 
     @PostMapping("/orders/{orderId}/print/kitchen")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CHEF')")
     public PrintService.PrintResult printKitchen(@PathVariable UUID orderId, @RequestBody(required = false) PrintRequest request,
                                                  @AuthenticationPrincipal UserPrincipal principal) {
         return printService.printKitchenTicket(orderId, request == null ? null : request.printerId(), principal);

@@ -15,6 +15,7 @@ import { routeByRole } from "@/features/auth/auth";
 import { useBrand } from "@/components/BrandProvider";
 import { HrAccessProvider } from "@/features/hr/HrAccessContext";
 import { StoreAccessProvider } from "@/features/store/StoreAccessContext";
+import { KitchenAccessProvider } from "@/features/kitchen/KitchenAccessContext";
 import { bottomNavForRole, canAccessPath, isActivePath, navItemForPath } from "@/lib/navigation";
 
 const COLLAPSE_KEY = "staff-nav-collapsed";
@@ -139,6 +140,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <HrAccessProvider>
     <StoreAccessProvider>
+    <KitchenAccessProvider>
     <div className={`min-h-dvh ${immersive ? "bg-night" : "bg-canvas"} text-ink`}>
       {/* Desktop sidebar */}
       <aside
@@ -189,12 +191,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="flex items-center gap-2">
-              {role !== "RIDER" && role !== "HR" && !pathname.startsWith("/pos") ? (
+              {role !== "RIDER" && role !== "HR" && role !== "CHEF" && !pathname.startsWith("/pos") ? (
                 <Link href="/pos" className="btn btn-primary btn-sm hidden sm:inline-flex">
                   <Icon name="plus" size={16} /> New order
                 </Link>
               ) : null}
-              {role === "ADMIN" || role === "MANAGER" || role === "CASHIER" ? <SoundToggle dark={immersive} /> : null}
+              {role === "ADMIN" || role === "MANAGER" || role === "CASHIER" || role === "CHEF" ? <SoundToggle dark={immersive} /> : null}
               {role === "ADMIN" || role === "MANAGER" || role === "CASHIER" ? <ServiceRequestsBell dark={immersive} /> : null}
               <AccountMenu name={session.user.name} role={role} onSignOut={signOut} dark={immersive} />
             </div>
@@ -265,6 +267,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
       ) : null}
     </div>
+    </KitchenAccessProvider>
     </StoreAccessProvider>
     </HrAccessProvider>
   );

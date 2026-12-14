@@ -60,7 +60,7 @@ import java.util.stream.Collectors;
  */
 @Service
 public class IssueService {
-    private static final Set<Role> STAFF = EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER);
+    private static final Set<Role> STAFF = EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER, Role.CHEF);
 
     private final RequisitionRepository requisitionRepository;
     private final RequisitionService requisitions;
@@ -229,6 +229,9 @@ public class IssueService {
             }
             waybill.addItem(wi);
         }
+        if (kitchenSupply != null) {
+            kitchenSupply.assertKitchenReceiver(waybill, recipient.getId(), recipient.getName());
+        }
         waybillRepository.saveAndFlush(waybill);
 
         for (WaybillItemEntity wi : waybill.getItems()) {
@@ -281,6 +284,13 @@ public class IssueService {
     }
 
     /** The person who will sign: by default the requester. Never the storekeeper issuing, so nobody signs for themselves. */
+    private com.restaurantmanager.core.store.kitchen.KitchenSupplyService kitchenSupply;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setKitchenSupply(com.restaurantmanager.core.store.kitchen.KitchenSupplyService kitchenSupply) {
+        this.kitchenSupply = kitchenSupply;
+    }
+
     private UserEntity recipient(StoreAccess access, RequisitionEntity r, UUID requested) {
         UUID id = requested == null ? r.getRequestedBy() : requested;
         if (access.isSelf(id)) {

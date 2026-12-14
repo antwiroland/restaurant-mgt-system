@@ -36,7 +36,7 @@ import java.util.UUID;
 /** Store configuration (settings, units, categories, store locations) and the pickers the other screens use. */
 @RestController
 @RequestMapping("/store")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')")
 public class StoreSetupController {
     private static final StorePermission[] ANY_STORE_ROLE = {StorePermission.VIEW, StorePermission.REQUISITION_CREATE,
             StorePermission.REQUISITION_APPROVE, StorePermission.REQUISITION_ENDORSE, StorePermission.ISSUE,

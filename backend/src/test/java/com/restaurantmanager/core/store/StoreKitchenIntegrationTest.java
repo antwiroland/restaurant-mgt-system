@@ -1,5 +1,9 @@
 package com.restaurantmanager.core.store;
 
+import com.restaurantmanager.core.user.UserEntity;
+
+import com.restaurantmanager.core.common.Role;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.restaurantmanager.core.security.UserPrincipal;
 import com.restaurantmanager.core.security.WebSocketTopicAuthorizer;
@@ -97,6 +101,16 @@ class StoreKitchenIntegrationTest extends StoreIntegrationTestSupport {
 
         postJson("/store/receipts", receipt("grn-r", "Rice Mills", riceItem, kg, 20, 12.0), keeper).andExpect(status().isOk());
         JsonNode req = approve(requisition(riceItem, 3));
+        // kitchen supplies are received by kitchen staff: a cashier cannot be named to receive them
+        UserEntity till = staff("Tina Till", Role.CASHIER, branchA);
+        Map<String, Object> toCashier = new LinkedHashMap<>();
+        toCashier.put("requestKey", "rice-to-cashier");
+        toCashier.put("recipientUserId", till.getId());
+        toCashier.put("lines", List.of(Map.of("lineId", req.get("lines").get(0).get("id").asText(), "quantity", 3)));
+        postJson("/store/requisitions/" + req.at("/summary/id").asText() + "/issue", toCashier, keeper)
+                .andExpect(status().isForbidden());
+        assertThat(kitchenStock(rice)).isEqualByComparingTo("0");
+
         JsonNode wb = json(issue(req, "rice-issue", keeper, 3).andExpect(status().isOk()));
         String wbId = wb.get("id").asText();
 

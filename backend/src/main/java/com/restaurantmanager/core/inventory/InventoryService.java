@@ -478,6 +478,25 @@ public class InventoryService {
                 .toList();
     }
 
+    /** Stock received into the kitchen in a period: restocks and supplies signed for on store waybills. */
+    @Transactional(readOnly = true)
+    public List<ReceiptView> receipts(Instant from, Instant to, Scope scope) {
+        Map<UUID, String> branchNames = branchNames();
+        List<StockMovementEntity> rows = movementRepository.findByReasonInAndCreatedAtBetweenOrderByCreatedAtDesc(
+                        java.util.EnumSet.of(StockMovementEntity.Reason.RESTOCK, StockMovementEntity.Reason.FROM_STORE), from, to)
+                .stream().filter(m -> scope.includes(m.getBranchId())).limit(500).toList();
+        Map<UUID, IngredientEntity> ingredients = ingredientRepository.findAllById(
+                        rows.stream().map(StockMovementEntity::getIngredientId).collect(java.util.stream.Collectors.toSet()))
+                .stream().collect(java.util.stream.Collectors.toMap(IngredientEntity::getId, i -> i));
+        return rows.stream().map(m -> {
+            IngredientEntity ingredient = ingredients.get(m.getIngredientId());
+            return new ReceiptView(MovementView.from(m, branchNames.get(m.getBranchId())), m.getIngredientId(),
+                    ingredient == null ? "Removed ingredient" : ingredient.getName(), ingredient == null ? null : ingredient.getUnit());
+        }).toList();
+    }
+
+    public record ReceiptView(MovementView movement, UUID ingredientId, String ingredientName, String unit) {}
+
     @Transactional(readOnly = true)
     public List<MovementView> movements(UUID ingredientId, Scope scope) {
         Map<UUID, String> branchNames = branchNames();

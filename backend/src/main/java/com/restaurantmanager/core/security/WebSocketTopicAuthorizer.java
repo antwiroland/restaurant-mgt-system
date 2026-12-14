@@ -48,15 +48,18 @@ public class WebSocketTopicAuthorizer {
     private final GroupOrderSessionRepository groupSessionRepository;
     private final GroupSessionParticipantRepository participantRepository;
     private final StoreAccessService storeAccessService;
+    private final com.restaurantmanager.core.kitchen.KitchenAccessService kitchenAccessService;
 
     public WebSocketTopicAuthorizer(OrderRepository orderRepository,
                                     GroupOrderSessionRepository groupSessionRepository,
                                     GroupSessionParticipantRepository participantRepository,
-                                    StoreAccessService storeAccessService) {
+                                    StoreAccessService storeAccessService,
+                                    com.restaurantmanager.core.kitchen.KitchenAccessService kitchenAccessService) {
         this.orderRepository = orderRepository;
         this.groupSessionRepository = groupSessionRepository;
         this.participantRepository = participantRepository;
         this.storeAccessService = storeAccessService;
+        this.kitchenAccessService = kitchenAccessService;
     }
 
     /** @param principal the signed-in user, or {@code null} for an anonymous connection */
@@ -75,8 +78,12 @@ public class WebSocketTopicAuthorizer {
         }
         Role role = principal.role();
         switch (destination) {
-            case "/topic/orders.new", "/topic/orders.status", "/topic/payments.status", "/topic/payments.failed",
-                 "/topic/service-requests" -> {
+            case "/topic/orders.new", "/topic/orders.status" -> {
+                // the kitchen display listens here too
+                return FLOOR_STAFF.contains(role) || (role == Role.CHEF
+                        && kitchenAccessService.access(principal).has(com.restaurantmanager.core.kitchen.KitchenPermission.VIEW_ORDERS));
+            }
+            case "/topic/payments.status", "/topic/payments.failed", "/topic/service-requests" -> {
                 return FLOOR_STAFF.contains(role);
             }
             case "/topic/dining.courses" -> {
@@ -85,7 +92,11 @@ public class WebSocketTopicAuthorizer {
             case "/topic/deliveries" -> {
                 return FLOOR_STAFF.contains(role) || role == Role.RIDER;
             }
-            case "/topic/inventory.alerts", "/topic/feedback.alerts" -> {
+            case "/topic/inventory.alerts" -> {
+                return MANAGERS.contains(role) || (role == Role.CHEF
+                        && kitchenAccessService.access(principal).has(com.restaurantmanager.core.kitchen.KitchenPermission.VIEW_STOCK));
+            }
+            case "/topic/feedback.alerts" -> {
                 return MANAGERS.contains(role);
             }
             case "/topic/store.alerts" -> {
@@ -127,6 +138,6 @@ public class WebSocketTopicAuthorizer {
 
     /** Managers and cashiers tied to one branch see only that branch's floor, as in the REST API. */
     private static boolean branchScoped(UserPrincipal principal) {
-        return (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER) && principal.branchId() != null;
+        return (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER || principal.role() == Role.CHEF) && principal.branchId() != null;
     }
 }
