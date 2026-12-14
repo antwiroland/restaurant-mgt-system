@@ -24,8 +24,6 @@ class NotificationGatewayTest {
 
     @Test
     void metaGateway_sendsTextMessageToCloudApi() {
-        NotificationProps props = new NotificationProps();
-        props.getWhatsapp().setPhoneNumberId("PNID");
         RestClient.Builder builder = RestClient.builder().baseUrl("https://graph.test");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         server.expect(requestTo("https://graph.test/v20.0/PNID/messages"))
@@ -35,16 +33,13 @@ class NotificationGatewayTest {
                 .andExpect(jsonPath("$.text.body").value("Order status: READY"))
                 .andRespond(withSuccess("{\"messages\":[{\"id\":\"wamid.1\"}]}", MediaType.APPLICATION_JSON));
 
-        MetaWhatsAppGatewayTestAccess.create(props, builder.build()).send("0244123456", "Order status: READY");
+        MetaWhatsAppGatewayTestAccess.create("PNID", null, builder.build()).send("0244123456", "Order status: READY");
 
         server.verify();
     }
 
     @Test
     void metaGateway_usesTemplateWhenConfigured() {
-        NotificationProps props = new NotificationProps();
-        props.getWhatsapp().setPhoneNumberId("PNID");
-        props.getWhatsapp().setTemplateName("order_update");
         RestClient.Builder builder = RestClient.builder().baseUrl("https://graph.test");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         server.expect(requestTo("https://graph.test/v20.0/PNID/messages"))
@@ -53,7 +48,7 @@ class NotificationGatewayTest {
                 .andExpect(jsonPath("$.template.components[0].parameters[0].text").value("hello"))
                 .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
-        MetaWhatsAppGatewayTestAccess.create(props, builder.build()).send("233244123456", "hello");
+        MetaWhatsAppGatewayTestAccess.create("PNID", "order_update", builder.build()).send("233244123456", "hello");
 
         server.verify();
     }

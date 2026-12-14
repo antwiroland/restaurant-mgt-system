@@ -37,6 +37,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
@@ -76,6 +77,34 @@ public class PaymentService {
 
     /** Handlers for webhook events that are not customer payments (payroll payouts: {@code transfer.*}). */
     private java.util.List<TransferEventHandler> transferHandlers = java.util.List.of();
+
+    private com.restaurantmanager.core.settings.SettingsService settings;
+    private com.restaurantmanager.core.profile.RestaurantProfileService profile;
+    private com.restaurantmanager.core.settings.TemplatedEmailService emails;
+    private com.restaurantmanager.core.user.UserRepository users;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSettings(com.restaurantmanager.core.settings.SettingsService settings,
+                     com.restaurantmanager.core.profile.RestaurantProfileService profile,
+                     com.restaurantmanager.core.settings.TemplatedEmailService emails, com.restaurantmanager.core.user.UserRepository users) {
+        this.settings = settings;
+        this.profile = profile;
+        this.emails = emails;
+        this.users = users;
+    }
+
+    /** Customer emails (Settings > Email) for a payment on an order placed by a signed-in customer. */
+    private void emailCustomer(OrderEntity order, com.restaurantmanager.core.settings.EmailTemplateType type, java.util.function.Function<String, Map<String, String>> values) {
+        if (order == null || order.getCustomerUserId() == null) return;
+        String email = users.findById(order.getCustomerUserId()).map(u -> u.getEmail()).orElse(null);
+        if (email == null || email.isBlank()) return;
+        String name = order.getCustomerName() == null ? "there" : order.getCustomerName();
+        Map<String, String> v = new java.util.HashMap<>(values.apply(name));
+        v.put("venue", profile.displayName());
+        v.put("customerName", name);
+        v.put("orderNumber", "#" + order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT));
+        emails.send(type, email, v);
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setTransferHandlers(java.util.List<TransferEventHandler> transferHandlers) {
@@ -134,6 +163,7 @@ public class PaymentService {
         if (request.method() == PaymentMethod.MOBILE_MONEY && (request.momoPhone() == null || request.momoPhone().isBlank())) {
             throw new ApiException(400, "momoPhone is required for MOBILE_MONEY");
         }
+        ensureMethodEnabled(request.method());
         if (!cash) {
             ensureProviderConfigured();
         }
@@ -252,7 +282,7 @@ public class PaymentService {
         payment.setOrder(order);
         payment.setSplitId(splitId);
         payment.setAmount(amount);
-        payment.setCurrency(paymentProps.getDefaultCurrency());
+        payment.setCurrency(currency());
         payment.setMethod(PaymentMethod.CASH);
         payment.setStatus(PaymentStatus.INITIATED);
         payment.setPaystackReference("CASH-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
@@ -282,6 +312,7 @@ public class PaymentService {
     @Transactional
     public PaymentInitiateResponse initiateGuestShare(String tableToken, UUID orderId, UUID splitId,
                                                       String momoPhone, String idempotencyKey) {
+        ensureMethodEnabled(PaymentMethod.MOBILE_MONEY);
         ensureProviderConfigured();
         OrderEntity order = splitService.requireTableOrder(tableToken, orderId);
         String key = idempotencyKey.trim();
@@ -313,6 +344,7 @@ public class PaymentService {
      */
     @Transactional
     public PaymentInitiateResponse initiateGuestFull(String tableToken, UUID orderId, String momoPhone, String idempotencyKey) {
+        ensureMethodEnabled(PaymentMethod.MOBILE_MONEY);
         ensureProviderConfigured();
         OrderEntity order = splitService.requireTableOrder(tableToken, orderId);
         String key = idempotencyKey.trim();
@@ -359,14 +391,14 @@ public class PaymentService {
     private PaymentInitiateResponse start(OrderEntity order, BigDecimal amount, UUID splitId, PaymentMethod method,
                                           String momoPhone, String key) {
         PaystackClient.InitiateResult result = paystackClient.initiate(
-                key, amount, paymentProps.getDefaultCurrency(), momoPhone
+                key, amount, currency(), momoPhone
         );
 
         PaymentEntity payment = new PaymentEntity();
         payment.setOrder(order);
         payment.setSplitId(splitId);
         payment.setAmount(amount);
-        payment.setCurrency(paymentProps.getDefaultCurrency());
+        payment.setCurrency(currency());
         payment.setMethod(method);
         payment.setStatus(PaymentStatus.INITIATED);
         payment.setPaystackReference(result.reference());
@@ -439,7 +471,9 @@ public class PaymentService {
 
     @Transactional
     public void processWebhook(String signatureHeader, String payload) {
-        ensureProviderConfigured();
+        if (settings.payments().paystackSecretKey() == null) {
+            throw new ApiException(503, "Payment webhooks are not set up (no Paystack secret key in Settings > Payments)");
+        }
         if (signatureHeader == null || signatureHeader.isBlank()) {
             throw new ApiException(400, "Missing webhook signature");
         }
@@ -599,6 +633,10 @@ public class PaymentService {
             }
             refreshTableOccupancy(order);
             awardLoyaltyIfFullyPaid(order, payment);
+            emailCustomer(order, com.restaurantmanager.core.settings.EmailTemplateType.PAYMENT_RECEIPT, name -> Map.of(
+                    "amount", payment.getCurrency() + " " + payment.getAmount().toPlainString(),
+                    "method", payment.getMethod().name().replace('_', ' ').toLowerCase(Locale.ROOT),
+                    "reference", payment.getPaystackReference() == null ? payment.getId().toString() : payment.getPaystackReference()));
         } else if (mapped == PaymentStatus.FAILED) {
             payment.setFailureReason(providerMessage == null || providerMessage.isBlank() ? "Payment failed" : providerMessage.trim());
         }
@@ -678,6 +716,9 @@ public class PaymentService {
         UUID orderId = payment.getOrder() == null ? null : payment.getOrder().getId();
         if (orderId != null) {
             clawBackLoyalty(payment.getOrder(), amount);
+            emailCustomer(payment.getOrder(), com.restaurantmanager.core.settings.EmailTemplateType.REFUND_ISSUED, name -> Map.of(
+                    "amount", payment.getCurrency() + " " + amount.toPlainString(),
+                    "reason", reason == null || reason.isBlank() ? "not given" : reason.trim()));
             if (previous != payment.getStatus()) {
                 realtimePublisher.publishPaymentStatusChanged(payment.getId(), orderId, previous,
                         payment.getStatus(), payment.getAmount(), payment.getMethod());
@@ -714,7 +755,7 @@ public class PaymentService {
         if (paid.compareTo(order.getTotal()) < 0) {
             return;
         }
-        int awarded = loyaltyAccountService.accrueForOrder(order.getCustomerUserId(), order.getTotal(), order.getId().toString());
+        int awarded = loyaltyAccountService.accrueForOrder(order.getCustomerUserId(), order.getTotal(), order.getId().toString(), order.getType());
         if (awarded > 0) {
             order.setLoyaltyPointsAwarded(awarded);
             orderRepository.save(order);
@@ -800,7 +841,7 @@ public class PaymentService {
     private boolean isValidSignature(String signatureHeader, String payload) {
         try {
             Mac mac = Mac.getInstance("HmacSHA512");
-            mac.init(new SecretKeySpec(paymentProps.getPaystack().getSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
+            mac.init(new SecretKeySpec(settings.payments().paystackSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
             byte[] digest = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
             String expected = HexFormat.of().formatHex(digest);
             return expected.equalsIgnoreCase(signatureHeader.trim());
@@ -809,11 +850,35 @@ public class PaymentService {
         }
     }
 
+    /** Paystack chosen but no key saved (Settings > Payments): online payments cannot start or be checked. */
     private void ensureProviderConfigured() {
-        String secret = paymentProps.getPaystack().getSecretKey();
-        if (secret == null || secret.isBlank()) {
+        var payments = settings.payments();
+        if (payments.paystack() && payments.paystackSecretKey() == null) {
             throw new ApiException(503, "Payment service unavailable");
         }
+    }
+
+    /** Refuses a payment method switched off in Settings > Payments. */
+    private void ensureMethodEnabled(PaymentMethod method) {
+        var payments = settings.payments();
+        boolean enabled = switch (method) {
+            case CASH -> payments.cashEnabled();
+            case MOBILE_MONEY -> payments.mobileMoneyEnabled();
+            case CARD -> payments.cardEnabled();
+            case RESERVATION_DEPOSIT -> true;
+        };
+        if (!enabled) {
+            throw new ApiException(400, switch (method) {
+                case CASH -> "Cash payments are switched off";
+                case MOBILE_MONEY -> "Mobile Money payments are switched off";
+                default -> "Card payments are switched off";
+            });
+        }
+    }
+
+    /** The restaurant's trading currency (Settings > General). */
+    private String currency() {
+        return profile.currency();
     }
 
     private void assertPaymentAccess(PaymentEntity payment, UserPrincipal principal) {
@@ -917,6 +982,7 @@ public class PaymentService {
             throw new ApiException(400, "Choose Mobile Money, card or cash");
         }
         String key = "rsvdep-" + reservationId + "-" + UUID.randomUUID().toString().substring(0, 8);
+        ensureMethodEnabled(method);
         if (method == PaymentMethod.CASH) {
             if (staff == null || staff.role() == Role.CUSTOMER) {
                 throw new ApiException(400, "Cash deposits are taken by staff at the counter");
@@ -925,7 +991,7 @@ public class PaymentService {
             payment.setId(UUID.randomUUID());
             payment.setReservationId(reservationId);
             payment.setAmount(amount);
-            payment.setCurrency(paymentProps.getDefaultCurrency());
+            payment.setCurrency(currency());
             payment.setMethod(PaymentMethod.CASH);
             payment.setStatus(PaymentStatus.INITIATED);
             payment.setPaystackReference("CASH-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
@@ -941,11 +1007,11 @@ public class PaymentService {
             throw new ApiException(400, "Enter the Mobile Money number to charge");
         }
         ensureProviderConfigured();
-        PaystackClient.InitiateResult result = paystackClient.initiate(key, amount, paymentProps.getDefaultCurrency(), trimToNull(momoPhone));
+        PaystackClient.InitiateResult result = paystackClient.initiate(key, amount, currency(), trimToNull(momoPhone));
         PaymentEntity payment = new PaymentEntity();
         payment.setReservationId(reservationId);
         payment.setAmount(amount);
-        payment.setCurrency(paymentProps.getDefaultCurrency());
+        payment.setCurrency(currency());
         payment.setMethod(method);
         payment.setStatus(PaymentStatus.INITIATED);
         payment.setPaystackReference(result.reference());
@@ -1000,7 +1066,7 @@ public class PaymentService {
         payment.setId(UUID.randomUUID());
         payment.setOrder(order);
         payment.setAmount(amount);
-        payment.setCurrency(paymentProps.getDefaultCurrency());
+        payment.setCurrency(currency());
         payment.setMethod(PaymentMethod.RESERVATION_DEPOSIT);
         payment.setStatus(PaymentStatus.INITIATED);
         payment.setPaystackReference("DEP-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());

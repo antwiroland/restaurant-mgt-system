@@ -65,7 +65,7 @@ public class FeedbackService {
     private final SimpMessagingTemplate messagingTemplate;
     private final ApplicationEventPublisher eventPublisher;
     private final WhatsAppService whatsAppService;
-    private final Duration customerWindow;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
     private final ZoneId zone;
 
     public FeedbackService(OrderFeedbackRepository feedbackRepository,
@@ -76,7 +76,7 @@ public class FeedbackService {
                            SimpMessagingTemplate messagingTemplate,
                            ApplicationEventPublisher eventPublisher,
                            WhatsAppService whatsAppService,
-                           @Value("${app.feedback.customer-window-days:14}") long customerWindowDays,
+                           com.restaurantmanager.core.settings.SettingsService settings,
                            @Value("${app.timezone:Africa/Accra}") String timeZone) {
         this.feedbackRepository = feedbackRepository;
         this.orderRepository = orderRepository;
@@ -86,7 +86,7 @@ public class FeedbackService {
         this.messagingTemplate = messagingTemplate;
         this.eventPublisher = eventPublisher;
         this.whatsAppService = whatsAppService;
-        this.customerWindow = Duration.ofDays(customerWindowDays);
+        this.settings = settings;
         this.zone = ZoneId.of(timeZone);
     }
 
@@ -97,6 +97,7 @@ public class FeedbackService {
             throw new ApiException(403, "You can only rate your own orders");
         }
         Instant finished = finishedAt(order);
+        Duration customerWindow = Duration.ofDays(settings.orders(null).feedbackWindowDays()); // Settings > Orders
         if (RATEABLE.contains(order.getStatus()) && finished != null && finished.plus(customerWindow).isBefore(Instant.now())) {
             throw new ApiException(410, "This order can no longer be rated (ratings are open for "
                     + customerWindow.toDays() + " days after the order)");

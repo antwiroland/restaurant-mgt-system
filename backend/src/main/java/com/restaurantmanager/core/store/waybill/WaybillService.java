@@ -27,7 +27,6 @@ import com.restaurantmanager.core.store.returns.ReturnObligationEntity;
 import com.restaurantmanager.core.store.returns.ReturnObligationRepository;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -73,14 +72,14 @@ public class WaybillService {
     private final StoreLookups lookups;
     private final StoreAuditService audit;
     private final KitchenSupplyService kitchen;
-    private final String venueName;
+    private final com.restaurantmanager.core.profile.RestaurantProfileService profile;
 
     public WaybillService(WaybillRepository waybillRepository, WaybillSignatureRepository signatureRepository,
                           ReturnObligationRepository obligationRepository, RequisitionRepository requisitionRepository,
                           RequisitionService requisitions, StockLedgerService ledger, StoreLocationService locations,
                           RecipientPinVerifier pinVerifier, ApprovalHistoryService history, StoreLookups lookups,
                           StoreAuditService audit, KitchenSupplyService kitchen,
-                          @Value("${app.venue-name:Restaurant}") String venueName) {
+                          com.restaurantmanager.core.profile.RestaurantProfileService profile) {
         this.waybillRepository = waybillRepository;
         this.signatureRepository = signatureRepository;
         this.obligationRepository = obligationRepository;
@@ -93,7 +92,7 @@ public class WaybillService {
         this.lookups = lookups;
         this.audit = audit;
         this.kitchen = kitchen;
-        this.venueName = venueName;
+        this.profile = profile;
     }
 
     // ------------------------------------------------------------ visibility
@@ -220,7 +219,7 @@ public class WaybillService {
         WaybillSignatureEntity signature = w.getStatus() == WaybillStatus.ACKNOWLEDGED
                 ? signatureRepository.findByWaybillId(w.getId()).orElse(null) : null;
         Map<UUID, String> names = lookups.userNames(Set.of(Objects.requireNonNullElse(w.getReversedBy(), w.getIssuedBy())));
-        return new WaybillDocument(w.getId(), w.getWaybillNo(), w.getStatus(), PRODUCT, venueName,
+        return new WaybillDocument(w.getId(), w.getWaybillNo(), w.getStatus(), PRODUCT, profile.displayName(),
                 w.getRequisitionId(), r.getRequisitionNo(), r.getPurpose(), w.getBranchId(), lookups.branchNames().get(w.getBranchId()),
                 store.getId(), store.getCode(), store.getName(), w.getDepartmentId(), lookups.departmentNames().get(w.getDepartmentId()),
                 w.getIssuedBy(), w.getIssuedByName(), w.getIssuedByStaffNo(), w.getIssuedAt(),

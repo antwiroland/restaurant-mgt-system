@@ -47,6 +47,9 @@ services:
       CACHE_REDIS_ENABLED: "true"
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      # Payment, messaging, venue and payroll values below are read ONCE, on the first start while the Settings
+      # tables are still empty (new install or upgrade). After that they are managed in the app and are ignored.
+      # PAYSTACK_BASE_URL is the exception: it stays a deployment value.
       PAYSTACK_MODE: ${PAYSTACK_MODE:-stub}
       PAYSTACK_SECRET_KEY: ${PAYSTACK_SECRET_KEY:-test_paystack_secret}
       PAYSTACK_BASE_URL: https://api.paystack.co

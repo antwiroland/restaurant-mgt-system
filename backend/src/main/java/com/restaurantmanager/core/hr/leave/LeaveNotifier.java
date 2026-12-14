@@ -94,7 +94,7 @@ public class LeaveNotifier {
     private void send(Collection<UUID> userIds, String title, String body, String type) {
         List<UUID> recipients = userIds.stream().filter(Objects::nonNull).distinct().toList();
         if (!recipients.isEmpty()) {
-            push.notifyUsers(recipients, title, body, Map.of("type", type));
+            push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, recipients, title, body, Map.of("type", type));
         }
     }
 }

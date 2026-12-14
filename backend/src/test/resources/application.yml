@@ -5,6 +5,7 @@ app:
   rate-limit:
     enabled: false
   shifts:
+    # Old key, read once by LegacySettingsImporter into Settings > Payments when the test database is created.
     # Most tests take cash without opening a shift; CashShiftIntegrationTest turns this on.
     require-open-shift-for-cash: false
 
@@ -19,3 +20,4 @@ hr:
 spring:
   jpa:
     open-in-view: false
+

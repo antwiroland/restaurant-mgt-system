@@ -32,13 +32,16 @@ public class OtpService {
     private final UserRepository userRepository;
     private final SmsGateway smsGateway;
     private final OtpProps props;
+    private final com.restaurantmanager.core.profile.RestaurantProfileService profile;
     private final String pepper;
 
     public OtpService(OtpChallengeRepository repository,
                       UserRepository userRepository,
                       SmsGateway smsGateway,
                       OtpProps props,
-                      SecurityProps securityProps) {
+                      SecurityProps securityProps,
+                      com.restaurantmanager.core.profile.RestaurantProfileService profile) {
+        this.profile = profile;
         this.repository = repository;
         this.userRepository = userRepository;
         this.smsGateway = smsGateway;
@@ -85,7 +88,7 @@ public class OtpService {
         if (purpose != OtpPurpose.LOGIN || userExists) {
             try {
                 smsGateway.send(phone, "%s: your verification code is %s. It expires in %d minutes. Do not share it."
-                        .formatted(props.getAppName(), code, Math.max(1, props.getTtlSeconds() / 60)));
+                        .formatted(profile.displayName(), code, Math.max(1, props.getTtlSeconds() / 60)));
             } catch (RuntimeException ex) {
                 log.warn("OTP SMS delivery failed: {}", ex.getMessage());
                 throw new ApiException(502, "Could not send verification SMS. Try again shortly");

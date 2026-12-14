@@ -26,7 +26,6 @@ import {
 import { formatMoney } from "@/lib/brand";
 import { EMPTY_RULES, PromoRulesFields, describeRules, type PromoRulesDraft } from "./PromoRulesFields";
 import { PromoReportPanel } from "./PromoReportPanel";
-import { ReservationDepositSettings } from "./ReservationDepositSettings";
 
 type GroupDraft = {
   name: string;
@@ -779,7 +778,10 @@ export default function AdminPage() {
         </div>
       </section>
 
-      <ReservationDepositSettings branches={branches} />
+      <p className="alert alert-info">
+        Reservation deposits, table and ordering rules now live in{" "}
+        <Link className="font-semibold underline" href="/settings/tables">Settings &gt; Tables</Link>.
+      </p>
 
       {error ? <p className="alert alert-danger">{error}</p> : null}
       {message ? <p className="alert alert-success">{message}</p> : null}

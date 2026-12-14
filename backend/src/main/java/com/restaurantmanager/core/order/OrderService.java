@@ -102,6 +102,19 @@ public class OrderService {
     private final DeliveryService deliveryService;
     private final com.restaurantmanager.core.inventory.InventoryService inventoryService;
     private final OrderBranchResolver branchResolver;
+    private com.restaurantmanager.core.settings.SettingsService settings;
+    private com.restaurantmanager.core.settings.TemplatedEmailService emails;
+    private com.restaurantmanager.core.profile.RestaurantProfileService profile;
+    private String publicWebUrl;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSettings(com.restaurantmanager.core.settings.SettingsService settings, com.restaurantmanager.core.settings.TemplatedEmailService emails, com.restaurantmanager.core.profile.RestaurantProfileService profile,
+                     @org.springframework.beans.factory.annotation.Value("${app.public-web-url:http://localhost:3000}") String publicWebUrl) {
+        this.settings = settings;
+        this.emails = emails;
+        this.profile = profile;
+        this.publicWebUrl = publicWebUrl.replaceAll("/+$", "");
+    }
     private final CacheManager cacheManager;
     private final TableRealtimePublisher tableRealtimePublisher;
     private final com.restaurantmanager.core.notification.push.PushNotificationService pushNotifications;
@@ -206,6 +219,34 @@ public class OrderService {
         );
         return createOrderInternal(internalRequest, null, null, blankToNull(request.guestName()), normalizePhone(request.guestPhone()), null,
                 OrderChannel.QR);
+    }
+
+    /**
+     * Rules for orders customers place themselves (app, web, table QR), from Settings > Orders and Settings > Tables
+     * for the order's branch (a branch override wins over the organisation value). Staff orders at the POS are exempt.
+     */
+    private void enforceCustomerOrderRules(OrderEntity order) {
+        UUID branchId = order.getBranch() == null ? null : order.getBranch().getId();
+        if (order.getType() == OrderType.DINE_IN) {
+            if (!settings.tables(branchId).qrOrderingEnabled()) {
+                throw new ApiException(403, "Ordering from the table is switched off. Please order with a member of staff.");
+            }
+            return;
+        }
+        var rules = settings.orders(branchId);
+        if (!rules.acceptingOnlineOrders()) {
+            throw new ApiException(503, rules.pausedMessage() != null ? rules.pausedMessage()
+                    : "We are not taking online orders right now. Please try again later.");
+        }
+        if (order.getType() == OrderType.PICKUP && !rules.pickupEnabled()) {
+            throw new ApiException(400, "Pickup orders are not available right now");
+        }
+        if (order.getType() == OrderType.DELIVERY && !rules.deliveryEnabled()) {
+            throw new ApiException(400, "Delivery is not available right now");
+        }
+        if (rules.minimumOrderAmount() != null && order.getSubtotal().compareTo(rules.minimumOrderAmount()) < 0) {
+            throw new ApiException(400, "The minimum order is " + profile.currency() + " " + rules.minimumOrderAmount().toPlainString());
+        }
     }
 
     /** Digits with an optional leading +, so staff can dial it and MoMo accepts it. */
@@ -343,6 +384,10 @@ public class OrderService {
         if (principal.role() == Role.CUSTOMER) {
             if (order.getCustomerUserId() == null || !order.getCustomerUserId().equals(principal.userId())) {
                 throw new ApiException(403, "You can only cancel your own order");
+            }
+            if (order.getStatus() != OrderStatus.CANCELLED
+                    && !settings.orders(order.getBranch() == null ? null : order.getBranch().getId()).customerCanCancelPending()) {
+                throw new ApiException(403, "Orders can't be cancelled in the app. Please call the restaurant.");
             }
         }
 
@@ -1009,6 +1054,9 @@ public class OrderService {
             // Customer app / guest orders: pick a branch so branch-scoped staff can handle them.
             branchResolver.resolve(request.branchId(), order.getDeliveryZoneId()).ifPresent(order::setBranch);
         }
+        if (principal == null || principal.role() == Role.CUSTOMER) {
+            enforceCustomerOrderRules(order);
+        }
         order.recalculateTotal();
         if (OrderTrackingService.isTrackable(order.getType())) {
             trackingService.assignCode(order);
@@ -1046,7 +1094,23 @@ public class OrderService {
         saved = orderRepository.save(saved);
 
         realtimePublisher.publishOrderCreated(saved.getId(), saved.getType(), saved.getStatus(), saved.getTotal(), tableToken(saved));
+        if (principal != null && principal.role() == Role.CUSTOMER) {
+            sendOrderConfirmation(saved);
+        }
         return toResponse(saved);
+    }
+
+    /** "Order placed" email (Settings > Email) to a signed-in customer with an email address. */
+    private void sendOrderConfirmation(OrderEntity order) {
+        String email = userRepository.findById(order.getCustomerUserId()).map(UserEntity::getEmail).orElse(null);
+        if (email == null || email.isBlank()) return;
+        emails.send(com.restaurantmanager.core.settings.EmailTemplateType.ORDER_CONFIRMATION, email, Map.of(
+                "venue", profile.displayName(),
+                "customerName", order.getCustomerName() == null ? "there" : order.getCustomerName(),
+                "orderNumber", "#" + order.getId().toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT),
+                "orderType", order.getType().name().replace('_', ' ').toLowerCase(java.util.Locale.ROOT),
+                "total", profile.currency() + " " + order.getTotal().toPlainString(),
+                "trackingUrl", publicWebUrl + "/my-orders"));
     }
 
     private void evictTableCaches() {

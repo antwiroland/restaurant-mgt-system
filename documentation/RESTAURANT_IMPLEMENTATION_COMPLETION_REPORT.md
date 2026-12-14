@@ -34,6 +34,9 @@ Phase order follows the brief. Phase 1 (bootstrap) first because it is self-cont
 - [x] Payroll disbursement through a provider (§4): provider interface, statuses, idempotency, callbacks, status checks, retries, reconciliation, failed-transfer report (awaiting provider credentials for live transfers)
 - [ ] Offline POS clocking (§5): persistent local queue, event ids, sync, idempotent endpoint, conflict flagging for HR, status UI
 
+### Additional requirement
+- [x] Centralised admin settings: typed settings tables (V65), runtime effect, branch overrides, view/manage permissions, encrypted write-only secrets, audit, one-time import of old configuration, Settings UI
+
 ### Phase 4: Reservations and money
 - [ ] Optional dine-in prepayment (§6): policy by table/party size/period, fixed or %, refundable flag, customer and staff flows, cash deposits
 - [ ] Collect reservation fees above the deposit (§9.1)
@@ -356,7 +359,123 @@ plain text. Paystack was already integrated for customer payments (`PaystackClie
 
 ---
 
+## 5. Centralised admin settings (additional requirement) — **Done**
+
+Operational configuration has moved out of `application.yml` and environment variables into **Settings**
+(`/settings`, web). Each change takes effect without a restart or redeploy.
+
+**Existing implementation discovered.**
+- Most behaviour was configured through `@ConfigurationProperties` and `@Value` keys (`spring.mail.*`,
+  `payments.*`, `app.*`, `payroll.disbursement.*`) backed by environment variables, so every change needed a redeploy.
+- Editors that already existed in the app were the restaurant profile (`/restaurant`), reservation deposits (admin
+  panel), and HR rule tabs (attendance rules, scheduling limits, overtime rules, payroll deductions).
+
+**Database: V65 `settings_*` tables** (typed columns, not a key-value table).
+- Singleton rows (`id = 1`), each with a `version` (optimistic locking), `updated_at` and `updated_by`:
+  `settings_mail`, `settings_payments`, `settings_loyalty`, `settings_hr`, `settings_inventory`, `settings_email`,
+  `settings_notifications`, `settings_payroll`.
+- Organisation row (`branch_id` null) plus optional branch rows: `settings_orders`, `settings_tables`. A null
+  column in a branch row means "inherit from the organisation".
+- Other tables: `settings_email_templates` (one row per customised template) and `settings_user_permissions`
+  (per-user view/manage grants).
+- Secrets are encrypted at rest with the existing `EncryptedStringConverter` (`enc:v1:`). This covers the SMTP
+  password, Paystack secret key, Expo token, Hubtel secret, Arkesel key and WhatsApp token.
+- API responses carry only a `…Set` flag for each secret. The value is write-only: it is never returned or logged.
+
+**Sections and what each one drives.**
+| Section | Drives |
+|---|---|
+| General | Restaurant profile (name, currency, contact). Name used in OTP, recovery, waybill, QR and reservation messages; currency used in payments, contracts and order minimums |
+| Mail | SMTP gateway (read on every send), test connection, test email |
+| Payments | Methods on/off (cash, Mobile Money, card); gateway (simulated or Paystack) and mode; keys; checkout channels; callback URL; open-shift rule for cash; pending re-check delay; webhook signature key |
+| Orders (branch) | Accepting online orders and paused message, pickup and delivery switches, minimum order, customer cancellation, unpaid pickup expiry, group order expiry, feedback window, default branch |
+| Tables (branch) | QR ordering, online reservations, reservation messages, hold and no-show windows, served-unpaid and bill-waiting alerts, reservation deposits |
+| Loyalty | Enabled, earn rate, point value, minimum and maximum redemption, eligible order types, notification on earn |
+| HR | Clock PIN attempts and lockout, non-working days. Also hosts the attendance rules, scheduling limits and overtime editors (moved from the HR pages) |
+| Inventory | Block sales on insufficient stock; low-stock alerts |
+| Email | Master switch, staff copy address, templates (order confirmation, payment receipt, refund, reservation booked/confirmed/cancelled, payslip available) with placeholder checks and preview |
+| Notifications | Push (Expo or log), SMS (Hubtel or Arkesel), WhatsApp (Meta), per-category push switches, test SMS |
+| Payroll | Payout provider, payout re-check delay, payslip notifications; payroll deduction rules editor (moved from the payroll page) |
+| Access | Per-user grants (administrators only) |
+
+**Effect without restart.**
+- `SettingsService` serves effective values from a 30-second cache, which is cleared on every save.
+- Gateways (SMTP, Paystack, SMS, WhatsApp, payout provider) are routing beans. They read settings on each call and
+  rebuild their HTTP client when the version changes.
+
+**Permissions** (viewing and changing are separate):
+- Administrators: every section and the Access page.
+- Managers: view General, Orders, Tables, Loyalty and Inventory.
+- `hr.settings.manage`: manage HR. Payroll approvers and finalisers: view Payroll only.
+- `store.settings.manage`: manage Inventory.
+- Anyone else: only through an administrator's grant (`settings.<section>.view|manage`).
+- Organisation-level Orders and Tables values need an administrator. Other editors change only their own branch.
+- Payments, Mail, Notifications and Payroll are sensitive. They are never granted by role except to administrators;
+  Payroll is otherwise limited to HR and finance approvers.
+- Saving with a stale `version` answers 409. Every change is audited (`SETTINGS_CHANGED`, `SETTINGS_ACCESS_CHANGED`; the import as `SETTINGS_IMPORTED`)
+  with the changed field names, never secret values.
+
+**Migration of existing configuration.**
+- `LegacySettingsImporter` runs once at startup for each section that has no row yet.
+- It reads the old property key, falling back to the old environment variable, and saves the result as that
+  section's first version, so existing deployments keep their behaviour.
+- Imported variables include: `SPRING_MAIL_HOST`/`SMTP_*`, `EMAIL_FROM`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_MODE`,
+  `PAYSTACK_CALLBACK_URL`, `PAYMENTS_DEFAULT_CURRENCY`, `VENUE_NAME`, `SHIFTS_REQUIRE_OPEN_FOR_CASH`,
+  `ORDERS_UNPAID_PICKUP_EXPIRE_AFTER_MINUTES`, `GROUP_ORDER_IDLE_EXPIRY_HOURS`, `FEEDBACK_CUSTOMER_WINDOW_DAYS`,
+  `ORDER_DEFAULT_BRANCH_CODE`, `RESERVATION_*`, `TABLES_*`, `LOYALTY_*`, `HR_CLOCK_PIN_*`,
+  `HR_LEAVE_NON_WORKING_DAYS`, `HR_DEFAULT_*`, `INVENTORY_BLOCK_WHEN_INSUFFICIENT`, `PUSH_PROVIDER`,
+  `EXPO_ACCESS_TOKEN`, `SMS_PROVIDER`, `HUBTEL_*`, `ARKESEL_API_KEY`, `SMS_SENDER_ID`, `WHATSAPP_*`,
+  `NOTIFICATIONS_DEFAULT_COUNTRY_CODE`, `PAYROLL_DISBURSEMENT_PROVIDER` and `PAYROLL_PAYOUT_RECONCILE_AFTER_MINUTES`.
+- After the first start these variables are no longer read and can be removed from deployment files.
+- Their keys are removed from `application.yml`. What remains there is technical only: datasource, Redis, JWT,
+  encryption key, provider base URLs and API versions, and the public web URL.
+
+**Frontend.**
+- `/settings` has a sidebar showing only the sections the user can view, with descriptions.
+- Each section has save, reset, validation, loading and error states, a conflict message with reload, and an
+  unsaved-changes warning.
+- Sensitive changes ask for confirmation, for example: replacing a key, going live, switching the gateway, pausing
+  orders, or changing the currency.
+- Secret fields show only "Saved" or "Not set", with a "Remove" option.
+- Read-only viewers see values with every control disabled.
+- `/restaurant` redirects to `/settings/general`. The HR rules tabs and the reservation deposit editor link to their
+  new Settings pages, so each setting has one editor.
+
+**Tests.**
+- Backend `AdminSettingsIntegrationTest` (11 tests):
+  - role access and grants
+  - Paystack secret encrypted, never returned, and the webhook re-keyed
+  - payment validation; cash switched off
+  - stale version → 409
+  - mail password write-only
+  - branch override precedence and removal
+  - minimum order and cancellation rules
+  - import of old configuration
+  - email templates
+- Existing payment, shift and notification tests were updated to read from settings.
+- Web `features/settings/settings.test.tsx` (9 tests): secret never shown, confirmation before replacing it,
+  untouched secret kept, method validation, 409 conflict and reload, read-only viewers, branch inheritance and save,
+  template placeholder check, sidebar and section access.
+
+**Checked on PostgreSQL (`rm_sc_check`, a copy of the seeded database).**
+- V65 applied and the schema validated.
+- The first start created all 10 sections from the environment (audited as `SETTINGS_IMPORTED`). The venue name,
+  loyalty rate and clock-PIN attempts matched the variables. The Paystack key was stored as `enc:v1:…`.
+  `PAYSTACK_MODE=test` gave the simulated gateway, as the old stub mode did.
+- `GET /settings/payments` returned only `paystackSecretKeySet: true`. A cashier got 403.
+- An admin saved a loyalty change (audited `SETTINGS_CHANGED`); re-sending the same version got 409.
+- After a restart with different old variables, the saved value was kept and nothing was imported again.
+
+**Remaining limitations.**
+- The settings cache is per instance: with several backend instances, another instance picks up a change within
+  30 seconds.
+- Technical deployment values (database, JWT, encryption key, provider base URLs) stay in the environment by design.
+- Disabling a payment method does not affect payments already in progress.
+
+---
+
 ## Session log
 
 - 2026-12-13: branches created; Phase 1 bootstrap implemented and tested; HR Performance implemented and tested. HR Training (with §3.5 review recommendations) implemented and tested; Phase 2 complete.
 - 2026-12-13: Phase 3 §4 payroll disbursement implemented and tested (provider workflow, encryption at rest); live transfers await Paystack credentials.
+- 2026-12-14: centralised admin settings implemented (V65, Settings UI, import of old configuration); HR rule tabs and restaurant profile moved into Settings.

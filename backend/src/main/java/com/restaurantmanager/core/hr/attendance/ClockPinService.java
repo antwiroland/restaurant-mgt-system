@@ -3,7 +3,6 @@ package com.restaurantmanager.core.hr.attendance;
 import com.restaurantmanager.core.common.ApiException;
 import com.restaurantmanager.core.hr.employee.EmployeeEntity;
 import com.restaurantmanager.core.hr.employee.EmployeeRepository;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -26,16 +25,13 @@ public class ClockPinService {
 
     private final EmployeeRepository employeeRepository;
     private final PasswordEncoder passwordEncoder;
-    private final int maxAttempts;
-    private final Duration lockout;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
     public ClockPinService(EmployeeRepository employeeRepository, PasswordEncoder passwordEncoder,
-                           @Value("${hr.attendance.pin-max-attempts:5}") int maxAttempts,
-                           @Value("${hr.attendance.pin-lockout-minutes:15}") int lockoutMinutes) {
+                           com.restaurantmanager.core.settings.SettingsService settings) {
         this.employeeRepository = employeeRepository;
         this.passwordEncoder = passwordEncoder;
-        this.maxAttempts = maxAttempts;
-        this.lockout = Duration.ofMinutes(lockoutMinutes);
+        this.settings = settings;
     }
 
     /** Validates and stores a new PIN (4–6 digits, not a repeated digit or a straight run). Caller checks permissions. */
@@ -85,9 +81,10 @@ public class ClockPinService {
             return Result.OK;
         }
         short fails = (short) (employee.getClockPinFailCount() + 1);
-        if (fails >= maxAttempts) {
+        var hr = settings.hr(); // Settings > HR: attempts before lockout and how long it lasts
+        if (fails >= hr.clockPinMaxAttempts()) {
             employee.setClockPinFailCount((short) 0);
-            employee.setClockPinLockedUntil(now.plus(lockout));
+            employee.setClockPinLockedUntil(now.plus(Duration.ofMinutes(hr.clockPinLockoutMinutes())));
             return Result.LOCKED;
         }
         employee.setClockPinFailCount(fails);

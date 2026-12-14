@@ -395,7 +395,7 @@ public class RecruitmentService {
             moveTo(a, ApplicationStage.INTERVIEW, "Interview scheduled", access.userId());
         }
         if (interviewer != null && !interviewer.getId().equals(access.userId())) {
-            push.notifyUsers(List.of(interviewer.getId()), r.kind() == InterviewKind.TRIAL_SHIFT ? "Trial shift to supervise" : "Interview scheduled",
+            push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, List.of(interviewer.getId()), r.kind() == InterviewKind.TRIAL_SHIFT ? "Trial shift to supervise" : "Interview scheduled",
                     "You are the interviewer on " + r.scheduledAt().atZone(zone).toLocalDate() + ".", Map.of("type", "INTERVIEW_SCHEDULED"));
         }
         log(access, "Application", a.getId(), "interview-scheduled", Map.of("interviewId", i.getId().toString(), "kind", r.kind().name()));

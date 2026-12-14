@@ -12,7 +12,6 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,22 +29,13 @@ public class AttendancePolicyService {
     private final AttendanceCalculator.Policy defaults;
 
     public AttendancePolicyService(AttendancePolicyRepository repository, BranchRepository branchRepository, HrAccessService accessService,
-                                   HrAuditService audit,
-                                   @Value("${hr.attendance.default-late-grace-minutes:5}") int lateGrace,
-                                   @Value("${hr.attendance.default-early-leave-grace-minutes:5}") int earlyGrace,
-                                   @Value("${hr.attendance.default-early-clock-in-minutes:30}") int earlyClockIn,
-                                   @Value("${hr.attendance.default-unscheduled-clock-in:ALLOW}") String unscheduled,
-                                   @Value("${hr.attendance.default-require-correction-approval:true}") boolean requireApproval,
-                                   @Value("${hr.attendance.default-meal-break-paid:false}") boolean mealPaid,
-                                   @Value("${hr.attendance.default-rest-break-paid:true}") boolean restPaid,
-                                   @Value("${hr.attendance.default-allow-self-clock:true}") boolean selfClock,
-                                   @Value("${hr.attendance.default-missed-clock-out-minutes:120}") int missedClockOut) {
+                                   HrAuditService audit) {
         this.repository = repository;
         this.branchRepository = branchRepository;
         this.accessService = accessService;
         this.audit = audit;
-        this.defaults = new AttendanceCalculator.Policy(lateGrace, earlyGrace, earlyClockIn, unscheduled, requireApproval, mealPaid, restPaid,
-                selfClock, missedClockOut, "CONFIGURATION");
+        // Built-in rules until the organisation saves its own (Settings > HR > Attendance).
+        this.defaults = new AttendanceCalculator.Policy(5, 5, 30, "ALLOW", true, false, true, true, 120, "CONFIGURATION");
     }
 
     @Transactional(readOnly = true)

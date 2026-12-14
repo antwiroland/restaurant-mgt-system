@@ -11,7 +11,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.ResultActions;
 
 import java.math.BigDecimal;
@@ -23,11 +22,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** The drawer count: cash by who took it, cash refunds, pay-ins/outs, the open-shift rule and history. */
-@TestPropertySource(properties = "app.shifts.require-open-shift-for-cash=true")
 class CashShiftIntegrationTest extends BaseIntegrationTest {
 
     @Autowired
     private PaymentService paymentService;
+    @Autowired
+    private com.restaurantmanager.core.settings.PaymentSettingsRepository paymentSettings;
+    @Autowired
+    private com.restaurantmanager.core.settings.SettingsService settingsService;
 
     private UserEntity ama;      // cashier
     private UserEntity kofi;     // cashier
@@ -35,8 +37,22 @@ class CashShiftIntegrationTest extends BaseIntegrationTest {
     private UserEntity customer;
     private MenuItemEntity dish; // 50.00
 
+    @org.junit.jupiter.api.AfterEach
+    void restoreCashRule() {
+        requireOpenShiftForCash(false); // the test configuration's value, used by the other tests
+    }
+
+    /** Settings > Payments: whether cash needs an open shift (read at runtime, so it can change mid-run). */
+    private void requireOpenShiftForCash(boolean required) {
+        var settings = paymentSettings.findById(1).orElseThrow();
+        settings.setRequireOpenShiftForCash(required);
+        paymentSettings.save(settings);
+        settingsService.evict();
+    }
+
     @BeforeEach
     void setUpData() {
+        requireOpenShiftForCash(true);
         ama = createUser("Ama", "+233291000001", "ama.shift@x.com", "secret123", Role.CASHIER);
         kofi = createUser("Kofi", "+233291000002", "kofi.shift@x.com", "secret123", Role.CASHIER);
         manager = createUser("Mgr", "+233291000003", "mgr.shift@x.com", "secret123", Role.MANAGER);

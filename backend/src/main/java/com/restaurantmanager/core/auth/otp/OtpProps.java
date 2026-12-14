@@ -12,7 +12,6 @@ public class OtpProps {
     private int maxRequestsPerHour = 5;
     private int maxAttempts = 5;
     private int verificationTokenTtlSeconds = 900;
-    private String appName = "Restaurant";
 
     public boolean isRequiredForRegistration() { return requiredForRegistration; }
     public void setRequiredForRegistration(boolean requiredForRegistration) { this.requiredForRegistration = requiredForRegistration; }
@@ -28,6 +27,4 @@ public class OtpProps {
     public void setMaxAttempts(int maxAttempts) { this.maxAttempts = maxAttempts; }
     public int getVerificationTokenTtlSeconds() { return verificationTokenTtlSeconds; }
     public void setVerificationTokenTtlSeconds(int verificationTokenTtlSeconds) { this.verificationTokenTtlSeconds = verificationTokenTtlSeconds; }
-    public String getAppName() { return appName; }
-    public void setAppName(String appName) { this.appName = appName; }
 }
