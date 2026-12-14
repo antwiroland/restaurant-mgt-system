@@ -8,6 +8,8 @@ import { Skeleton } from "@/components/Skeleton";
 import { Spinner } from "@/components/Spinner";
 import { EmptyState, ErrorState, PageHeader, StatusBadge } from "@/components/ui";
 import { useStaffSession } from "@/components/SessionProvider";
+import { useKitchenAccess } from "@/features/kitchen/KitchenAccessContext";
+import { KITCHEN } from "@/lib/kitchenApi";
 import { cancelOrder, getOrders, updateOrderStatus, type OrderRecord } from "@/lib/apiClient";
 import { formatMoney } from "@/lib/brand";
 
@@ -67,6 +69,9 @@ function minutesAgo(iso: string) {
 
 export default function OrdersPage() {
   const { session, loading, authenticatedFetch } = useStaffSession();
+  // Starting and finishing the food is the kitchen's (kitchen.orders.update); the till sees those steps as status only.
+  const { can: canKitchen } = useKitchenAccess();
+  const kitchenSteps = canKitchen(KITCHEN.UPDATE_ORDERS);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState("");
@@ -177,11 +182,13 @@ export default function OrdersPage() {
         {order.type === "PICKUP" && order.status === "READY" ? (
           // Handing over needs the customer's pickup code, entered on the pickup counter page.
           <Link className={`btn btn-primary btn-${size}`} href="/orders/pickup">Hand over</Link>
-        ) : next ? (
+        ) : next && (kitchenSteps || (next !== "PREPARING" && next !== "READY")) ? (
           <button className={`btn btn-primary btn-${size}`} disabled={busy} onClick={() => void handleStatusChange(order.id, next)}>
             {busy ? <Spinner className="text-current" size={16} /> : null}
             {statusActionLabel(order.status)}
           </button>
+        ) : next ? (
+          <span className="badge badge-neutral" title="The kitchen moves this order on from the kitchen display">With the kitchen</span>
         ) : null}
         {cancellable ? (
           <button className={`btn btn-ghost btn-${size} text-danger-on hover:bg-danger-subtle`} disabled={busy} onClick={() => setCancelOrderId(order.id)}>

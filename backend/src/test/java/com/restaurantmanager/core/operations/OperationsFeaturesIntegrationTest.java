@@ -44,6 +44,7 @@ class OperationsFeaturesIntegrationTest extends BaseIntegrationTest {
 
     private UserEntity admin;
     private UserEntity cashier;
+    private UserEntity chef;
     private UserEntity customer;
     private MenuItemEntity jollof;
     private MenuItemEntity drink;
@@ -53,6 +54,7 @@ class OperationsFeaturesIntegrationTest extends BaseIntegrationTest {
     void setUp() {
         admin = createUser("Admin", "+233270000001", "admin@ops.test", "secret123", Role.ADMIN);
         cashier = createUser("Cashier", "+233270000002", null, "secret123", Role.CASHIER);
+        chef = createUser("Chef", "+233270000092", null, "secret123", Role.CHEF);
         customer = createUser("Customer", "+233270000003", null, "secret123", Role.CUSTOMER);
         CategoryEntity category = new CategoryEntity();
         category.setName("Ops " + UUID.randomUUID());
@@ -146,7 +148,7 @@ class OperationsFeaturesIntegrationTest extends BaseIntegrationTest {
         String second = order.get("items").get(1).get("id").asText();
 
         markReady(orderId, first, true).andExpect(jsonPath("$.status").value("PREPARING"));
-        mockMvc.perform(get("/kds/board").header("Authorization", bearer(cashier)))
+        mockMvc.perform(get("/kds/board").header("Authorization", bearer(chef)))
                 .andExpect(jsonPath("$.columns.PREPARING[0].items[?(@.ready == true)]").isNotEmpty());
         markReady(orderId, second, true).andExpect(jsonPath("$.status").value("READY"));
         assertEquals(OrderStatus.READY, orderRepository.findById(orderId).orElseThrow().getStatus());
@@ -316,7 +318,7 @@ class OperationsFeaturesIntegrationTest extends BaseIntegrationTest {
     }
 
     private org.springframework.test.web.servlet.ResultActions markReady(UUID orderId, String itemId, boolean ready) throws Exception {
-        return mockMvc.perform(patch("/orders/" + orderId + "/items/" + itemId + "/ready").header("Authorization", bearer(cashier))
+        return mockMvc.perform(patch("/orders/" + orderId + "/items/" + itemId + "/ready").header("Authorization", bearer(chef))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"ready\":" + ready + "}"));
     }
 }

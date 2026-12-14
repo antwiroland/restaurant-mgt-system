@@ -311,6 +311,7 @@ public class OrderService {
      */
     @Transactional
     public OrderResponse setItemReady(UUID orderId, UUID itemId, boolean ready, UserPrincipal principal) {
+        kitchenAccess.require(principal, com.restaurantmanager.core.kitchen.KitchenPermission.MANAGE_DISPLAY);
         OrderEntity order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ApiException(404, "Order not found"));
         assertOrderAccess(order, principal);
@@ -327,17 +328,22 @@ public class OrderService {
         List<OrderItemEntity> items = orderItemRepository.findByOrderIdIn(List.of(orderId));
         OrderItemEntity item = items.stream().filter(candidate -> candidate.getId().equals(itemId)).findFirst()
                 .orElseThrow(() -> new ApiException(404, "Item not found on this order"));
+        boolean wasReady = item.getReadyAt() != null;
         item.setReadyAt(ready ? (item.getReadyAt() == null ? Instant.now() : item.getReadyAt()) : null);
         orderItemRepository.save(item);
+        if (wasReady != ready) {
+            auditKitchen(principal, order, "item " + item.getId(), wasReady ? "ready" : "not ready", ready ? "ready" : "not ready");
+        }
 
+        // The order follows its items: marking items on the display is enough to move it, without kitchen.orders.update.
         OrderStatus status = order.getStatus();
         if (ready && status == OrderStatus.CONFIRMED) {
-            updateStatus(orderId, new OrderStatusUpdateRequest(OrderStatus.PREPARING), principal);
+            moveStatus(orderId, new OrderStatusUpdateRequest(OrderStatus.PREPARING), principal);
             status = OrderStatus.PREPARING;
         }
         boolean allReady = items.stream().allMatch(candidate -> candidate.getReadyAt() != null);
         if (allReady && status == OrderStatus.PREPARING) {
-            return updateStatus(orderId, new OrderStatusUpdateRequest(OrderStatus.READY), principal);
+            return moveStatus(orderId, new OrderStatusUpdateRequest(OrderStatus.READY), principal);
         }
         if (status == order.getStatus()) {
             // No status change: still tell kitchen screens to refresh.
@@ -348,6 +354,12 @@ public class OrderService {
 
     @Transactional
     public OrderResponse updateStatus(UUID id, OrderStatusUpdateRequest request, UserPrincipal principal) {
+        assertMayMoveTo(request.status(), principal);
+        return moveStatus(id, request, principal);
+    }
+
+    /** The status change itself; callers have already checked the caller may make it. */
+    private OrderResponse moveStatus(UUID id, OrderStatusUpdateRequest request, UserPrincipal principal) {
         OrderEntity order = orderRepository.findById(id)
                 .orElseThrow(() -> new ApiException(404, "Order not found"));
         assertOrderAccess(order, principal);
@@ -373,6 +385,9 @@ public class OrderService {
         events.publishEvent(new OrderStatusChangedEvent(saved.getId(), previous, saved.getStatus()));
         notifyReadyForPickup(saved, previous);
         pushNotifications.orderStatusChanged(saved, saved.getStatus());
+        if (KITCHEN_STATUSES.contains(saved.getStatus())) {
+            auditKitchen(principal, saved, "status", previous, saved.getStatus());
+        }
         return toResponse(saved);
     }
 
@@ -1489,6 +1504,49 @@ public class OrderService {
                         .isPresent();
     }
 
+    /** The kitchen's steps of an order. Everything else (accepting, completing, delivering) stays front of house. */
+    static final java.util.Set<OrderStatus> KITCHEN_STATUSES = java.util.EnumSet.of(OrderStatus.PREPARING, OrderStatus.READY);
+
+    /**
+     * Starting preparation and marking an order ready are kitchen work (kitchen.orders.update): a cashier cannot do them
+     * unless an administrator grants it. Anyone else (chefs, or staff granted kitchen work) only moves orders through the kitchen's steps.
+     */
+    private void assertMayMoveTo(OrderStatus target, UserPrincipal principal) {
+        if (principal == null || principal.role() == Role.CUSTOMER) {
+            return;
+        }
+        boolean frontOfHouse = principal.role() == Role.ADMIN || principal.role() == Role.MANAGER || principal.role() == Role.CASHIER;
+        if (KITCHEN_STATUSES.contains(target) || (!frontOfHouse && target == OrderStatus.CONFIRMED)) {
+            // the kitchen may also accept a new ticket from its display
+            kitchenAccess.require(principal, com.restaurantmanager.core.kitchen.KitchenPermission.UPDATE_ORDERS);
+        } else if (!frontOfHouse) {
+            throw new ApiException(403, "The kitchen accepts, starts and readies orders; serving and handing over is the front of house's job");
+        }
+    }
+
+    private com.restaurantmanager.core.kitchen.KitchenAccessService kitchenAccess;
+    private com.restaurantmanager.core.store.common.StoreAuditService kitchenAudit;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setKitchenAccess(com.restaurantmanager.core.kitchen.KitchenAccessService kitchenAccess,
+                          com.restaurantmanager.core.store.common.StoreAuditService kitchenAudit) {
+        this.kitchenAccess = kitchenAccess;
+        this.kitchenAudit = kitchenAudit;
+    }
+
+    /** Audit trail of the kitchen's work on an order (status steps and single items). */
+    private void auditKitchen(UserPrincipal principal, OrderEntity order, String change, Object before, Object after) {
+        if (principal == null || kitchenAudit == null) {
+            return;
+        }
+        java.util.Map<String, Object> meta = new java.util.LinkedHashMap<>();
+        meta.put("change", change);
+        meta.put("before", before == null ? null : before.toString());
+        meta.put("after", after == null ? null : after.toString());
+        meta.put("role", principal.role().name());
+        kitchenAudit.log(principal.userId(), com.restaurantmanager.core.common.AuditAction.KITCHEN_ORDER_UPDATED, "Order", order.getId(), meta);
+    }
+
     void assertOrderAccess(OrderEntity order, UserPrincipal principal) {
         if (principal.role() == Role.CUSTOMER) {
             if (order.getCustomerUserId() == null || !order.getCustomerUserId().equals(principal.userId())) {
@@ -1515,7 +1573,7 @@ public class OrderService {
 
     private boolean isBranchScopedStaff(UserPrincipal principal) {
         return principal != null
-                && (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER)
+                && (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER || principal.role() == Role.CHEF)
                 && principal.branchId() != null;
     }
 

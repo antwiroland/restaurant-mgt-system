@@ -243,6 +243,7 @@ public class WaybillService {
     @Transactional
     public WaybillDocument acknowledge(StoreAccess access, UUID id, AcknowledgeRequest request, String ip, String userAgent) {
         WaybillEntity peek = visible(access, id);
+        kitchen.assertKitchenReceiver(peek, peek.getRecipientUserId(), peek.getRecipientName());
         boolean recipient = access.isSelf(peek.getRecipientUserId());
         AcknowledgementMethod method;
         if (recipient) {

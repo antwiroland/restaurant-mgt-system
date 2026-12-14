@@ -5,6 +5,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Drawer } from "@/components/Drawer";
 import { Skeleton } from "@/components/Skeleton";
 import { useStaffSession } from "@/components/SessionProvider";
+import { useKitchenAccess } from "@/features/kitchen/KitchenAccessContext";
+import { KitchenGuard } from "@/features/kitchen/KitchenGuard";
+import { KitchenReceiptsPanel } from "@/features/kitchen/KitchenReceiptsPanel";
+import { KITCHEN } from "@/lib/kitchenApi";
 import {
   adjustIngredient,
   createIngredient,
@@ -58,8 +62,20 @@ function money(value?: string | number | null): string {
   return value === undefined || value === null ? "—" : formatMoney(Number(value));
 }
 
+/** Kitchen stock is for kitchen staff (kitchen.stock.view or kitchen.items.receive); typing /inventory is not enough. */
 export default function InventoryPage() {
+  return (
+    <KitchenGuard anyOf={[KITCHEN.VIEW_STOCK, KITCHEN.RECEIVE_ITEMS]}>
+      <KitchenStockScreen />
+    </KitchenGuard>
+  );
+}
+
+function KitchenStockScreen() {
   const { session, loading, authenticatedFetch } = useStaffSession();
+  const { can: canKitchen } = useKitchenAccess();
+  const canSeeStock = canKitchen(KITCHEN.VIEW_STOCK);
+  const canReceive = canKitchen(KITCHEN.RECEIVE_ITEMS);
   const [ingredients, setIngredients] = useState<IngredientRecord[]>([]);
   const [branches, setBranches] = useState<BranchRecord[]>([]);
   const [branchId, setBranchId] = useState(""); // "" = all branches (admins) or the user's own branch (staff)
@@ -144,7 +160,7 @@ export default function InventoryPage() {
     setSupplier("");
     setNote("");
     setMovements([]);
-    if (!canManage) return;
+    if (!canSeeStock) return;
     try {
       setMovements(await authenticatedFetch((s) => getStockMovements(s, ingredient.id, branchId || undefined)));
     } catch {
@@ -478,6 +494,8 @@ export default function InventoryPage() {
         </section>
       ) : null}
 
+      {canSeeStock ? <KitchenReceiptsPanel branchId={branchId || undefined} /> : null}
+
       <Drawer open={draft !== null} title={draft?.id ? "Edit ingredient" : "Add ingredient"} onClose={() => setDraft(null)}>
         {draft ? (
           <form className="grid gap-2" onSubmit={(e) => void saveIngredient(e)}>
@@ -539,11 +557,11 @@ export default function InventoryPage() {
                 when the waybill is signed.
               </p>
             ) : null}
-            {selected.suppliedBy && !canManage ? null : (
+            {(selected.suppliedBy && !canManage) || (!canManage && !canReceive) ? null : (
             <form className="grid gap-2" onSubmit={(e) => void applyStock(e)}>
               <div className="flex flex-wrap gap-1" role="group" aria-label="Stock action">
                 {(["RESTOCK", "WASTE", "COUNT"] as const)
-                  .filter((value) => (value === "RESTOCK" ? !selected.suppliedBy : canManage))
+                  .filter((value) => (value === "RESTOCK" ? !selected.suppliedBy && canReceive : canManage))
                   .map((value) => (
                     <button
                       key={value}
@@ -591,7 +609,7 @@ export default function InventoryPage() {
             </form>
             )}
 
-            {canManage ? (
+            {canSeeStock ? (
               <section>
                 <h3 className="font-semibold">Recent movements</h3>
                 {movements.length === 0 ? (

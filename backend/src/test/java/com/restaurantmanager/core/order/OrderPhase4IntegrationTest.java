@@ -277,6 +277,7 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
     void givenDeliveryOrder_whenStatusUpdatedToOutForDelivery_then200() throws Exception {
         UserEntity customer = createUser("CD1", "+2332700000061", "cd1@x.com", "secret123", Role.CUSTOMER);
         UserEntity cashier = createUser("KD1", "+2332700000161", "kd1@x.com", "secret123", Role.CASHIER);
+        UserEntity chef = createUser("KD1 Chef", "+23327000001619", null, "secret123", Role.CHEF);
         MenuItemEntity item = createMenuItem("DishD1", "29.00");
 
         String body = mockMvc.perform(post("/orders")
@@ -293,11 +294,11 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"CONFIRMED\"}")).andExpect(status().isOk());
         mockMvc.perform(patch("/orders/" + orderId + "/status")
-                .header("Authorization", "Bearer " + accessToken(cashier))
+                .header("Authorization", "Bearer " + accessToken(chef))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"PREPARING\"}")).andExpect(status().isOk());
         mockMvc.perform(patch("/orders/" + orderId + "/status")
-                .header("Authorization", "Bearer " + accessToken(cashier))
+                .header("Authorization", "Bearer " + accessToken(chef))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"READY\"}")).andExpect(status().isOk());
         mockMvc.perform(patch("/orders/" + orderId + "/status")
@@ -312,6 +313,7 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
     void givenDeliveryOrder_whenStatusUpdatedToDelivered_then200() throws Exception {
         UserEntity customer = createUser("CD2", "+2332700000062", "cd2@x.com", "secret123", Role.CUSTOMER);
         UserEntity cashier = createUser("KD2", "+2332700000162", "kd2@x.com", "secret123", Role.CASHIER);
+        UserEntity chef = createUser("KD2 Chef", "+23327000001629", null, "secret123", Role.CHEF);
         MenuItemEntity item = createMenuItem("DishD2", "31.00");
 
         String body = mockMvc.perform(post("/orders")
@@ -328,11 +330,11 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"CONFIRMED\"}")).andExpect(status().isOk());
         mockMvc.perform(patch("/orders/" + orderId + "/status")
-                .header("Authorization", "Bearer " + accessToken(cashier))
+                .header("Authorization", "Bearer " + accessToken(chef))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"PREPARING\"}")).andExpect(status().isOk());
         mockMvc.perform(patch("/orders/" + orderId + "/status")
-                .header("Authorization", "Bearer " + accessToken(cashier))
+                .header("Authorization", "Bearer " + accessToken(chef))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"READY\"}")).andExpect(status().isOk());
         mockMvc.perform(patch("/orders/" + orderId + "/status")

@@ -1,10 +1,11 @@
-export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "RIDER" | "HR";
+export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "RIDER" | "HR" | "CHEF";
 
 export function routeByRole(role: StaffRole): string {
   if (role === "ADMIN") return "/dashboard";
   if (role === "CASHIER") return "/pos";
   if (role === "RIDER") return "/rider";
   if (role === "HR") return "/hr";
+  if (role === "CHEF") return "/kds";
   return "/dashboard";
 }
 

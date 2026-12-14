@@ -1,5 +1,10 @@
 package com.restaurantmanager.core.inventory;
 
+import com.restaurantmanager.core.common.AuditAction;
+import com.restaurantmanager.core.kitchen.KitchenAccessService;
+import com.restaurantmanager.core.kitchen.KitchenPermission;
+import com.restaurantmanager.core.store.common.StoreAuditService;
+
 import com.restaurantmanager.core.branch.BranchRepository;
 import com.restaurantmanager.core.common.ApiException;
 import com.restaurantmanager.core.common.Role;
@@ -35,24 +40,51 @@ import java.util.UUID;
 public class InventoryController {
     private final InventoryService inventoryService;
     private final BranchRepository branchRepository;
+    private final KitchenAccessService kitchenAccess;
+    private final StoreAuditService audit;
 
-    public InventoryController(InventoryService inventoryService, BranchRepository branchRepository) {
+    public InventoryController(InventoryService inventoryService, BranchRepository branchRepository,
+                               KitchenAccessService kitchenAccess, StoreAuditService audit) {
         this.inventoryService = inventoryService;
         this.branchRepository = branchRepository;
+        this.kitchenAccess = kitchenAccess;
+        this.audit = audit;
     }
 
+    /** Kitchen stock is for kitchen staff (kitchen.stock.view): chefs, managers, admins, or anyone granted it. */
     @GetMapping("/ingredients")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    @PreAuthorize("isAuthenticated()")
     public List<InventoryService.IngredientView> ingredients(@AuthenticationPrincipal UserPrincipal principal,
                                                              @RequestParam(required = false) UUID branchId) {
+        kitchenAccess.require(principal, KitchenPermission.VIEW_STOCK, KitchenPermission.RECEIVE_ITEMS);
         return inventoryService.ingredients(readScope(principal, branchId));
     }
 
     @GetMapping("/low-stock")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    @PreAuthorize("isAuthenticated()")
     public List<InventoryService.IngredientView> lowStock(@AuthenticationPrincipal UserPrincipal principal,
                                                           @RequestParam(required = false) UUID branchId) {
+        kitchenAccess.require(principal, KitchenPermission.VIEW_STOCK);
         return inventoryService.lowStock(readScope(principal, branchId));
+    }
+
+    /**
+     * Kitchen stock receipts: deliveries recorded in the kitchen and supplies signed for on store waybills, newest first
+     * (default the last 30 days).
+     */
+    @GetMapping("/receipts")
+    @PreAuthorize("isAuthenticated()")
+    public List<InventoryService.ReceiptView> receipts(@AuthenticationPrincipal UserPrincipal principal,
+                                                       @RequestParam(required = false) Instant from,
+                                                       @RequestParam(required = false) Instant to,
+                                                       @RequestParam(required = false) UUID branchId) {
+        kitchenAccess.require(principal, KitchenPermission.VIEW_STOCK, KitchenPermission.RECEIVE_ITEMS);
+        Instant end = to == null ? Instant.now() : to;
+        Instant start = from == null ? end.minus(30, ChronoUnit.DAYS) : from;
+        if (!start.isBefore(end)) {
+            throw new com.restaurantmanager.core.common.ApiException(400, "Give a from date before the to date");
+        }
+        return inventoryService.receipts(start, end, readScope(principal, branchId));
     }
 
     @PostMapping("/ingredients")
@@ -76,12 +108,22 @@ public class InventoryController {
         return inventoryService.saveIngredient(id, request, readLocationOrNull(principal, branchId));
     }
 
+    /** Receiving a delivery into the kitchen (kitchen.items.receive). Cashiers no longer do this unless granted it. */
     @PostMapping("/ingredients/{id}/restock")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    @PreAuthorize("isAuthenticated()")
     public InventoryService.IngredientView restock(@PathVariable UUID id, @Valid @RequestBody RestockRequest request,
                                                    @AuthenticationPrincipal UserPrincipal principal) {
-        return inventoryService.restock(id, writeLocation(principal, request.branchId()), request.quantity(), request.unitCost(),
+        kitchenAccess.require(principal, KitchenPermission.RECEIVE_ITEMS);
+        UUID location = writeLocation(principal, request.branchId());
+        InventoryService.IngredientView view = inventoryService.restock(id, location, request.quantity(), request.unitCost(),
                 request.supplier(), request.note(), principal.userId());
+        java.util.Map<String, Object> meta = new java.util.LinkedHashMap<>();
+        meta.put("ingredient", view.name());
+        meta.put("quantity", request.quantity());
+        meta.put("branchId", location);
+        meta.put("supplier", request.supplier());
+        audit.log(principal.userId(), AuditAction.KITCHEN_STOCK_RECEIVED, "Ingredient", id, meta);
+        return view;
     }
 
     @PostMapping("/ingredients/{id}/adjust")
@@ -93,16 +135,18 @@ public class InventoryController {
     }
 
     @GetMapping("/ingredients/{id}/movements")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
+    @PreAuthorize("isAuthenticated()")
     public List<InventoryService.MovementView> movements(@AuthenticationPrincipal UserPrincipal principal,
                                                          @PathVariable UUID id,
                                                          @RequestParam(required = false) UUID branchId) {
+        kitchenAccess.require(principal, KitchenPermission.VIEW_STOCK);
         return inventoryService.movements(id, readScope(principal, branchId));
     }
 
     @GetMapping("/menu-items/{menuItemId}/recipe")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
-    public List<InventoryService.RecipeLineView> recipe(@PathVariable UUID menuItemId) {
+    @PreAuthorize("isAuthenticated()")
+    public List<InventoryService.RecipeLineView> recipe(@PathVariable UUID menuItemId, @AuthenticationPrincipal UserPrincipal principal) {
+        kitchenAccess.require(principal, KitchenPermission.VIEW_STOCK);
         return inventoryService.recipe(menuItemId);
     }
 
@@ -115,8 +159,9 @@ public class InventoryController {
 
     /** Ingredients a modifier option (e.g. "Large") uses per unit ordered, on top of the dish's recipe. */
     @GetMapping("/modifier-options/{optionId}/recipe")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
-    public List<InventoryService.RecipeLineView> modifierRecipe(@PathVariable UUID optionId) {
+    @PreAuthorize("isAuthenticated()")
+    public List<InventoryService.RecipeLineView> modifierRecipe(@PathVariable UUID optionId, @AuthenticationPrincipal UserPrincipal principal) {
+        kitchenAccess.require(principal, KitchenPermission.VIEW_STOCK);
         return inventoryService.modifierRecipe(optionId);
     }
 
@@ -142,7 +187,7 @@ public class InventoryController {
     // ------------------------------------------------------------ which stock
 
     private boolean branchBound(UserPrincipal principal) {
-        return (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER) && principal.branchId() != null;
+        return (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER || principal.role() == Role.CHEF) && principal.branchId() != null;
     }
 
     private boolean anyBranches() {

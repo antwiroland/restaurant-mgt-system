@@ -46,7 +46,10 @@ describe("HR role in the web app", () => {
   test("givenHrRole_whenNavigating_thenOnlyHrAndOwnAccountAreReachable", () => {
     expect(routeByRole("HR")).toBe("/hr");
     const groups = navForRole("HR", () => true).map((g) => g.title);
-    expect(groups).toEqual(["Human Resources", "You"]);
+    // HR rules live in Settings > HR, so HR officers reach Settings and nothing else outside HR
+    expect(groups).toEqual(["Human Resources", "Admin", "You"]);
+    expect(navForRole("HR", () => true).find((g) => g.title === "Admin")?.items.map((i) => i.href)).toEqual(["/settings"]);
+    expect(canAccessPath("HR", "/settings/hr")).toBe(true);
     for (const path of ["/dashboard", "/pos", "/orders", "/kds", "/reports", "/users", "/schedule", "/somewhere-new"]) {
       expect(canAccessPath("HR", path)).toBe(false);
     }

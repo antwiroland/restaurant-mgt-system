@@ -103,7 +103,7 @@ class OrderTrackingIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.progress.stage").value("PAYMENT_CONFIRMED"));
         mockMvc.perform(patch("/orders/" + order.get("id").asText() + "/status")
-                        .header("Authorization", "Bearer " + accessToken(cashier))
+                        .header("Authorization", "Bearer " + accessToken(createUser("Chef", "+233300000591", null, "secret123", Role.CHEF)))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PREPARING\"}"))
                 .andExpect(status().isOk());
 

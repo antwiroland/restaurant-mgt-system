@@ -32,12 +32,14 @@ class TableSittingIntegrationTest extends BaseIntegrationTest {
 
     private MenuItemEntity jollof;
     private UserEntity cashier;
+    private UserEntity chef;
     private UserEntity manager;
 
     @BeforeEach
     void setUpData() {
         jollof = menuItem("Jollof", "40.00");
         cashier = createUser("Cashier", "+233300000201", "cashier-sitting@x.com", "secret123", Role.CASHIER);
+        chef = createUser("Chef", "+233300000291", null, "secret123", Role.CHEF);
         manager = createUser("Manager", "+233300000202", "manager-sitting@x.com", "secret123", Role.MANAGER);
     }
 
@@ -115,7 +117,7 @@ class TableSittingIntegrationTest extends BaseIntegrationTest {
             if (next.equals("CONFIRMED") && !orderRepository.findById(orderId).orElseThrow().getStatus().name().equals("PENDING")) {
                 continue;
             }
-            mockMvc.perform(patch("/orders/" + orderId + "/status").header("Authorization", "Bearer " + accessToken(cashier))
+            mockMvc.perform(patch("/orders/" + orderId + "/status").header("Authorization", "Bearer " + accessToken(next.equals("PREPARING") || next.equals("READY") ? chef : cashier))
                             .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"" + next + "\"}"))
                     .andExpect(status().isOk());
         }

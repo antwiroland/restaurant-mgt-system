@@ -36,7 +36,7 @@ import java.util.stream.Collectors;
 /** Stores per branch: one central store, or a central store with departmental sub-stores. */
 @Service
 public class StoreLocationService {
-    private static final Set<Role> STAFF = EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER);
+    private static final Set<Role> STAFF = EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER, Role.CHEF);
 
     private final StoreRepository storeRepository;
     private final BranchRepository branchRepository;

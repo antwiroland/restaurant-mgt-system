@@ -7,6 +7,9 @@ import { Icon } from "@/components/Icon";
 import { Spinner } from "@/components/Spinner";
 import { useStaffSession } from "@/components/SessionProvider";
 import { stationLabel } from "@/features/dining/dining";
+import { KitchenGuard } from "@/features/kitchen/KitchenGuard";
+import { useKitchenAccess } from "@/features/kitchen/KitchenAccessContext";
+import { KITCHEN } from "@/lib/kitchenApi";
 import { getBranches, getKdsBoard, getMenuCategories, sendOrderToPrinter, setOrderItemReady, updateOrderStatus, type BranchRecord, type KdsBoardRecord, type KdsOrderCard } from "@/lib/apiClient";
 
 const COLUMNS: Array<keyof KdsBoardRecord["columns"]> = ["PENDING", "CONFIRMED", "PREPARING", "READY"];
@@ -26,8 +29,25 @@ const kdsBtn =
 
 type KdsAdvanceStatus = "CONFIRMED" | "PREPARING" | "READY" | "COMPLETED";
 
+/** The kitchen display is for kitchen staff (kitchen.orders.view); a cashier who types /kds is turned away. */
 export default function KdsPage() {
+  return (
+    <KitchenGuard anyOf={[KITCHEN.VIEW_ORDERS]}>
+      <KdsBoardScreen />
+    </KitchenGuard>
+  );
+}
+
+function KdsBoardScreen() {
   const { session, loading, authenticatedFetch } = useStaffSession();
+  const { can } = useKitchenAccess();
+  const role = session?.user.role;
+  // Each button needs its own permission; serving at the table stays with the front of house.
+  const permissions = {
+    update: can(KITCHEN.UPDATE_ORDERS),
+    tickItems: can(KITCHEN.MANAGE_DISPLAY),
+    frontOfHouse: role === "ADMIN" || role === "MANAGER" || role === "CASHIER",
+  };
   const getToken = useAccessTokenGetter();
   const [board, setBoard] = useState<KdsBoardRecord | null>(null);
   const [branches, setBranches] = useState<BranchRecord[]>([]);
@@ -294,6 +314,7 @@ export default function KdsPage() {
                     card={card}
                     busy={busyOrderId === card.orderId}
                     compact={compactMode}
+                    permissions={permissions}
                     onMove={moveOrder}
                     onToggleItem={toggleItem}
                     onPrint={printTicket}
@@ -352,6 +373,7 @@ function OrderCard({
   card,
   busy,
   compact,
+  permissions,
   onMove,
   onToggleItem,
   onPrint,
@@ -359,11 +381,13 @@ function OrderCard({
   card: KdsOrderCard;
   busy: boolean;
   compact: boolean;
+  permissions: { update: boolean; tickItems: boolean; frontOfHouse: boolean };
   onMove: (orderId: string, status: KdsAdvanceStatus) => void;
   onToggleItem: (orderId: string, itemId: string, ready: boolean) => void;
   onPrint: (orderId: string) => void;
 }) {
-  const action = nextAction(card);
+  const next = nextAction(card);
+  const action = next && (next.status === "COMPLETED" ? permissions.frontOfHouse : permissions.update) ? next : null;
   const age = ageMeta(card.createdAt);
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
   const [touchStartY, setTouchStartY] = useState<number | null>(null);
@@ -456,7 +480,7 @@ function OrderCard({
 
       <ul className={`mt-3 divide-y divide-night-line ${compact ? "text-base" : "text-lg"}`}>
         {card.items.map((item, index) => {
-          const canTick = !!item.id && card.status !== "PENDING";
+          const canTick = !!item.id && card.status !== "PENDING" && permissions.tickItems;
           return (
             <li key={item.id ?? `${item.name}-${index}`}>
               <button
@@ -464,7 +488,8 @@ function OrderCard({
                 disabled={!canTick || busy}
                 onClick={() => item.id && onToggleItem(card.orderId, item.id, !item.ready)}
                 aria-pressed={!!item.ready}
-                title={canTick ? (item.ready ? "Tap to mark not ready" : "Tap when this item is ready") : "Accept the order first"}
+                title={canTick ? (item.ready ? "Tap to mark not ready" : "Tap when this item is ready")
+                  : !permissions.tickItems ? "Only kitchen staff mark items ready" : "Accept the order first"}
                 className={`flex w-full gap-3 rounded-lg py-2 text-left transition-colors ${canTick ? "hover:bg-night-raised" : "cursor-default"} ${item.ready ? "opacity-55" : ""}`}
               >
                 <span className={`grid h-8 min-w-8 shrink-0 place-items-center rounded-md px-1.5 font-display font-extrabold tabular ${item.ready ? "bg-success text-white" : "bg-night-raised text-gold"}`}>

@@ -62,8 +62,8 @@ export function SettingsShell({ children }: { children: ReactNode }) {
       {error ? <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} /> : null}
       {!overview && !error ? <Skeleton className="h-64" /> : null}
       {overview ? (
-        <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
-          <nav aria-label="Settings sections" className="lg:sticky lg:top-4 lg:self-start">
+        <div className="grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
+          <nav aria-label="Settings sections" className="min-w-0 lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
             <ul className="flex gap-1 overflow-x-auto lg:grid lg:overflow-visible">
               {links.map((link) => {
                 const href = `/settings/${link.key}`;
@@ -71,12 +71,12 @@ export function SettingsShell({ children }: { children: ReactNode }) {
                 return (
                   <li key={link.key}>
                     <Link href={href} aria-current={active ? "page" : undefined}
-                      className={`block whitespace-nowrap rounded-lg px-3 py-2 text-sm ${active ? "bg-brand-subtle font-semibold text-ink" : "hover:bg-brand-subtle"}`}>
+                      className={`block whitespace-nowrap rounded-lg px-3 py-2 text-sm lg:whitespace-normal lg:break-words ${active ? "bg-brand-subtle font-semibold text-ink" : "hover:bg-brand-subtle"}`}>
                       <span className="flex items-center justify-between gap-2">
                         {link.label}
                         {link.readOnly ? <span className="text-xs text-ink-muted">view</span> : null}
                       </span>
-                      <span className="hidden text-xs text-ink-muted lg:block">{SECTION_DESCRIPTIONS[link.key]}</span>
+                      <span className="hidden text-xs leading-snug text-ink-muted lg:block">{SECTION_DESCRIPTIONS[link.key]}</span>
                     </Link>
                   </li>
                 );

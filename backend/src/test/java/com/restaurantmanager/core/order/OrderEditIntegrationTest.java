@@ -89,7 +89,7 @@ class OrderEditIntegrationTest extends BaseIntegrationTest {
         OrderEntity confirmed = orderRepository.findById(orderId).orElseThrow();
         confirmed.setStatus(OrderStatus.CONFIRMED);
         orderRepository.save(confirmed);
-        mockMvc.perform(get("/kds/board").header("Authorization", bearer(cashier)))
+        mockMvc.perform(get("/kds/board").header("Authorization", bearer(createUser("Chef", "+233270000093", null, "secret123", Role.CHEF))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.columns.CONFIRMED[?(@.orderId == '" + orderId + "')].editVersion").value(1))
                 .andExpect(jsonPath("$.columns.CONFIRMED[?(@.orderId == '" + orderId + "')].changeSummary")

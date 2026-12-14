@@ -36,11 +36,13 @@ class GuestRatingWindowIntegrationTest extends BaseIntegrationTest {
 
     private MenuItemEntity jollof;
     private UserEntity cashier;
+    private UserEntity chef;
 
     @BeforeEach
     void setUpData() {
         jollof = menuItem();
         cashier = createUser("Cashier", "+233300000301", "cashier-rating@x.com", "secret123", Role.CASHIER);
+        chef = createUser("Chef", "+233300000391", null, "secret123", Role.CHEF);
     }
 
     @Test
@@ -107,7 +109,7 @@ class GuestRatingWindowIntegrationTest extends BaseIntegrationTest {
 
     private void serve(UUID orderId) throws Exception {
         for (String next : new String[]{"CONFIRMED", "PREPARING", "READY", "COMPLETED"}) {
-            mockMvc.perform(patch("/orders/" + orderId + "/status").header("Authorization", "Bearer " + accessToken(cashier))
+            mockMvc.perform(patch("/orders/" + orderId + "/status").header("Authorization", "Bearer " + accessToken(next.equals("PREPARING") || next.equals("READY") ? chef : cashier))
                             .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"" + next + "\"}"))
                     .andExpect(status().isOk());
         }

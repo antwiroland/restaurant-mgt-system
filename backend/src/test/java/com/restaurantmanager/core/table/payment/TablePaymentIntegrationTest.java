@@ -39,12 +39,14 @@ class TablePaymentIntegrationTest extends BaseIntegrationTest {
 
     private MenuItemEntity jollof;
     private UserEntity cashier;
+    private UserEntity chef;
     private UserEntity manager;
 
     @BeforeEach
     void setUpData() {
         jollof = menuItem("Jollof", "40.00");
         cashier = createUser("Esi Waiter", "+233300000201", "esi@x.com", "secret123", Role.CASHIER);
+        chef = createUser("Chef", "+233300000292", null, "secret123", Role.CHEF);
         manager = createUser("Kojo Manager", "+233300000202", "kojo@x.com", "secret123", Role.MANAGER);
     }
 
@@ -140,7 +142,7 @@ class TablePaymentIntegrationTest extends BaseIntegrationTest {
 
     private void serve(UUID orderId) throws Exception {
         for (String next : new String[]{"CONFIRMED", "PREPARING", "READY", "COMPLETED"}) {
-            mockMvc.perform(patch("/orders/" + orderId + "/status").header("Authorization", "Bearer " + accessToken(cashier))
+            mockMvc.perform(patch("/orders/" + orderId + "/status").header("Authorization", "Bearer " + accessToken(next.equals("PREPARING") || next.equals("READY") ? chef : cashier))
                             .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"" + next + "\"}"))
                     .andExpect(status().isOk());
         }

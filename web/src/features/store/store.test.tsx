@@ -39,7 +39,7 @@ describe("Store navigation", () => {
   });
 
   test("givenOperationsNav_whenBuilt_thenKitchenStockIsNamedApartFromStore", () => {
-    const labels = navForRole("MANAGER").flatMap((g) => g.items).filter((i) => i.href === "/inventory").map((i) => i.label);
+    const labels = navForRole("MANAGER", undefined, undefined, () => true).flatMap((g) => g.items).filter((i) => i.href === "/inventory").map((i) => i.label);
     expect(labels).toEqual(["Kitchen Stock & Recipes"]);
   });
 

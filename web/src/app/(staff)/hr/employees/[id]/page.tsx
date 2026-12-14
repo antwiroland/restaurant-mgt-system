@@ -427,6 +427,7 @@ function StatusModal({ employee, canArchive, onClose, onDone }: {
 
 const LOGIN_ROLES: { value: string; label: string; adminOnly: boolean }[] = [
   { value: "CASHIER", label: "Cashier / floor staff", adminOnly: false },
+  { value: "CHEF", label: "Chef / kitchen staff", adminOnly: false },
   { value: "RIDER", label: "Delivery rider", adminOnly: false },
   { value: "MANAGER", label: "Branch manager", adminOnly: true },
   { value: "HR", label: "HR officer", adminOnly: true },

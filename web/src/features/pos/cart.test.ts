@@ -42,10 +42,11 @@ describe("POS cart with modifiers", () => {
 });
 
 describe("role-aware navigation", () => {
-  test("cashiers get service tools but not owner analytics or admin", () => {
-    const hrefs = navForRole("CASHIER").flatMap((g) => g.items.map((i) => i.href));
+  test("cashiers get service tools but not owner analytics, admin or the kitchen", () => {
+    const hrefs = navForRole("CASHIER", undefined, undefined, () => false).flatMap((g) => g.items.map((i) => i.href));
     expect(hrefs).toContain("/pos");
-    expect(hrefs).toContain("/kds");
+    expect(hrefs).not.toContain("/kds");
+    expect(hrefs).not.toContain("/inventory");
     expect(hrefs).not.toContain("/dashboard");
     expect(hrefs).not.toContain("/users");
     expect(canAccessPath("CASHIER", "/menu")).toBe(false);
