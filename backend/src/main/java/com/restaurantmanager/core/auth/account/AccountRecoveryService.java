@@ -48,7 +48,7 @@ public class AccountRecoveryService {
     private final AuditService auditService;
     private final SecurityGuardService securityGuardService;
     private final String publicWebUrl;
-    private final String venueName;
+    private final com.restaurantmanager.core.profile.RestaurantProfileService profile;
 
     public AccountRecoveryService(AccountTokenRepository tokenRepository,
                                   UserRepository userRepository,
@@ -59,7 +59,7 @@ public class AccountRecoveryService {
                                   AuditService auditService,
                                   SecurityGuardService securityGuardService,
                                   @Value("${app.public-web-url:http://localhost:3000}") String publicWebUrl,
-                                  @Value("${app.venue-name:Restaurant}") String venueName) {
+                                  com.restaurantmanager.core.profile.RestaurantProfileService profile) {
         this.tokenRepository = tokenRepository;
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -69,7 +69,7 @@ public class AccountRecoveryService {
         this.auditService = auditService;
         this.securityGuardService = securityGuardService;
         this.publicWebUrl = publicWebUrl.replaceAll("/+$", "");
-        this.venueName = venueName;
+        this.profile = profile;
     }
 
     /** Always succeeds from the caller's point of view so account existence is never revealed. */
@@ -159,7 +159,7 @@ public class AccountRecoveryService {
         String token = issue(user, AccountTokenEntity.Purpose.PASSWORD_RESET, RESET_TTL, null);
         String link = publicWebUrl + "/reset-password?token=" + token;
         if (user.getEmail() != null && !user.getEmail().isBlank()) {
-            emailGateway.send(user.getEmail(), venueName + ": reset your password", """
+            emailGateway.send(user.getEmail(), profile.displayName() + ": reset your password", """
                     Hello %s,
 
                     We received a request to reset your password. Open this link within 30 minutes to choose a new one:
@@ -169,7 +169,7 @@ public class AccountRecoveryService {
                     If you did not ask for this, you can ignore this email; your password stays the same.
                     """.formatted(user.getName(), link));
         } else {
-            smsGateway.send(user.getPhone(), venueName + ": reset your password within 30 minutes: " + link);
+            smsGateway.send(user.getPhone(), profile.displayName() + ": reset your password within 30 minutes: " + link);
         }
         auditService.log(user, AuditAction.PASSWORD_RESET_REQUESTED, "User", user.getId(),
                 requestedBy == null ? "{\"by\":\"self\"}" : "{\"by\":\"" + requestedBy + "\"}", ipAddress);
@@ -184,7 +184,7 @@ public class AccountRecoveryService {
         }
         tokenRepository.invalidateOpen(user.getId(), AccountTokenEntity.Purpose.EMAIL_VERIFICATION, Instant.now());
         String token = issue(user, AccountTokenEntity.Purpose.EMAIL_VERIFICATION, VERIFY_TTL, user.getEmail());
-        emailGateway.send(user.getEmail(), venueName + ": confirm your email", """
+        emailGateway.send(user.getEmail(), profile.displayName() + ": confirm your email", """
                 Hello %s,
 
                 Please confirm this email address for your account:

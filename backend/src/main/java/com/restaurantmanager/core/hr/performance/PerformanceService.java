@@ -507,7 +507,7 @@ public class PerformanceService {
         reviewRepository.save(review);
         audit.log(access.userId(), AuditAction.HR_PERFORMANCE_REVIEW_RELEASED, "Review", id, Map.of());
         employeeRepository.findById(review.getEmployeeId()).map(EmployeeEntity::getUserId).ifPresent(userId ->
-                push.notifyUsers(List.of(userId), "Your performance review is ready",
+                push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, List.of(userId), "Your performance review is ready",
                         "Your review for " + requireCycle(review.getCycleId()).getName() + " has been shared with you.",
                         Map.of("type", "HR_REVIEW_RELEASED", "reviewId", id.toString())));
         return reviewDetail(review, false);
@@ -771,7 +771,7 @@ public class PerformanceService {
 
     private void notifyAssigned(ReviewCycleEntity cycle, List<UUID> userIds) {
         if (userIds.isEmpty()) return;
-        push.notifyUsers(userIds.stream().distinct().toList(), "Performance review assigned",
+        push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, userIds.stream().distinct().toList(), "Performance review assigned",
                 "You have evaluations to complete for " + cycle.getName() + " by " + cycle.getReviewDue() + ".",
                 Map.of("type", "HR_REVIEW_ASSIGNED", "cycleId", cycle.getId().toString()));
     }

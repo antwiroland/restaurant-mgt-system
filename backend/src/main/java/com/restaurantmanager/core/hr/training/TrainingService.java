@@ -775,7 +775,7 @@ public class TrainingService {
     private void notifyEmployees(Collection<UUID> employeeIds, String title, String body, UUID courseId) {
         List<UUID> users = employeeRepository.findByIdIn(new HashSet<>(employeeIds)).stream().map(EmployeeEntity::getUserId).filter(Objects::nonNull).distinct().toList();
         if (!users.isEmpty()) {
-            push.notifyUsers(users, title, body, Map.of("type", "HR_TRAINING", "courseId", courseId.toString()));
+            push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, users, title, body, Map.of("type", "HR_TRAINING", "courseId", courseId.toString()));
         }
     }
 

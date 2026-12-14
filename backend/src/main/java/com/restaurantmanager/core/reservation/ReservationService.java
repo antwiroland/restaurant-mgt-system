@@ -41,6 +41,7 @@ public class ReservationService {
     private final AuditService auditService;
     private final ReservationTableHolds tableHolds;
     private final com.restaurantmanager.core.reservation.deposit.ReservationDepositService deposits;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
     public ReservationService(ReservationRepository reservationRepository,
                               UserRepository userRepository,
@@ -48,7 +49,9 @@ public class ReservationService {
                               SecureCodes secureCodes,
                               AuditService auditService,
                               ReservationTableHolds tableHolds,
-                              com.restaurantmanager.core.reservation.deposit.ReservationDepositService deposits) {
+                              com.restaurantmanager.core.reservation.deposit.ReservationDepositService deposits,
+                              com.restaurantmanager.core.settings.SettingsService settings) {
+        this.settings = settings;
         this.reservationRepository = reservationRepository;
         this.userRepository = userRepository;
         this.notifier = notifier;
@@ -63,6 +66,11 @@ public class ReservationService {
         // Lock the table row so two simultaneous bookings for the same slot cannot both pass the clash check.
         RestaurantTableEntity table = reservationRepository.lockTable(request.tableId())
                 .orElseThrow(() -> new ApiException(404, "Table not found"));
+        // Settings > Tables (per branch): customers and guests may book online only while it is switched on; staff can always book.
+        if ((principal == null || principal.role() == Role.CUSTOMER)
+                && !settings.tables(table.getBranch() == null ? null : table.getBranch().getId()).onlineReservationsEnabled()) {
+            throw new ApiException(403, "Online reservations are closed. Please call the restaurant to book.");
+        }
 
         int durationMins = request.durationMins() == null ? DEFAULT_DURATION_MINS : request.durationMins();
         Instant requestedStart = request.reservedAt();

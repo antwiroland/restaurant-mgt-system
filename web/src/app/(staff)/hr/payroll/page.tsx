@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
@@ -8,7 +9,6 @@ import { EmptyState, ErrorState, PageHeader, humanize } from "@/components/ui";
 import { useStaffSession } from "@/components/SessionProvider";
 import { useHrAccess } from "@/features/hr/HrAccessContext";
 import { HrGuard, Field, errorMessage, formatDate } from "@/features/hr/ui";
-import { PayrollRulesPanel } from "@/features/hr/payroll/PayrollRulesPanel";
 import { PayoutBatchesPanel } from "@/features/hr/payroll/payouts/PayoutBatchesPanel";
 import { PayrollRunDrawer } from "@/features/hr/payroll/PayrollRunDrawer";
 import { money, runTone } from "@/features/hr/payroll/payrollUtils";
@@ -84,7 +84,7 @@ function Payroll() {
         {can("hr.payroll.pay", "hr.payroll.approve", "hr.payroll.view") ? (
           <button type="button" role="tab" aria-selected={tab === "payouts"} onClick={() => setTab("payouts")}>Payouts</button>
         ) : null}
-        <button type="button" role="tab" aria-selected={tab === "rules"} onClick={() => setTab("rules")}>Deductions &amp; contributions</button>
+        <Link role="tab" aria-selected={false} href="/settings/payroll" title="Moved to Settings">Deductions &amp; contributions (Settings)</Link>
       </div>
       {error ? <ErrorState message={error} onRetry={load} /> : null}
 
@@ -114,7 +114,6 @@ function Payroll() {
         </section>
       ) : null}
       {tab === "payouts" ? <PayoutBatchesPanel /> : null}
-      {tab === "rules" ? <PayrollRulesPanel branchId={branchId || undefined} /> : null}
 
       {creating ? (
         <NewRunModal branchId={branchId} onClose={() => setCreating(false)}

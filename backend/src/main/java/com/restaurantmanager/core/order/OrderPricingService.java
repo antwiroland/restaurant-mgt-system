@@ -143,13 +143,15 @@ public class OrderPricingService {
         int points = loyaltyPointsToRedeem == null ? 0 : loyaltyPointsToRedeem;
         if (points > 0 && order.getCustomerUserId() != null) {
             BigDecimal payable = afterOffers.subtract(order.getPromoDiscount()).add(order.getDeliveryFee());
-            var props = loyaltyAccountService.props();
-            BigDecimal cap = payable.multiply(BigDecimal.valueOf(props.getMaxRedeemPercent()))
-                    .divide(BigDecimal.valueOf(100), 2, RoundingMode.DOWN);
-            int usable = Math.min(points, loyaltyAccountService.balance(order.getCustomerUserId()));
-            BigDecimal discount = props.getPointValue().multiply(BigDecimal.valueOf(usable)).min(cap).setScale(2, RoundingMode.DOWN);
-            order.setLoyaltyDiscount(discount);
-            order.setLoyaltyPointsRedeemed(discount.divide(props.getPointValue(), 0, RoundingMode.DOWN).intValue());
+            var rules = loyaltyAccountService.rules();
+            if (rules.enabled() && points >= rules.minRedeemPoints()) {
+                BigDecimal cap = payable.multiply(BigDecimal.valueOf(rules.maxRedeemPercent()))
+                        .divide(BigDecimal.valueOf(100), 2, RoundingMode.DOWN);
+                int usable = Math.min(points, loyaltyAccountService.balance(order.getCustomerUserId()));
+                BigDecimal discount = rules.pointValue().multiply(BigDecimal.valueOf(usable)).min(cap).setScale(2, RoundingMode.DOWN);
+                order.setLoyaltyDiscount(discount);
+                order.setLoyaltyPointsRedeemed(discount.divide(rules.pointValue(), 0, RoundingMode.DOWN).intValue());
+            }
         }
         order.recalculateTotal();
         var breakdown = billingService.preview(order.getType(), order.discountedSubtotal(), order.getDeliveryFee());

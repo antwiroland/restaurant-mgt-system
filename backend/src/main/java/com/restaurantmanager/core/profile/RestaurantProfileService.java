@@ -6,7 +6,6 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,13 +17,18 @@ import java.util.UUID;
 
 @Service
 public class RestaurantProfileService {
-    private final RestaurantProfileRepository repository;
-    private final String defaultName;
+    /** Name used until the profile is saved (the first start imports VENUE_NAME into the profile). */
+    static final String DEFAULT_NAME = "Restaurant";
 
-    public RestaurantProfileService(RestaurantProfileRepository repository,
-                                    @Value("${app.venue-name:Restaurant}") String defaultName) {
+    private final RestaurantProfileRepository repository;
+    private final com.restaurantmanager.core.audit.AuditService audit;
+    private final com.restaurantmanager.core.user.UserRepository users;
+
+    public RestaurantProfileService(RestaurantProfileRepository repository, com.restaurantmanager.core.audit.AuditService audit,
+                                    com.restaurantmanager.core.user.UserRepository users) {
         this.repository = repository;
-        this.defaultName = defaultName;
+        this.audit = audit;
+        this.users = users;
     }
 
     @Transactional(readOnly = true)
@@ -32,15 +36,24 @@ public class RestaurantProfileService {
         return toView(load());
     }
 
-    /** Used by receipts and notifications. */
+    /** The restaurant's name: receipts, emails, SMS, QR pages and documents (Settings > General). */
     @Transactional(readOnly = true)
     public String displayName() {
         return load().getName();
     }
 
+    /** The currency the restaurant trades in (Settings > General): payments, contracts and money shown to customers. */
+    @Transactional(readOnly = true)
+    public String currency() {
+        String currency = load().getCurrency();
+        return currency == null || currency.isBlank() ? "GHS" : currency;
+    }
+
     @Transactional
     public ProfileView update(ProfileRequest request, UUID actorId) {
         RestaurantProfileEntity profile = load();
+        String previousName = profile.getName();
+        String previousCurrency = profile.getCurrency();
         profile.setName(request.name().trim());
         profile.setTagline(blankToNull(request.tagline()));
         profile.setAbout(blankToNull(request.about()));
@@ -57,13 +70,17 @@ public class RestaurantProfileService {
         profile.setLongitude(request.longitude());
         profile.setReceiptFooter(blankToNull(request.receiptFooter()));
         profile.setUpdatedBy(actorId);
-        return toView(repository.save(profile));
+        ProfileView saved = toView(repository.save(profile));
+        audit.log(actorId == null ? null : users.findById(actorId).orElse(null), com.restaurantmanager.core.common.AuditAction.SETTINGS_CHANGED,
+                "settings.general", null, "{\"section\":\"general\",\"nameChanged\":" + !java.util.Objects.equals(previousName, saved.name())
+                        + ",\"currencyChanged\":" + !java.util.Objects.equals(previousCurrency, saved.currency()) + "}", null);
+        return saved;
     }
 
     private RestaurantProfileEntity load() {
         return repository.findById(RestaurantProfileEntity.SINGLETON_ID).orElseGet(() -> {
             RestaurantProfileEntity fresh = new RestaurantProfileEntity();
-            fresh.setName(defaultName);
+            fresh.setName(DEFAULT_NAME);
             return fresh;
         });
     }

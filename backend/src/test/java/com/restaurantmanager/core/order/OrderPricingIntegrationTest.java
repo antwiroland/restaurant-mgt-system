@@ -2,7 +2,6 @@ package com.restaurantmanager.core.order;
 
 import com.restaurantmanager.core.BaseIntegrationTest;
 import com.restaurantmanager.core.common.Role;
-import com.restaurantmanager.core.config.PaymentProps;
 import com.restaurantmanager.core.loyalty.LoyaltyBalanceEntity;
 import com.restaurantmanager.core.menu.CategoryEntity;
 import com.restaurantmanager.core.menu.MenuItemEntity;
@@ -32,7 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class OrderPricingIntegrationTest extends BaseIntegrationTest {
     @Autowired
-    private PaymentProps paymentProps;
+    private com.restaurantmanager.core.settings.SettingsService settingsService;
 
     private UserEntity customer;
     private UserEntity manager;
@@ -234,7 +233,7 @@ class OrderPricingIntegrationTest extends BaseIntegrationTest {
 
     private String signature(String payload) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA512");
-        mac.init(new SecretKeySpec(paymentProps.getPaystack().getSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
+        mac.init(new SecretKeySpec(settingsService.payments().paystackSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
         return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
     }
 

@@ -3,7 +3,6 @@ package com.restaurantmanager.core.reservation;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.restaurantmanager.core.BaseIntegrationTest;
 import com.restaurantmanager.core.common.Role;
-import com.restaurantmanager.core.config.PaymentProps;
 import com.restaurantmanager.core.menu.CategoryEntity;
 import com.restaurantmanager.core.menu.MenuItemEntity;
 import com.restaurantmanager.core.order.OrderEntity;
@@ -49,7 +48,7 @@ class ReservationDepositIntegrationTest extends BaseIntegrationTest {
     private static final long HOUR = 3600;
 
     @Autowired
-    private PaymentProps paymentProps;
+    private com.restaurantmanager.core.settings.SettingsService settingsService;
     @Autowired
     private ReservationService reservationService;
 
@@ -342,7 +341,7 @@ class ReservationDepositIntegrationTest extends BaseIntegrationTest {
 
     private void sendWebhook(String payload) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA512");
-        mac.init(new SecretKeySpec(paymentProps.getPaystack().getSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
+        mac.init(new SecretKeySpec(settingsService.payments().paystackSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
         String signature = HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
         mockMvc.perform(post("/payments/webhook").header("x-paystack-signature", signature)
                         .contentType(MediaType.APPLICATION_JSON).content(payload))

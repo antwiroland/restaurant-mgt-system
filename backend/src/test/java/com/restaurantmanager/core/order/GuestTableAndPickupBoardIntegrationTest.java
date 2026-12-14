@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.restaurantmanager.core.BaseIntegrationTest;
 import com.restaurantmanager.core.common.AfterCommit;
 import com.restaurantmanager.core.common.Role;
-import com.restaurantmanager.core.config.PaymentProps;
 import com.restaurantmanager.core.menu.CategoryEntity;
 import com.restaurantmanager.core.menu.MenuItemEntity;
 import com.restaurantmanager.core.table.RestaurantTableEntity;
@@ -37,7 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Guests at a table (no account): order with a phone number, pay the whole order; the public pickup board. */
 class GuestTableAndPickupBoardIntegrationTest extends BaseIntegrationTest {
     @Autowired
-    private PaymentProps paymentProps;
+    private com.restaurantmanager.core.settings.SettingsService settingsService;
     @Autowired
     private PlatformTransactionManager transactionManager;
     @Autowired
@@ -324,7 +323,7 @@ class GuestTableAndPickupBoardIntegrationTest extends BaseIntegrationTest {
     private void succeed(String reference) throws Exception {
         String payload = "{\"event\":\"charge.success\",\"data\":{\"id\":\"evt-" + reference + "\",\"status\":\"success\",\"reference\":\"" + reference + "\"}}";
         Mac mac = Mac.getInstance("HmacSHA512");
-        mac.init(new SecretKeySpec(paymentProps.getPaystack().getSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
+        mac.init(new SecretKeySpec(settingsService.payments().paystackSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
         String signature = HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
         mockMvc.perform(post("/payments/webhook").header("X-Paystack-Signature", signature)
                         .contentType(MediaType.APPLICATION_JSON).content(payload))

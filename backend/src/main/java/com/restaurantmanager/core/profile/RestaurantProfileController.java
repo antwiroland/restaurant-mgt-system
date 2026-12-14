@@ -14,9 +14,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/restaurant/profile")
 public class RestaurantProfileController {
     private final RestaurantProfileService service;
+    private final com.restaurantmanager.core.settings.SettingsAccessService settingsAccess;
 
-    public RestaurantProfileController(RestaurantProfileService service) {
+    public RestaurantProfileController(RestaurantProfileService service,
+                                       com.restaurantmanager.core.settings.SettingsAccessService settingsAccess) {
         this.service = service;
+        this.settingsAccess = settingsAccess;
     }
 
     /** Public: customer pages, receipts and apps read the restaurant's name, hours and contact details. */
@@ -25,10 +28,12 @@ public class RestaurantProfileController {
         return service.get();
     }
 
+    /** Settings > General: admins, or staff an admin granted "settings.general.manage". */
     @PutMapping
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     public RestaurantProfileService.ProfileView update(@Valid @RequestBody RestaurantProfileService.ProfileRequest request,
                                                        @AuthenticationPrincipal UserPrincipal principal) {
+        settingsAccess.access(principal).requireManage(com.restaurantmanager.core.settings.SettingsSection.GENERAL);
         return service.update(request, principal.userId());
     }
 }

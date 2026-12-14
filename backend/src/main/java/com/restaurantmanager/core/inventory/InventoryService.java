@@ -15,7 +15,6 @@ import com.restaurantmanager.core.order.OrderRepository;
 import com.restaurantmanager.core.order.OrderStatus;
 import com.restaurantmanager.core.store.catalog.StoreItemEntity;
 import com.restaurantmanager.core.store.catalog.StoreItemRepository;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.CacheManager;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -64,7 +63,7 @@ public class InventoryService {
     private final SimpMessagingTemplate messagingTemplate;
     private final ApplicationEventPublisher eventPublisher;
     private final StoreItemRepository storeItemRepository;
-    private final boolean blockWhenInsufficient;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
     public InventoryService(IngredientRepository ingredientRepository,
                             IngredientStockRepository stockRepository,
@@ -81,7 +80,7 @@ public class InventoryService {
                             SimpMessagingTemplate messagingTemplate,
                             ApplicationEventPublisher eventPublisher,
                             StoreItemRepository storeItemRepository,
-                            @Value("${inventory.block-when-insufficient:true}") boolean blockWhenInsufficient) {
+                            com.restaurantmanager.core.settings.SettingsService settings) {
         this.ingredientRepository = ingredientRepository;
         this.stockRepository = stockRepository;
         this.recipeRepository = recipeRepository;
@@ -97,7 +96,7 @@ public class InventoryService {
         this.messagingTemplate = messagingTemplate;
         this.eventPublisher = eventPublisher;
         this.storeItemRepository = storeItemRepository;
-        this.blockWhenInsufficient = blockWhenInsufficient;
+        this.settings = settings;
     }
 
     /** Which stock a request is about: one location (branchId may be null), or every location. */
@@ -184,7 +183,7 @@ public class InventoryService {
         if (rows.isEmpty()) {
             return;
         }
-        if (blockWhenInsufficient) {
+        if (settings.inventory().blockWhenInsufficient()) {
             for (IngredientStockEntity row : rows) {
                 UUID id = row.getIngredient().getId();
                 BigDecimal extra = required.getOrDefault(id, BigDecimal.ZERO).subtract(used.getOrDefault(id, BigDecimal.ZERO));
@@ -227,7 +226,7 @@ public class InventoryService {
         if (rows.isEmpty()) {
             return;
         }
-        if (blockWhenInsufficient) {
+        if (settings.inventory().blockWhenInsufficient()) {
             for (IngredientStockEntity row : rows) {
                 if (row.getStockQuantity().compareTo(required.get(row.getIngredient().getId())) < 0) {
                     throw new ApiException(409, neededFor.get(row.getIngredient().getId()) + " is out of stock (not enough "
@@ -593,7 +592,9 @@ public class InventoryService {
                 stockRepository.save(row);
                 LowStockEvent event = new LowStockEvent(ingredient.getId(), ingredient.getName(), ingredient.getUnit(),
                         row.getStockQuantity(), ingredient.getLowStockThreshold(), location, where);
-                messagingTemplate.convertAndSend("/topic/inventory.alerts", event);
+                if (settings.notifications().push(com.restaurantmanager.core.settings.NotificationCategory.INVENTORY)) {
+                    messagingTemplate.convertAndSend("/topic/inventory.alerts", event);
+                }
                 eventPublisher.publishEvent(event);
             } else if (!low && row.isLowStockAlerted()) {
                 row.setLowStockAlerted(false);

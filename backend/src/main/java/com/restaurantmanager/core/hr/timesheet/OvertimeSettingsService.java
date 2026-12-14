@@ -19,7 +19,6 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,13 +52,7 @@ public class OvertimeSettingsService {
     public OvertimeSettingsService(OvertimeRuleRepository ruleRepository, PublicHolidayRepository holidayRepository,
                                    OvertimeRequestRepository requestRepository, BranchRepository branchRepository,
                                    EmployeeRepository employeeRepository, EmployeeService employeeService,
-                                   HrAccessService accessService, HrAuditService audit,
-                                   @Value("${hr.overtime.default-daily-threshold-minutes:480}") int dailyThreshold,
-                                   @Value("${hr.overtime.default-weekly-threshold-minutes:2880}") int weeklyThreshold,
-                                   @Value("${hr.overtime.default-daily-multiplier:1.5}") BigDecimal dailyMultiplier,
-                                   @Value("${hr.overtime.default-weekly-multiplier:1.5}") BigDecimal weeklyMultiplier,
-                                   @Value("${hr.overtime.default-holiday-multiplier:2.0}") BigDecimal holidayMultiplier,
-                                   @Value("${hr.overtime.default-requires-approval:true}") boolean requiresApproval) {
+                                   HrAccessService accessService, HrAuditService audit) {
         this.ruleRepository = ruleRepository;
         this.holidayRepository = holidayRepository;
         this.requestRepository = requestRepository;
@@ -68,8 +61,9 @@ public class OvertimeSettingsService {
         this.employeeService = employeeService;
         this.accessService = accessService;
         this.audit = audit;
-        this.defaults = new TimesheetCalculator.Rule(dailyThreshold, weeklyThreshold, dailyMultiplier, weeklyMultiplier, Set.of(), null,
-                holidayMultiplier, null, null, null, requiresApproval, "CONFIGURATION");
+        // Built-in rule until the organisation saves its own (Settings > HR > Overtime).
+        this.defaults = new TimesheetCalculator.Rule(480, 2880, new BigDecimal("1.5"), new BigDecimal("1.5"), Set.of(), null,
+                new BigDecimal("2.0"), null, null, null, true, "CONFIGURATION");
     }
 
     // ------------------------------------------------------------ rules

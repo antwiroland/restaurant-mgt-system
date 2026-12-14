@@ -6,7 +6,6 @@ import com.restaurantmanager.core.table.TableRealtimePublisher;
 import com.restaurantmanager.core.table.TableStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,25 +34,26 @@ public class ReservationTableHolds {
     private final ReservationRepository reservationRepository;
     private final TableRealtimePublisher realtimePublisher;
     private final CacheManager cacheManager;
-    private final long holdBeforeMinutes;
-    private final long noShowAfterMinutes;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
     public ReservationTableHolds(ReservationRepository reservationRepository,
                                  TableRealtimePublisher realtimePublisher,
                                  CacheManager cacheManager,
-                                 @Value("${app.reservations.hold-before-minutes:60}") long holdBeforeMinutes,
-                                 @Value("${app.reservations.no-show-after-minutes:30}") long noShowAfterMinutes) {
+                                 com.restaurantmanager.core.settings.SettingsService settings) {
         this.reservationRepository = reservationRepository;
         this.realtimePublisher = realtimePublisher;
         this.cacheManager = cacheManager;
-        this.holdBeforeMinutes = holdBeforeMinutes;
-        this.noShowAfterMinutes = noShowAfterMinutes;
+        this.settings = settings;
     }
 
     /** Releases stale holds, then applies due ones. Run every minute by {@link TableReservationJob}. */
     @Transactional
     public void sync(Instant now) {
-        for (ReservationEntity reservation : reservationRepository.findHoldsToRelease(noShowCutoff(now))) {
+        // Settings > Tables, per branch: query with the widest windows of any branch, then apply each table's own.
+        for (ReservationEntity reservation : reservationRepository.findHoldsToRelease(now.minus(shortestNoShow(), ChronoUnit.MINUTES))) {
+            if (reservation.getStatus() != ReservationStatus.CANCELLED && !reservation.getReservedAt().isBefore(noShowCutoff(reservation, now))) {
+                continue; // this branch waits longer before calling it a no-show
+            }
             if (reservation.getStatus() != ReservationStatus.CANCELLED) {
                 log.info("Reservation {} for table {} is a no-show (booked {}); releasing the table",
                         reservation.getId(), reservation.getTable().getNumber(), reservation.getReservedAt());
@@ -61,8 +61,10 @@ public class ReservationTableHolds {
             release(reservation, now);
         }
 
-        for (ReservationEntity reservation : reservationRepository.findDueToHold(holdFrom(now), noShowCutoff(now))) {
-            if (reservation.getTableHeldAt() != null) {
+        for (ReservationEntity reservation : reservationRepository.findDueToHold(now.plus(longestHold(), ChronoUnit.MINUTES),
+                now.minus(longestNoShow(), ChronoUnit.MINUTES))) {
+            if (reservation.getTableHeldAt() != null || reservation.getReservedAt().isAfter(holdFrom(reservation, now))
+                    || reservation.getReservedAt().isBefore(noShowCutoff(reservation, now))) {
                 continue;
             }
             UUID tableId = reservation.getTable().getId();
@@ -89,7 +91,7 @@ public class ReservationTableHolds {
         reservation.setTableHeldAt(null);
         reservationRepository.save(reservation);
         UUID tableId = reservation.getTable().getId();
-        if (reservationRepository.existsOtherDueToHold(tableId, reservation.getId(), holdFrom(now), noShowCutoff(now))) {
+        if (reservationRepository.existsOtherDueToHold(tableId, reservation.getId(), holdFrom(reservation, now), noShowCutoff(reservation, now))) {
             return;
         }
         if (reservationRepository.releaseTableIfReserved(tableId) > 0) {
@@ -109,12 +111,29 @@ public class ReservationTableHolds {
         reservationRepository.saveAll(holds);
     }
 
-    private Instant holdFrom(Instant now) {
-        return now.plus(holdBeforeMinutes, ChronoUnit.MINUTES);
+    private com.restaurantmanager.core.settings.EffectiveSettings.Tables rules(ReservationEntity reservation) {
+        var branch = reservation.getTable() == null ? null : reservation.getTable().getBranch();
+        return settings.tables(branch == null ? null : branch.getId());
     }
 
-    private Instant noShowCutoff(Instant now) {
-        return now.minus(noShowAfterMinutes, ChronoUnit.MINUTES);
+    private Instant holdFrom(ReservationEntity reservation, Instant now) {
+        return now.plus(rules(reservation).reservationHoldBeforeMinutes(), ChronoUnit.MINUTES);
+    }
+
+    private Instant noShowCutoff(ReservationEntity reservation, Instant now) {
+        return now.minus(rules(reservation).reservationNoShowAfterMinutes(), ChronoUnit.MINUTES);
+    }
+
+    private long longestHold() {
+        return settings.allTables().stream().mapToLong(t -> t.reservationHoldBeforeMinutes()).max().orElse(60);
+    }
+
+    private long longestNoShow() {
+        return settings.allTables().stream().mapToLong(t -> t.reservationNoShowAfterMinutes()).max().orElse(30);
+    }
+
+    private long shortestNoShow() {
+        return settings.allTables().stream().mapToLong(t -> t.reservationNoShowAfterMinutes()).min().orElse(30);
     }
 
     private void tableChanged(String tableNumber, TableStatus status) {

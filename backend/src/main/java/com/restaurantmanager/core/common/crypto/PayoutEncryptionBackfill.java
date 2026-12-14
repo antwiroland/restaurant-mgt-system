@@ -30,7 +30,7 @@ public class PayoutEncryptionBackfill implements SmartInitializingSingleton {
     }
 
     /**
-     * Runs after migrations and before the web server starts: refuses to start when stored values were encrypted with a
+     * Runs after migrations and before the web server starts: refuses to start when stored values (payout numbers, settings credentials) were encrypted with a
      * key that is not configured (a lost key file, or a wrong DATA_ENCRYPTION_KEY), so nothing is written with the wrong key.
      */
     @Override
@@ -38,7 +38,11 @@ public class PayoutEncryptionBackfill implements SmartInitializingSingleton {
         List<String> keyIds = jdbc.queryForList("""
                 SELECT DISTINCT SUBSTRING(v FROM 8 FOR 8) FROM (
                     SELECT bank_account_number AS v FROM hr_employees UNION ALL SELECT momo_number FROM hr_employees
-                    UNION ALL SELECT account_number FROM hr_payout_items) stored
+                    UNION ALL SELECT account_number FROM hr_payout_items
+                    UNION ALL SELECT password FROM settings_mail UNION ALL SELECT paystack_secret_key FROM settings_payments
+                    UNION ALL SELECT expo_access_token FROM settings_notifications UNION ALL SELECT hubtel_client_secret FROM settings_notifications
+                    UNION ALL SELECT arkesel_api_key FROM settings_notifications
+                    UNION ALL SELECT whatsapp_access_token FROM settings_notifications) stored
                 WHERE v LIKE 'enc:v1:%'""", String.class);
         List<String> unreadable = keyIds.stream().filter(id -> !encryptor.canRead(id)).toList();
         if (unreadable.isEmpty()) return;

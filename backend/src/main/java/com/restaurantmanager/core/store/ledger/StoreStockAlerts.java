@@ -28,10 +28,13 @@ public class StoreStockAlerts {
 
     private final SimpMessagingTemplate messagingTemplate;
     private final BranchRepository branchRepository;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
-    public StoreStockAlerts(SimpMessagingTemplate messagingTemplate, BranchRepository branchRepository) {
+    public StoreStockAlerts(SimpMessagingTemplate messagingTemplate, BranchRepository branchRepository,
+                            com.restaurantmanager.core.settings.SettingsService settings) {
         this.messagingTemplate = messagingTemplate;
         this.branchRepository = branchRepository;
+        this.settings = settings;
     }
 
     public record StoreLowStockAlert(UUID storeItemId, String sku, String name, String unit, BigDecimal available,
@@ -51,7 +54,10 @@ public class StoreStockAlerts {
             StoreLowStockAlert alert = new StoreLowStockAlert(item.getId(), item.getSku(), item.getName(),
                     item.getBaseUnit().getCode(), balance.getAvailable(), threshold, status == StockStatus.OUT,
                     store.getId(), store.getName(), store.getBranchId(), branchName);
-            afterCommit(() -> messagingTemplate.convertAndSend(TOPIC, alert));
+            // Settings > Notifications can switch the on-screen low-stock alerts off; the flag still flips so it alerts once.
+            if (settings.notifications().push(com.restaurantmanager.core.settings.NotificationCategory.INVENTORY)) {
+                afterCommit(() -> messagingTemplate.convertAndSend(TOPIC, alert));
+            }
         } else if (!low && balance.isLowStockAlerted()) {
             balance.setLowStockAlerted(false);
         }

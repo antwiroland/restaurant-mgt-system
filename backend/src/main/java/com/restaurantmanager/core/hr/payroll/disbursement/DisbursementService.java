@@ -89,7 +89,7 @@ public class DisbursementService implements TransferEventHandler {
     private final DataEncryptor encryptor;
     private final TransactionTemplate newTx;
     private final ZoneId zone;
-    private final long staleMinutes;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
     public DisbursementService(PayoutBatchRepository batchRepository, PayoutItemRepository itemRepository, PayoutEventRepository eventRepository,
                                PayrollRunRepository runRepository, PayslipRepository payslipRepository, EmployeeRepository employeeRepository,
@@ -97,7 +97,7 @@ public class DisbursementService implements TransferEventHandler {
                                HrAuditService audit, PushNotificationService push, PayoutProvider provider, DataEncryptor encryptor,
                                PlatformTransactionManager transactionManager,
                                @Value("${app.timezone:Africa/Accra}") String timeZone,
-                               @Value("${payroll.disbursement.reconcile-after-minutes:5}") long staleMinutes) {
+                               com.restaurantmanager.core.settings.SettingsService settings) {
         this.batchRepository = batchRepository;
         this.itemRepository = itemRepository;
         this.eventRepository = eventRepository;
@@ -114,7 +114,7 @@ public class DisbursementService implements TransferEventHandler {
         this.newTx = new TransactionTemplate(transactionManager);
         this.newTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.zone = ZoneId.of(timeZone);
-        this.staleMinutes = staleMinutes;
+        this.settings = settings;
     }
 
     // ================================================================ provider
@@ -514,7 +514,7 @@ public class DisbursementService implements TransferEventHandler {
             runRepository.save(run);
         }
         employeeRepository.findById(item.getEmployeeId()).map(EmployeeEntity::getUserId).ifPresent(userId ->
-                push.notifyUsers(List.of(userId), "Salary sent", "Your pay of " + batch.getCurrency() + " " + item.getAmount().toPlainString()
+                push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.PAYROLL, List.of(userId), "Salary sent", "Your pay of " + batch.getCurrency() + " " + item.getAmount().toPlainString()
                         + " has been sent to " + item.getDestinationLabel() + ".", Map.of("type", "PAYOUT_SENT", "payslipId", slip.getId().toString())));
     }
 
@@ -664,7 +664,7 @@ public class DisbursementService implements TransferEventHandler {
     @Scheduled(fixedDelayString = "${payroll.disbursement.reconcile-delay-ms:300000}", initialDelayString = "${payroll.disbursement.reconcile-initial-delay-ms:120000}")
     public void reconcile() {
         if (!provider.configured()) return;
-        Instant before = Instant.now().minus(Duration.ofMinutes(staleMinutes));
+        Instant before = Instant.now().minus(Duration.ofMinutes(settings.payroll().payoutCheckAfterMinutes()));
         List<PayoutItemEntity> stale = newTx.execute(s -> itemRepository.findStale(PayoutItemStatus.PROCESSING, before));
         for (PayoutItemEntity item : Objects.requireNonNull(stale)) {
             try {

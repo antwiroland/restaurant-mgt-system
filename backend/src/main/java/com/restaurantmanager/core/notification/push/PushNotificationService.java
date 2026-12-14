@@ -30,20 +30,37 @@ import java.util.concurrent.ExecutorService;
 @Service
 public class PushNotificationService {
     private final PushDeviceRepository repository;
-    private final PushGateway gateway;
     private final ExecutorService executor;
+    private final ObjectMapper objectMapper;
+    private final String endpoint;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
+    private final PushGateway logging = new PushGateway.Logging();
+    private volatile PushGateway expo;
+    private volatile long expoVersion = -1;
 
     public PushNotificationService(PushDeviceRepository repository,
                                    ObjectMapper objectMapper,
                                    @Qualifier("notificationExecutor") ExecutorService executor,
-                                   @Value("${app.push.provider:log}") String provider,
                                    @Value("${app.push.expo-endpoint:https://exp.host/--/api/v2/push/send}") String endpoint,
-                                   @Value("${app.push.expo-access-token:}") String accessToken) {
+                                   com.restaurantmanager.core.settings.SettingsService settings) {
         this.repository = repository;
         this.executor = executor;
-        this.gateway = "expo".equalsIgnoreCase(provider)
-                ? new PushGateway.Expo(objectMapper, endpoint, accessToken)
-                : new PushGateway.Logging();
+        this.objectMapper = objectMapper;
+        this.endpoint = endpoint;
+        this.settings = settings;
+    }
+
+    /** The provider in Settings > Notifications (Expo push or log only), read on every send. */
+    private PushGateway gateway() {
+        var n = settings.notifications();
+        if (!"EXPO".equals(n.pushProvider())) return logging;
+        PushGateway current = expo;
+        if (current == null || expoVersion != n.version()) {
+            current = new PushGateway.Expo(objectMapper, endpoint, n.expoAccessToken() == null ? "" : n.expoAccessToken());
+            expo = current;
+            expoVersion = n.version();
+        }
+        return current;
     }
 
     @Transactional
@@ -89,7 +106,7 @@ public class PushNotificationService {
             default -> null;
         };
         if (message != null) {
-            notifyUsers(List.of(order.getCustomerUserId()), message[0], message[1],
+            notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.ORDERS, List.of(order.getCustomerUserId()), message[0], message[1],
                     Map.of("type", status == OrderStatus.DELIVERED || status == OrderStatus.COMPLETED ? "RATE_ORDER" : "ORDER_STATUS",
                             "orderId", order.getId().toString(), "status", status.name()));
         }
@@ -97,12 +114,17 @@ public class PushNotificationService {
 
     public void riderAssigned(UUID riderId, OrderEntity order) {
         String ref = "#" + order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT);
-        notifyUsers(List.of(riderId), "New delivery", "Order " + ref + " is assigned to you"
+        notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.ORDERS, List.of(riderId), "New delivery", "Order " + ref + " is assigned to you"
                         + (order.getDeliveryAddress() == null ? "." : ": " + order.getDeliveryAddress()),
                 Map.of("type", "DELIVERY_ASSIGNED", "orderId", order.getId().toString()));
     }
 
-    public void notifyUsers(List<UUID> userIds, String title, String body, Map<String, String> data) {
+    /** Sends after the transaction commits, unless that category is switched off in Settings > Notifications. */
+    public void notifyUsers(com.restaurantmanager.core.settings.NotificationCategory category, List<UUID> userIds, String title,
+                            String body, Map<String, String> data) {
+        if (!settings.notifications().push(category)) {
+            return;
+        }
         Runnable send = () -> executor.execute(() -> deliver(userIds, title, body, data));
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -121,7 +143,7 @@ public class PushNotificationService {
         if (tokens.isEmpty()) {
             return;
         }
-        List<String> stale = gateway.send(tokens, title, body, data);
+        List<String> stale = gateway().send(tokens, title, body, data);
         if (!stale.isEmpty()) {
             repository.deleteByTokenIn(stale);
         }

@@ -16,7 +16,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,10 +41,7 @@ public class SchedulingSetupService {
 
     public SchedulingSetupService(ShiftTemplateRepository templateRepository, SchedulingPolicyRepository policyRepository,
                                   BranchRepository branchRepository, DepartmentRepository departmentRepository,
-                                  PositionRepository positionRepository, HrAccessService accessService, HrAuditService audit,
-                                  @Value("${hr.scheduling.default-min-rest-minutes:480}") int defaultRest,
-                                  @Value("${hr.scheduling.default-max-shift-minutes:720}") int defaultShift,
-                                  @Value("${hr.scheduling.default-max-weekly-minutes:2880}") int defaultWeekly) {
+                                  PositionRepository positionRepository, HrAccessService accessService, HrAuditService audit) {
         this.templateRepository = templateRepository;
         this.policyRepository = policyRepository;
         this.branchRepository = branchRepository;
@@ -53,7 +49,8 @@ public class SchedulingSetupService {
         this.positionRepository = positionRepository;
         this.accessService = accessService;
         this.audit = audit;
-        this.defaults = new ScheduleRules.Policy(defaultRest, defaultShift, defaultWeekly, "CONFIGURATION");
+        // Built-in policy until the organisation saves its own (Settings > HR > Scheduling).
+        this.defaults = new ScheduleRules.Policy(480, 720, 2880, "CONFIGURATION");
     }
 
     // ------------------------------------------------------------ policy

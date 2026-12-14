@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { Skeleton } from "@/components/Skeleton";
@@ -8,7 +9,7 @@ import { useStaffSession } from "@/components/SessionProvider";
 import { useHrAccess } from "@/features/hr/HrAccessContext";
 import { HrGuard, errorMessage } from "@/features/hr/ui";
 import { ShiftDialog, IssuesList } from "@/features/hr/schedule/ShiftDialog";
-import { DayList, MonthView, PolicyPanel, SwapApprovals, TemplatesPanel, weekRangeLabel } from "@/features/hr/schedule/SchedulePanels";
+import { DayList, MonthView, SwapApprovals, TemplatesPanel, weekRangeLabel } from "@/features/hr/schedule/SchedulePanels";
 import { WeekBoard } from "@/features/hr/schedule/WeekBoard";
 import { addDays, isoDate, startOfWeek } from "@/features/workforce/time";
 import { getBranches, type BranchRecord } from "@/lib/apiClient";
@@ -145,7 +146,6 @@ function Schedule() {
   const drafts = board?.shifts.filter((s) => s.status === "DRAFT").length ?? 0;
   const understaffed = board?.coverage.filter((c) => c.state === "UNDERSTAFFED").length ?? 0;
   const open = board?.shifts.filter((s) => s.status !== "CANCELLED" && !s.employeeId).length ?? 0;
-  const branchName = branches.find((b) => b.id === branchId)?.name ?? "";
   const title = view === "month"
     ? anchor.toLocaleDateString(undefined, { month: "long", year: "numeric" })
     : view === "day" ? new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })
@@ -155,7 +155,6 @@ function Schedule() {
     { key: "board", label: "Schedule", show: true },
     { key: "swaps", label: "Swap requests", show: can("hr.shift.swap.approve") },
     { key: "templates", label: "Shift templates", show: true },
-    { key: "policy", label: "Limits", show: true },
   ];
 
   return (
@@ -180,6 +179,7 @@ function Schedule() {
             {tabs.filter((t) => t.show).map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}>{t.label}</button>
             ))}
+            <Link role="tab" aria-selected={false} href="/settings/hr" title="Moved to Settings">Limits (Settings)</Link>
           </div>
 
           {notice ? <p className="alert alert-success" role="status">{notice}</p> : null}
@@ -273,7 +273,6 @@ function Schedule() {
 
           {tab === "swaps" ? <section className="panel"><SwapApprovals onChanged={() => void load()} /></section> : null}
           {tab === "templates" && branchId ? <section className="panel"><TemplatesPanel branchId={branchId} onChanged={() => void load()} /></section> : null}
-          {tab === "policy" && branchId ? <section className="panel"><PolicyPanel branchId={branchId} branchName={branchName} /></section> : null}
         </>
       )}
 
