@@ -34,7 +34,9 @@ import com.restaurantmanager.core.hr.timesheet.TimesheetRepository;
 import com.restaurantmanager.core.hr.timesheet.TimesheetStatus;
 import com.restaurantmanager.core.hr.tips.TipService;
 import com.restaurantmanager.core.hr.tips.TipSource;
-import com.restaurantmanager.core.notification.push.PushNotificationService;
+import com.restaurantmanager.core.notification.center.Notice;
+import com.restaurantmanager.core.notification.center.NotificationCenter;
+import com.restaurantmanager.core.notification.center.NotificationType;
 import com.restaurantmanager.core.security.UserPrincipal;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
@@ -92,7 +94,7 @@ public class PayrollService {
     private final BranchRepository branchRepository;
     private final HrAccessService accessService;
     private final HrAuditService audit;
-    private final PushNotificationService push;
+    private final NotificationCenter notifications;
     private final ObjectMapper objectMapper;
     private final TipService tipService;
     private final RecurringDeductionRepository recurringRepository;
@@ -126,7 +128,7 @@ public class PayrollService {
                           TimesheetLineRepository timesheetLineRepository, LeaveRequestRepository leaveRequestRepository,
                           LeaveTypeRepository leaveTypeRepository, LeaveSetupService leaveSetup, OvertimeSettingsService overtimeSettings,
                           HrSequenceService sequences, BranchRepository branchRepository, HrAccessService accessService, HrAuditService audit,
-                          PushNotificationService push, ObjectMapper objectMapper, TipService tipService,
+                          NotificationCenter notifications, ObjectMapper objectMapper, TipService tipService,
                           RecurringDeductionRepository recurringRepository, RecurringInstallmentRepository installmentRepository,
                           @org.springframework.context.annotation.Lazy com.restaurantmanager.core.hr.leave.LeaveService leaveService) {
         this.recurringRepository = recurringRepository;
@@ -150,7 +152,7 @@ public class PayrollService {
         this.branchRepository = branchRepository;
         this.accessService = accessService;
         this.audit = audit;
-        this.push = push;
+        this.notifications = notifications;
         this.objectMapper = objectMapper;
         this.tipService = tipService;
     }
@@ -539,6 +541,16 @@ public class PayrollService {
         return detail(runRepository.saveAndFlush(run), access);
     }
 
+    /** "December 2026" for a calendar month, otherwise "1 December to 15 December 2026". */
+    public static String periodName(java.time.LocalDate start, java.time.LocalDate end) {
+        java.time.format.DateTimeFormatter month = java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.ENGLISH);
+        if (start.getDayOfMonth() == 1 && end.equals(start.withDayOfMonth(start.lengthOfMonth()))) {
+            return month.format(start);
+        }
+        java.time.format.DateTimeFormatter day = java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.ENGLISH);
+        return day.format(start) + " to " + day.format(end) + " " + end.getYear();
+    }
+
     @Transactional
     public RunDetail finalizeRun(UserPrincipal principal, UUID id) {
         HrAccess access = accessService.require(principal, HrPermission.PAYROLL_FINALIZE);
@@ -551,13 +563,23 @@ public class PayrollService {
         tipService.payrollFinalized(run.getId());
         // Settings > Payroll decides whether employees are told; Notifications (push) and Email (template) decide how.
         if (settings.payroll().notifyPayslips()) {
-            List<UUID> employees = payslipRepository.findByRunId(run.getId()).stream().map(PayslipEntity::getEmployeeId).toList();
+            List<PayslipEntity> slips = payslipRepository.findByRunId(run.getId());
+            List<UUID> employees = slips.stream().map(PayslipEntity::getEmployeeId).toList();
             List<EmployeeEntity> people = employeeRepository.findByIdIn(employees);
-            List<UUID> logins = people.stream().map(EmployeeEntity::getUserId).filter(Objects::nonNull).toList();
-            if (!logins.isEmpty()) {
-                push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.PAYROLL, logins, "Payslip ready",
-                        "Your payslip for " + run.getPeriodStart() + " to " + run.getPeriodEnd() + " is available.",
-                        Map.of("type", "PAYSLIP_READY"));
+            Map<UUID, UUID> loginByEmployee = new java.util.HashMap<>();
+            people.stream().filter(p -> p.getUserId() != null).forEach(p -> loginByEmployee.put(p.getId(), p.getUserId()));
+            String periodName = periodName(run.getPeriodStart(), run.getPeriodEnd());
+            // One notification per payslip, linking to that payslip. No amounts: the payslip page shows them to its owner.
+            // Employees without a login get none; HR still sees their payslips.
+            for (PayslipEntity slip : slips) {
+                UUID login = loginByEmployee.get(slip.getEmployeeId());
+                if (login == null) continue;
+                notifications.publish(Notice.of(NotificationType.PAYROLL_RELEASED, "payroll-run:" + run.getId() + ":released")
+                        .to(login)
+                        .title("Payroll Released")
+                        .message("Your payroll for " + periodName + " is now available.")
+                        .action("/hr/my-payslips?focus=" + slip.getId())
+                        .related("Payslip", slip.getId()));
             }
             String period = run.getPeriodStart() + " to " + run.getPeriodEnd();
             for (EmployeeEntity person : people) {

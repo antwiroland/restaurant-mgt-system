@@ -43,7 +43,7 @@ function MyPayslips() {
               <thead><tr><th>Period</th><th className="num">Gross</th><th className="num">Deductions</th><th className="num">Net pay</th><th>Status</th></tr></thead>
               <tbody>
                 {(rows ?? []).map((p) => (
-                  <tr key={p.id} className="cursor-pointer" onClick={() => setOpen(p.id)}>
+                  <tr key={p.id} data-record-id={p.id} className="cursor-pointer" onClick={() => setOpen(p.id)}>
                     <td>{formatDate(p.periodStart)} – {formatDate(p.periodEnd)}<p className="text-xs text-ink-muted">{p.runNumber}</p></td>
                     <td className="num tabular">{money(p.gross, p.currency)}</td>
                     <td className="num tabular">{money(p.deductions, p.currency)}</td>

@@ -66,7 +66,7 @@ function MyLeave() {
               <thead><tr><th>Leave</th><th>Dates</th><th className="num">Days</th><th>Status</th></tr></thead>
               <tbody>
                 {requests.map((r) => (
-                  <tr key={r.id} className="cursor-pointer" onClick={() => setOpen(r)}>
+                  <tr key={r.id} data-record-id={r.id} className="cursor-pointer" onClick={() => setOpen(r)}>
                     <td className="font-semibold">{r.leaveTypeName}</td>
                     <td className="text-sm">{leaveDates(r)}</td>
                     <td className="num tabular">{plural(r.days)}</td>

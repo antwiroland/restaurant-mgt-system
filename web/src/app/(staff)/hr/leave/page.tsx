@@ -171,7 +171,7 @@ function RequestTable({ rows, onOpen, showWaiting }: { rows: LeaveRequest[]; onO
         <thead><tr><th>Employee</th><th>Leave</th><th>Dates</th><th className="num">Days</th><th>Status</th></tr></thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.id} className="cursor-pointer" onClick={() => onOpen(r.id)}>
+            <tr key={r.id} data-record-id={r.id} className="cursor-pointer" onClick={() => onOpen(r.id)}>
               <td className="font-semibold">{r.employeeName}</td>
               <td className="text-sm">{r.leaveTypeName}{r.documentRequired && !r.documentId && r.status === "PENDING" ? <span className="badge badge-warning ml-2 text-[10px]">Document missing</span> : null}</td>
               <td className="text-sm">{leaveDates(r)}</td>

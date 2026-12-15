@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { AccountMenu } from "@/components/AccountMenu";
 import { Icon } from "@/components/Icon";
 import { BrandMark, NavSidebar } from "@/components/NavSidebar";
 import { useStaffSession } from "@/components/SessionProvider";
 import { Skeleton } from "@/components/Skeleton";
 import { ServiceRequestsBell } from "@/components/ServiceRequestsBell";
+import { NotificationBell } from "@/features/notifications/NotificationBell";
+import { FocusRecord } from "@/features/notifications/FocusRecord";
 import { StaffAlerts } from "@/components/StaffAlerts";
 import { SoundToggle } from "@/components/SoundToggle";
 import { routeByRole } from "@/features/auth/auth";
@@ -198,6 +200,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               ) : null}
               {role === "ADMIN" || role === "MANAGER" || role === "CASHIER" || role === "CHEF" ? <SoundToggle dark={immersive} /> : null}
               {role === "ADMIN" || role === "MANAGER" || role === "CASHIER" ? <ServiceRequestsBell dark={immersive} /> : null}
+              <NotificationBell dark={immersive} />
               <AccountMenu name={session.user.name} role={role} onSignOut={signOut} dark={immersive} />
             </div>
           </div>
@@ -210,7 +213,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ].join(" ")}
         >
           {allowed ? (
-            children
+            <>
+              {children}
+              <Suspense fallback={null}><FocusRecord /></Suspense>
+            </>
           ) : (
             <section className="panel mx-auto mt-10 max-w-lg p-8 text-center">
               <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-muted text-ink-soft"><Icon name="shield" /></span>

@@ -74,7 +74,7 @@ export default function MyTrainingPage() {
             {available.length === 0 ? <EmptyState compact icon="book" title="No courses are taking requests" /> : (
               <ul className="grid gap-3 md:grid-cols-2">
                 {available.map((c) => (
-                  <li key={c.id} className="rounded-xl border border-line p-3">
+                  <li key={c.id} data-record-id={c.id} className="rounded-xl border border-line p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="font-semibold">{c.title}</p>

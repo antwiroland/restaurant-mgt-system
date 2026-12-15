@@ -18,7 +18,9 @@ import com.restaurantmanager.core.hr.payroll.PayrollRunRepository;
 import com.restaurantmanager.core.hr.payroll.PayrollRunStatus;
 import com.restaurantmanager.core.hr.payroll.PayslipEntity;
 import com.restaurantmanager.core.hr.payroll.PayslipRepository;
-import com.restaurantmanager.core.notification.push.PushNotificationService;
+import com.restaurantmanager.core.notification.center.Notice;
+import com.restaurantmanager.core.notification.center.NotificationCenter;
+import com.restaurantmanager.core.notification.center.NotificationType;
 import com.restaurantmanager.core.payment.TransferEventHandler;
 import com.restaurantmanager.core.security.UserPrincipal;
 import com.restaurantmanager.core.user.UserEntity;
@@ -84,7 +86,7 @@ public class DisbursementService implements TransferEventHandler {
     private final UserRepository userRepository;
     private final HrAccessService accessService;
     private final HrAuditService audit;
-    private final PushNotificationService push;
+    private final NotificationCenter notifications;
     private final PayoutProvider provider;
     private final DataEncryptor encryptor;
     private final TransactionTemplate newTx;
@@ -94,7 +96,7 @@ public class DisbursementService implements TransferEventHandler {
     public DisbursementService(PayoutBatchRepository batchRepository, PayoutItemRepository itemRepository, PayoutEventRepository eventRepository,
                                PayrollRunRepository runRepository, PayslipRepository payslipRepository, EmployeeRepository employeeRepository,
                                BranchRepository branchRepository, UserRepository userRepository, HrAccessService accessService,
-                               HrAuditService audit, PushNotificationService push, PayoutProvider provider, DataEncryptor encryptor,
+                               HrAuditService audit, NotificationCenter notifications, PayoutProvider provider, DataEncryptor encryptor,
                                PlatformTransactionManager transactionManager,
                                @Value("${app.timezone:Africa/Accra}") String timeZone,
                                com.restaurantmanager.core.settings.SettingsService settings) {
@@ -108,7 +110,7 @@ public class DisbursementService implements TransferEventHandler {
         this.userRepository = userRepository;
         this.accessService = accessService;
         this.audit = audit;
-        this.push = push;
+        this.notifications = notifications;
         this.provider = provider;
         this.encryptor = encryptor;
         this.newTx = new TransactionTemplate(transactionManager);
@@ -513,9 +515,15 @@ public class DisbursementService implements TransferEventHandler {
             run.setStatus(PayrollRunStatus.PAID);
             runRepository.save(run);
         }
+        // No amount or account details in the message: the payslip page shows them to its owner only.
         employeeRepository.findById(item.getEmployeeId()).map(EmployeeEntity::getUserId).ifPresent(userId ->
-                push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.PAYROLL, List.of(userId), "Salary sent", "Your pay of " + batch.getCurrency() + " " + item.getAmount().toPlainString()
-                        + " has been sent to " + item.getDestinationLabel() + ".", Map.of("type", "PAYOUT_SENT", "payslipId", slip.getId().toString())));
+                notifications.publish(Notice.of(NotificationType.SALARY_PAID, "payout-item:" + item.getId() + ":paid")
+                        .to(userId)
+                        .title("Salary Paid")
+                        .message("Your pay for " + com.restaurantmanager.core.hr.payroll.PayrollService.periodName(run.getPeriodStart(), run.getPeriodEnd())
+                                + " has been sent to your payout account.")
+                        .action("/hr/my-payslips?focus=" + slip.getId())
+                        .related("Payslip", slip.getId())));
     }
 
     /** The provider took back a successful transfer: the payslip is unpaid again. */

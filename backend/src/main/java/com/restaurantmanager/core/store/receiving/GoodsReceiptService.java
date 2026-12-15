@@ -95,6 +95,13 @@ public class GoodsReceiptService {
     private final UserRepository userRepository;
     private final ZoneId zone;
 
+    private com.restaurantmanager.core.store.common.StoreNotifier notifier;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setNotifier(com.restaurantmanager.core.store.common.StoreNotifier notifier) {
+        this.notifier = notifier;
+    }
+
     public GoodsReceiptService(GoodsReceiptRepository receiptRepository, StoreItemRepository itemRepository,
                                StoreUnitRepository unitRepository, StoreBalanceRepository balanceRepository,
                                CatalogService catalog, StoreLocationService locations, StockLedgerService ledger,
@@ -148,6 +155,8 @@ public class GoodsReceiptService {
         auditRecord(access, saved, "recorded", null);
         if (!draft) {
             confirmInternal(access, saved, store);
+        } else {
+            notifier.deliveryAwaitingConfirmation(saved, access.userId());
         }
         return view(saved);
     }
@@ -256,6 +265,7 @@ public class GoodsReceiptService {
         List<String> discrepancies = receipt.getItems().stream().map(this::discrepancy).filter(Objects::nonNull).toList();
         if (!discrepancies.isEmpty()) meta.put("discrepancies", discrepancies);
         audit.log(access.userId(), AuditAction.STORE_GOODS_RECEIVED, "StoreGoodsReceipt", receipt.getId(), meta);
+        notifier.deliveryDiscrepancy(receipt, discrepancies, access.userId());
     }
 
     /** Sets the header and lines of a draft from the request, checking every rule that does not need stock. */

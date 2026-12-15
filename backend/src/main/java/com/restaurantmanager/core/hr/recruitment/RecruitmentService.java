@@ -19,7 +19,9 @@ import com.restaurantmanager.core.hr.employee.EmployeeService;
 import com.restaurantmanager.core.hr.employee.EmploymentType;
 import com.restaurantmanager.core.hr.org.PositionEntity;
 import com.restaurantmanager.core.hr.org.PositionRepository;
-import com.restaurantmanager.core.notification.push.PushNotificationService;
+import com.restaurantmanager.core.notification.center.NotificationCenter;
+import com.restaurantmanager.core.notification.center.NotificationType;
+import com.restaurantmanager.core.notification.center.Notice;
 import com.restaurantmanager.core.security.UserPrincipal;
 import com.restaurantmanager.core.user.UserEntity;
 import com.restaurantmanager.core.user.UserRepository;
@@ -79,7 +81,7 @@ public class RecruitmentService {
     private final HrSequenceService sequences;
     private final HrAccessService accessService;
     private final HrAuditService audit;
-    private final PushNotificationService push;
+    private final NotificationCenter notifications;
     private final ZoneId zone;
 
     public RecruitmentService(VacancyRepository vacancyRepository, ApplicationRepository applicationRepository, ApplicationEventRepository eventRepository,
@@ -88,7 +90,7 @@ public class RecruitmentService {
                               PositionRepository positionRepository, BranchRepository branchRepository, UserRepository userRepository,
                               EmployeeService employeeService, ContractService contractService, HrDocumentService documentService,
                               HrDocumentStorage storage, HrSequenceService sequences, HrAccessService accessService, HrAuditService audit,
-                              PushNotificationService push, @Value("${app.timezone:Africa/Accra}") String timeZone) {
+                              NotificationCenter notifications, @Value("${app.timezone:Africa/Accra}") String timeZone) {
         this.vacancyRepository = vacancyRepository;
         this.applicationRepository = applicationRepository;
         this.eventRepository = eventRepository;
@@ -106,7 +108,7 @@ public class RecruitmentService {
         this.sequences = sequences;
         this.accessService = accessService;
         this.audit = audit;
-        this.push = push;
+        this.notifications = notifications;
         this.zone = ZoneId.of(timeZone);
     }
 
@@ -394,12 +396,93 @@ public class RecruitmentService {
         } else if (a.getStage().ordinal() < ApplicationStage.INTERVIEW.ordinal()) {
             moveTo(a, ApplicationStage.INTERVIEW, "Interview scheduled", access.userId());
         }
-        if (interviewer != null && !interviewer.getId().equals(access.userId())) {
-            push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, List.of(interviewer.getId()), r.kind() == InterviewKind.TRIAL_SHIFT ? "Trial shift to supervise" : "Interview scheduled",
-                    "You are the interviewer on " + r.scheduledAt().atZone(zone).toLocalDate() + ".", Map.of("type", "INTERVIEW_SCHEDULED"));
-        }
+        notifyInterviewer(NotificationType.INTERVIEW_ASSIGNED, i, a, i.getInterviewerId(), access.userId());
         log(access, "Application", a.getId(), "interview-scheduled", Map.of("interviewId", i.getId().toString(), "kind", r.kind().name()));
         return applicationDetail(applicationRepository.saveAndFlush(a), access);
+    }
+
+    /**
+     * Moves an interview that has not happened yet to a new time, place or interviewer. The interviewer is told: a new
+     * interviewer that they were assigned, a replaced interviewer that it is no longer theirs.
+     */
+    @Transactional
+    public InterviewView rescheduleInterview(UserPrincipal principal, UUID interviewId, RescheduleRequest r) {
+        HrAccess access = accessService.require(principal, HrPermission.RECRUITMENT_MANAGE);
+        InterviewEntity i = interviewRepository.findById(interviewId).orElseThrow(() -> new ApiException(404, "Interview not found"));
+        ApplicationEntity a = loadApplication(i.getApplicationId(), access);
+        if (i.getOutcome() != InterviewOutcome.SCHEDULED) {
+            throw new ApiException(409, "Only a scheduled interview can be moved");
+        }
+        UUID previousInterviewer = i.getInterviewerId();
+        UUID newInterviewer = r.interviewerId() == null ? previousInterviewer : r.interviewerId();
+        if (r.interviewerId() != null) {
+            UserEntity interviewer = userRepository.findById(r.interviewerId()).filter(UserEntity::isActive)
+                    .orElseThrow(() -> new ApiException(404, "Interviewer not found"));
+            if (interviewer.getRole() == Role.CUSTOMER) {
+                throw new ApiException(400, "The interviewer must be a staff account");
+            }
+        }
+        boolean moved = !r.scheduledAt().equals(i.getScheduledAt())
+                || (r.location() != null && !java.util.Objects.equals(blank(r.location()), i.getLocation()))
+                || (r.durationMinutes() != null && r.durationMinutes() != i.getDurationMinutes());
+        i.setScheduledAt(r.scheduledAt());
+        if (r.durationMinutes() != null) i.setDurationMinutes(r.durationMinutes());
+        if (r.location() != null) i.setLocation(blank(r.location()));
+        i.setInterviewerId(newInterviewer);
+        interviewRepository.save(i);
+        if (!java.util.Objects.equals(previousInterviewer, newInterviewer)) {
+            notifyInterviewer(NotificationType.INTERVIEW_CANCELLED, i, a, previousInterviewer, access.userId());
+            notifyInterviewer(NotificationType.INTERVIEW_ASSIGNED, i, a, newInterviewer, access.userId());
+        } else if (moved) {
+            notifyInterviewer(NotificationType.INTERVIEW_RESCHEDULED, i, a, newInterviewer, access.userId());
+        }
+        log(access, "Application", a.getId(), "interview-rescheduled", Map.of("interviewId", i.getId().toString(),
+                "scheduledAt", r.scheduledAt().toString()));
+        return interviewView(i, lookups().users());
+    }
+
+    private static final java.time.format.DateTimeFormatter INTERVIEW_DAY = java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.ENGLISH);
+    private static final java.time.format.DateTimeFormatter INTERVIEW_TIME = java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH);
+
+    /**
+     * Tells an interviewer about their interview: who, for which position, when and where. Nobody is told about an
+     * interview they arranged for themselves. The event key carries the schedule, so each change notifies once.
+     */
+    private void notifyInterviewer(NotificationType type, InterviewEntity i, ApplicationEntity a, UUID interviewer, UUID actor) {
+        if (interviewer == null) return;
+        CandidateEntity candidate = candidateRepository.findById(a.getCandidateId()).orElse(null);
+        VacancyEntity vacancy = vacancyRepository.findById(a.getVacancyId()).orElse(null);
+        String who = candidate == null ? "a candidate" : candidate.fullName();
+        String position = vacancy == null ? "the open position" : vacancy.getTitle();
+        var when = i.getScheduledAt().atZone(zone);
+        String at = INTERVIEW_DAY.format(when) + " at " + INTERVIEW_TIME.format(when)
+                + (i.getLocation() == null ? "" : " (" + i.getLocation() + ")");
+        boolean trial = i.getKind() == InterviewKind.TRIAL_SHIFT;
+        String noun = trial ? "trial shift" : "interview";
+        String title;
+        String message;
+        switch (type) {
+            case INTERVIEW_ASSIGNED -> {
+                title = trial ? "New Trial Shift to Supervise" : "New Interview Assignment";
+                message = trial
+                        ? "You have been assigned to supervise " + who + "'s trial shift for the position of " + position + " on " + at + "."
+                        : "You have been assigned to interview " + who + " for the position of " + position + " on " + at + ".";
+            }
+            case INTERVIEW_RESCHEDULED -> {
+                title = trial ? "Trial Shift Rescheduled" : "Interview Rescheduled";
+                message = "Your " + noun + " with " + who + " for the position of " + position + " has moved to " + at + ".";
+            }
+            default -> {
+                title = trial ? "Trial Shift Cancelled" : "Interview Cancelled";
+                message = "Your " + noun + " with " + who + " for the position of " + position + " on " + at
+                        + " is no longer yours to hold: it was cancelled or given to someone else.";
+            }
+        }
+        notifications.publish(Notice.of(type, "interview:" + i.getId() + ":" + type.name() + ":" + interviewer + ":" + i.getScheduledAt().getEpochSecond())
+                .to(interviewer).actor(actor)
+                .title(title).message(message)
+                .action(type == NotificationType.INTERVIEW_CANCELLED ? "/hr/my-schedule" : "/hr/my-schedule?focus=" + i.getId())
+                .related("Interview", i.getId()));
     }
 
     /** The interviewer, or anyone who manages recruitment for the branch, records how it went. */
@@ -419,8 +502,12 @@ public class RecruitmentService {
         if ((r.outcome() == InterviewOutcome.PASSED || r.outcome() == InterviewOutcome.FAILED) && r.score() == null) {
             throw new ApiException(400, "Give a score from 1 to 5");
         }
+        boolean cancelling = r.outcome() == InterviewOutcome.CANCELLED && i.getOutcome() != InterviewOutcome.CANCELLED;
         i.setOutcome(r.outcome());
         i.setScore(r.outcome() == InterviewOutcome.PASSED || r.outcome() == InterviewOutcome.FAILED ? r.score() : null);
+        if (cancelling) {
+            notifyInterviewer(NotificationType.INTERVIEW_CANCELLED, i, a, i.getInterviewerId(), access.userId());
+        }
         i.setFeedback(blank(r.feedback()));
         log(access, "Application", a.getId(), "interview-recorded", Map.of("interviewId", i.getId().toString(), "outcome", r.outcome().name()));
         return interviewView(interviewRepository.saveAndFlush(i), lookups().users());
@@ -680,6 +767,9 @@ public class RecruitmentService {
 
     public record InterviewRequest(@NotNull InterviewKind kind, @NotNull Instant scheduledAt, @Min(5) @Max(720) Integer durationMinutes,
                                    UUID interviewerId, @Size(max = 200) String location) {}
+
+    public record RescheduleRequest(@NotNull Instant scheduledAt, @Min(5) @Max(720) Integer durationMinutes, UUID interviewerId,
+                                    @Size(max = 200) String location) {}
 
     public record InterviewResult(@NotNull InterviewOutcome outcome, @Min(1) @Max(5) Integer score, @Size(max = 2000) String feedback) {}
 

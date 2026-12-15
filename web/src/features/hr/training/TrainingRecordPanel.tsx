@@ -41,7 +41,7 @@ export function TrainingRecordView({ record, actions }: { record: TrainingRecord
             <thead><tr><th>Course</th><th>Dates</th><th className="num">Hours</th><th className="num">Score</th><th>Certificate</th><th>Status</th>{actions ? <th /> : null}</tr></thead>
             <tbody>
               {record.enrollments.map((e) => (
-                <tr key={e.id}>
+                <tr key={e.id} data-record-id={e.courseId}>
                   <td className="font-semibold">{e.courseTitle}<p className="text-xs font-normal text-ink-muted">{humanize(e.source)}</p></td>
                   <td className="text-sm">{e.startDate ? formatDate(e.startDate) : "—"}{e.completedOn ? <p className="text-xs text-ink-muted">Result {formatDate(e.completedOn)}</p> : null}</td>
                   <td className="num tabular">{e.trainingHours.toFixed(1)}</td>

@@ -31,7 +31,7 @@ export default function ReturnsPage() {
 function Returns() {
   const params = useSearchParams();
   const { can } = useStoreAccess();
-  const [tab, setTab] = useState<Tab>("outstanding");
+  const [tab, setTab] = useState<Tab>(() => (["outstanding", "history", "writeoffs", "quarantine"].includes(params.get("tab") ?? "") ? params.get("tab") as Tab : "outstanding"));
   const [stores, setStores] = useState<Store[]>([]);
   const { authenticatedFetch } = useStaffSession();
   const [consumables, setConsumables] = useState(params.get("waybillId") !== null);
@@ -530,7 +530,7 @@ function WriteOffs({ stores }: { stores: Store[] }) {
               <thead><tr><th>Write-off</th><th>Item</th><th className="text-right">Quantity</th><th className="text-right">Value</th><th>Responsible</th><th>Reason</th><th>Status</th><th /></tr></thead>
               <tbody>
                 {data.items.map((w) => (
-                  <tr key={w.id}>
+                  <tr key={w.id} data-record-id={w.id}>
                     <td className="tabular font-semibold">{w.number}<p className="text-xs font-normal text-ink-muted">{humanize(w.kind)} · {w.waybillNo ?? "quarantine"}</p></td>
                     <td>{w.itemName}<p className="text-xs text-ink-muted">{w.storeName}</p></td>
                     <td className="text-right tabular">{qty(w.quantity)} {w.unitCode}</td>

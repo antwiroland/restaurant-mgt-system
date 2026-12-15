@@ -86,6 +86,15 @@ public class DiningService {
     private final CourseStatusHistoryRepository history;
     private final DiningCourseService courseService;
     private final DiningNotifier notifier;
+    private com.restaurantmanager.core.notification.center.NotificationCenter notifications;
+    private com.restaurantmanager.core.notification.center.NotificationRecipients recipients;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setNotifications(com.restaurantmanager.core.notification.center.NotificationCenter notifications,
+                          com.restaurantmanager.core.notification.center.NotificationRecipients recipients) {
+        this.notifications = notifications;
+        this.recipients = recipients;
+    }
     private final OrderService orderService;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
@@ -271,6 +280,17 @@ public class DiningService {
         details.put("tableNumber", table.getNumber());
         notifier.staff("COURSE_REQUESTED", dining.getBranchId(), details);
         notifier.guest("COURSE_REQUESTED", table.getQrToken(), Map.of("courseName", course.getCourseName()));
+        if (notifications != null) {
+            // the waiters and cashiers of the branch release it; short-lived, as the table is waiting now
+            notifications.publish(com.restaurantmanager.core.notification.center.Notice.of(
+                            com.restaurantmanager.core.notification.center.NotificationType.COURSE_RELEASE_REQUESTED, "course-request:" + saved.getId())
+                    .to(recipients.floor(dining.getBranchId()))
+                    .title("Course Release Requested")
+                    .message("Table " + table.getNumber() + " is ready for their " + course.getCourseName() + ".")
+                    .action("/dining?focus=" + saved.getId())
+                    .related("DiningOrder", dining.getId())
+                    .expiresAt(Instant.now().plus(java.time.Duration.ofHours(3))));
+        }
         return new NextCourseResponse(NextCourseOutcome.REQUESTED, "Your request has been sent to the waiter and cashier.",
                 saved.getId(), course.getCourseName());
     }

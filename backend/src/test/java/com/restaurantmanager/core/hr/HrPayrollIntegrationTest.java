@@ -156,6 +156,12 @@ class HrPayrollIntegrationTest extends HrIntegrationTestSupport {
         postJson("/hr/payroll-runs/" + id + "/finalize", Map.of(), clerk).andExpect(status().isForbidden());
         postJson("/hr/payroll-runs/" + id + "/finalize", Map.of(), admin).andExpect(status().isOk()).andExpect(jsonPath("$.summary.status").value("FINALIZED"));
         postJson("/hr/payroll-runs/" + id + "/cancel", Map.of("reason", "Mistake"), admin).andExpect(status().isConflict());
+        // the employee with an account hears the payroll is out, without any amount; those without accounts get nothing
+        var released = userNotificationRepository.findAll().stream()
+                .filter(n -> n.getType() == com.restaurantmanager.core.notification.center.NotificationType.PAYROLL_RELEASED).toList();
+        assertThat(released).extracting(n -> n.getRecipientUserId()).containsExactly(chefUser.getId());
+        assertThat(released.get(0).getMessage()).matches("Your payroll for .+ is now available\\.").doesNotContain("2600").doesNotContain("GHS");
+        assertThat(released.get(0).getActionUrl()).isEqualTo("/hr/my-payslips?focus=" + chefSlip.get("id").asText());
 
         JsonNode mine = json(getJson("/hr/me/payslips", chefUser).andExpect(status().isOk()));
         assertThat(mine).hasSize(1);

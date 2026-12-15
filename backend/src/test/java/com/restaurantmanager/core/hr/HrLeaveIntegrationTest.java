@@ -145,7 +145,14 @@ class HrLeaveIntegrationTest extends HrIntegrationTestSupport {
         assertThat(awaiting.get(0).get("canDecide").asBoolean()).isTrue();
         assertThat(awaiting.get(0).get("pendingStep").asText()).isEqualTo("BRANCH_MANAGER");
 
+        assertThat(userNotificationRepository.findAll()).anyMatch(n -> n.getRecipientUserId().equals(manager.getId())
+                && n.getType() == com.restaurantmanager.core.notification.center.NotificationType.LEAVE_AWAITING_DECISION);
         assertThat(decide(id, manager, true, null).get("status").asText()).isEqualTo("APPROVED");
+        var approvedNote = userNotificationRepository.findAll().stream().filter(n -> n.getRecipientUserId().equals(cookUser.getId())
+                && n.getType() == com.restaurantmanager.core.notification.center.NotificationType.LEAVE_APPROVED).toList();
+        assertThat(approvedNote).hasSize(1);
+        assertThat(approvedNote.get(0).getMessage()).endsWith("has been approved.");
+        assertThat(approvedNote.get(0).getActionUrl()).isEqualTo("/hr/my-leave?focus=" + id);
         JsonNode after = balance(cookUser, "ANNUAL", year);
         assertThat(after.get("usedDays").decimalValue()).isEqualByComparingTo("5");
         assertThat(after.get("pendingDays").decimalValue()).isZero();

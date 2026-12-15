@@ -535,3 +535,18 @@
   /* ------ DIVIDER --------------------------------------- */
   .divider { @apply h-px w-full bg-line; }
 }
+
+/* A record opened from a notification (?focus=<id>): briefly outlined so the eye lands on it. */
+@keyframes recordFocus {
+  0%, 60% { outline-color: var(--color-brand); background-color: color-mix(in srgb, var(--color-brand) 10%, transparent); }
+  100% { outline-color: transparent; background-color: transparent; }
+}
+.record-focus {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+  border-radius: 8px;
+  animation: recordFocus 4s ease-out forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .record-focus { animation: none; }
+}

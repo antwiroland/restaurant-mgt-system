@@ -115,7 +115,7 @@ function Receiving() {
                 <thead><tr><th>GRN</th><th>Status</th><th>Received</th><th>Store</th><th>Supplier</th><th className="text-right">Lines</th><th className="text-right">Value</th></tr></thead>
                 <tbody>
                   {data.items.map((r) => (
-                    <tr key={r.id}>
+                    <tr key={r.id} data-record-id={r.id}>
                       <td><button type="button" className="tabular font-semibold hover:text-brand" onClick={() => setViewing(r)}>{r.number}</button></td>
                       <td>
                         <StoreBadge status={r.status} />

@@ -36,7 +36,7 @@ export function MyTimesheets() {
             <thead><tr><th>Period</th><th className="num">Paid</th><th className="num">Overtime</th><th>Status</th></tr></thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id} className="cursor-pointer" onClick={() => setOpen(r.id)}>
+                <tr key={r.id} data-record-id={r.id} className="cursor-pointer" onClick={() => setOpen(r.id)}>
                   <td className="tabular">{r.periodStart} – {r.periodEnd}</td>
                   <td className="num tabular">{formatMinutes(r.paidMinutes)}</td>
                   <td className="num tabular">{r.overtimeComputedMinutes ? `${formatMinutes(r.overtimeComputedMinutes)}${r.overtimeApprovedMinutes != null ? ` (${formatMinutes(r.payableOvertimeMinutes)} approved)` : ""}` : "—"}</td>

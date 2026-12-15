@@ -170,6 +170,8 @@ export function navItemForPath(pathname: string): NavItem | undefined {
 /** Whether a role may open a staff route. Unknown routes are allowed. */
 export function canAccessPath(role: StaffRole | undefined, pathname: string): boolean {
   if (!role) return false;
+  // everyone signed in to the staff app has their own notifications
+  if (isActivePath(pathname, "/notifications")) return role !== "CUSTOMER";
   const item = navItemForPath(pathname);
   // the HR role works only in HR (and its own account), even on pages that are not in the menu
   if (role === "HR" && !isActivePath(pathname, "/hr") && !isActivePath(pathname, "/account") && !isActivePath(pathname, "/settings")) return false;

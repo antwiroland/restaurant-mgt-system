@@ -77,7 +77,7 @@ export default function MyReviewsPage() {
         {!reviews ? <Skeleton className="h-24 w-full" /> : reviews.length === 0 ? (
           <EmptyState compact icon="star" title="No reviews shared yet" description="Reviews appear here once HR releases them." />
         ) : reviews.map((r) => (
-          <article key={r.id} className="panel grid gap-3">
+          <article key={r.id} data-record-id={r.id} className="panel grid gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="font-semibold">{r.cycleName}</p>
