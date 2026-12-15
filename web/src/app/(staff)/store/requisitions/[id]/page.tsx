@@ -11,7 +11,7 @@ import { useStaffSession } from "@/components/SessionProvider";
 import { RequisitionForm } from "@/features/store/RequisitionForm";
 import { ClassBadge, Detail, Field, StoreBadge, StoreTabs, TableSkeleton, errorMessage, formatDate, formatDateTime, todayIso } from "@/features/store/ui";
 import {
-  approveRequisition, getRequisition, getStaff, getStores, getWaybills, issueStock, newRequestKey, qty, requisitionAction,
+  APPROVAL_MODE_LABELS, approveRequisition, getRequisition, getStaff, getStores, getWaybills, issueStock, newRequestKey, qty, requisitionAction,
   type RequisitionAction, type RequisitionDetail, type StaffOption, type Store, type WaybillSummary,
 } from "@/lib/storeApi";
 
@@ -91,7 +91,9 @@ export default function RequisitionDetailPage() {
       {actionError ? <p className="alert alert-danger" role="alert">{actionError}</p> : null}
 
       <section className="panel grid gap-4">
-        <div className="flex flex-wrap items-center gap-3"><StoreBadge status={r.status} />{r.hasReturnables ? <span className="badge badge-warning">Includes returnable items</span> : null}</div>
+        <div className="flex flex-wrap items-center gap-3"><StoreBadge status={r.status} />
+          <span className="text-sm text-ink-soft">{r.stage}</span>
+          {r.approvalMode ? <span className="badge badge-neutral" title="Approval route fixed when the requisition was submitted">{APPROVAL_MODE_LABELS[r.approvalMode]}</span> : null}{r.hasReturnables ? <span className="badge badge-warning">Includes returnable items</span> : null}</div>
         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Detail label="Department" value={r.departmentName} />
           <Detail label="Store" value={`${r.storeName}${r.branchName ? ` · ${r.branchName}` : ""}`} />
@@ -139,7 +141,7 @@ export default function RequisitionDetailPage() {
               {waybills.map((w) => (
                 <li key={w.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                   <span><Link href={`/store/waybills/${w.id}`} className="font-semibold hover:text-brand">{w.number}</Link><span className="text-ink-muted"> · {w.recipientName} · {formatDateTime(w.issuedAt)}</span></span>
-                  <StoreBadge status={w.status} />
+                  <span className="flex gap-1"><StoreBadge status={w.status} />{w.documentStatus !== "NOT_REQUIRED" ? <StoreBadge status={w.documentStatus} /> : null}</span>
                 </li>
               ))}
             </ul>

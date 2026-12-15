@@ -117,7 +117,12 @@ function StoreDashboard() {
           <div className={`grid gap-4 sm:grid-cols-2 xl:grid-cols-4 ${loading ? "opacity-60" : ""}`}>
             <StatCard label="Stock value (available)" value={formatMoney(t.stockValue)} meta={`${t.activeItems} active items in ${t.stores} stores`} icon="cash" tone="brand" />
             <StatCard label="Low / out of stock" value={`${t.lowStock} / ${t.outOfStock}`} meta="At or below reorder level" icon="alert" tone={t.outOfStock ? "danger" : "gold"} />
-            <StatCard label="Waiting for approval" value={t.pendingApproval + t.pendingEndorsement} meta={`${t.awaitingMyDecision} waiting on you · ${t.awaitingIssue} ready to issue`} icon="clipboard" tone="info" />
+            <StatCard label="Waiting for approval" value={t.pendingApproval + t.pendingEndorsement}
+              meta={`${t.pendingManagerApproval} with managers · ${t.pendingStoreReview} with the store · ${t.pendingEndorsement} with departments · ${t.awaitingMyDecision} on you`} icon="clipboard" tone="info" />
+            <StatCard label="Ready to issue" value={t.awaitingIssue} meta="Approved, not yet fully issued" icon="box" tone={t.awaitingIssue ? "gold" : "neutral"} />
+            <StatCard label="Signed waybills outstanding" value={t.awaitingSignedCopy + t.signedCopiesToCheck}
+              meta={`${t.awaitingSignedCopy} not uploaded · ${t.signedCopiesToCheck} to check`} icon="note" tone={t.awaitingSignedCopy + t.signedCopiesToCheck ? "gold" : "neutral"} />
+            <StatCard label="Deliveries to confirm" value={t.draftDeliveries} meta="Recorded, not yet in stock" icon="download" tone={t.draftDeliveries ? "gold" : "neutral"} />
             <StatCard label="Returnables out" value={t.outstandingReturnables} meta={`${formatMoney(t.outstandingValue)} at cost · ${t.dueWithinTwoDays} due in 2 days`} icon="refresh" tone="sage" />
             <StatCard label="Overdue returnables" value={t.overdueReturnables} meta="Past their return date" icon="clock" tone={t.overdueReturnables ? "danger" : "neutral"} />
             <StatCard label="On loan value" value={formatMoney(t.onLoanValue)} meta="Returnable stock issued out" icon="box" />
@@ -138,6 +143,25 @@ function StoreDashboard() {
                         <td className="text-right tabular">{qty(a.available)} {a.unitCode}</td>
                         <td className="text-right tabular">{qty(a.reorderLevel ?? a.minLevel)}</td>
                         <td><StoreBadge status={a.status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
+
+            <section className="panel grid gap-3">
+              <div className="flex items-center justify-between"><h2 className="heading-sm">Recent deliveries</h2><Link href="/store/receiving" className="text-sm text-brand">All deliveries</Link></div>
+              {data.recentDeliveries.length === 0 ? <EmptyState compact icon="download" title="No deliveries recorded" /> : (
+                <table className="data-table">
+                  <thead><tr><th>GRN</th><th>Supplier</th><th>Status</th><th className="text-right">Value</th></tr></thead>
+                  <tbody>
+                    {data.recentDeliveries.map((r) => (
+                      <tr key={r.id}>
+                        <td className="font-semibold tabular">{r.number}<p className="text-xs text-ink-muted">{r.receivedOn ? formatDate(r.receivedOn) : formatDate(r.receivedAt)}</p></td>
+                        <td>{r.supplier}<p className="text-xs text-ink-muted">{r.invoiceNo ? `Invoice ${r.invoiceNo}` : r.storeName}</p></td>
+                        <td><StoreBadge status={r.status} />{r.discrepancies ? <p className="text-xs text-warning-on">Discrepancies</p> : null}</td>
+                        <td className="text-right tabular">{formatMoney(r.totalValue)}</td>
                       </tr>
                     ))}
                   </tbody>

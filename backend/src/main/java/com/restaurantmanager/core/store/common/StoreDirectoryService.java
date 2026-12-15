@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
 /** Departments and staff the store screens pick from (requesting department, recipient, responsible person). */
 @Service
 public class StoreDirectoryService {
-    private static final Set<Role> STAFF = EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER, Role.HR, Role.CHEF);
+    private static final Set<Role> STAFF = EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER, Role.HR, Role.CHEF, Role.STORE);
 
     private final DepartmentRepository departmentRepository;
     private final UserRepository userRepository;

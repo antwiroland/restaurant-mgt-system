@@ -33,7 +33,7 @@ import java.util.UUID;
 /** Returnable items out on loan, returns received, and write-offs of missing or damaged stock. */
 @RestController
 @RequestMapping("/store")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF','STORE')")
 public class StoreReturnController {
     private final StoreAccessService accessService;
     private final ReturnService returns;
@@ -75,6 +75,13 @@ public class StoreReturnController {
                                           @RequestParam(required = false) Integer size,
                                           @AuthenticationPrincipal UserPrincipal principal) {
         return returns.returns(accessService.access(principal), new ReturnFilter(branchId, storeId, departmentId, from, to, q), page, size);
+    }
+
+    /** Lines of a waybill issued for consumption, and how much of each may still be returned. */
+    @GetMapping("/returns/issued/{waybillId}")
+    public java.util.List<ReturnService.IssuedLine> issuedForConsumption(@PathVariable UUID waybillId,
+                                                                         @AuthenticationPrincipal UserPrincipal principal) {
+        return returns.issuedForConsumption(accessService.access(principal), waybillId);
     }
 
     @PostMapping("/returns")

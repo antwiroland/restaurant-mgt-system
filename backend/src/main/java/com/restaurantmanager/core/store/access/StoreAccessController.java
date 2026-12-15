@@ -32,7 +32,7 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping("/store")
 public class StoreAccessController {
-    private static final Set<Role> GRANTABLE = EnumSet.of(Role.MANAGER, Role.CASHIER, Role.RIDER, Role.CHEF);
+    private static final Set<Role> GRANTABLE = EnumSet.of(Role.MANAGER, Role.CASHIER, Role.RIDER, Role.CHEF, Role.STORE);
 
     private final StoreAccessService accessService;
     private final StoreUserPermissionRepository grantRepository;
@@ -49,7 +49,7 @@ public class StoreAccessController {
 
     /** What the signed-in user may do in the store module; drives navigation and buttons in the web app. */
     @GetMapping("/me/access")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF','STORE')")
     public MyAccess myAccess(@AuthenticationPrincipal UserPrincipal principal) {
         StoreAccessService.StoreAccess a = accessService.access(principal);
         return new MyAccess(a.userId(), a.userName(), a.role().name(),
@@ -85,7 +85,7 @@ public class StoreAccessController {
         UserEntity user = userRepository.findById(userId).orElseThrow(() -> new ApiException(404, "User not found"));
         if (!GRANTABLE.contains(user.getRole())) {
             throw new ApiException(400, user.getRole() == Role.ADMIN ? "Admins already hold every store permission"
-                    : "Store permissions can only be granted to manager, cashier, rider or chef accounts");
+                    : "Store permissions can only be granted to manager, cashier, rider, chef or store accounts");
         }
         Set<StorePermission> requested = EnumSet.noneOf(StorePermission.class);
         for (String code : request.permissions()) {

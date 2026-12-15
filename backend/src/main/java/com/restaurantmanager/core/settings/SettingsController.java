@@ -27,7 +27,7 @@ import java.util.UUID;
 /** Settings in the admin dashboard. Each section checks its own view/manage access (SettingsAccessService). */
 @RestController
 @RequestMapping("/settings")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','HR','CHEF')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','HR','CHEF','STORE')")
 public class SettingsController {
     private static final Logger log = LoggerFactory.getLogger(SettingsController.class);
 
@@ -169,6 +169,17 @@ public class SettingsController {
     public SettingsAdminService.InventoryView updateInventory(@AuthenticationPrincipal UserPrincipal p,
                                                               @Valid @RequestBody SettingsAdminService.InventoryRequest r) {
         return admin.updateInventory(p, r);
+    }
+
+    @GetMapping("/store")
+    public SettingsAdminService.StoreView store(@AuthenticationPrincipal UserPrincipal p) {
+        return admin.store(p);
+    }
+
+    @PutMapping("/store")
+    public SettingsAdminService.StoreView updateStore(@AuthenticationPrincipal UserPrincipal p,
+                                                      @Valid @RequestBody SettingsAdminService.StoreRequest r) {
+        return admin.updateStore(p, r);
     }
 
     @GetMapping("/payroll")

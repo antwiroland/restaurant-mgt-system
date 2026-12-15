@@ -24,7 +24,7 @@ import java.util.UUID;
 
 @RestController
 public class WorkforceController {
-    private static final String STAFF = "hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')";
+    private static final String STAFF = "hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF','STORE')";
 
     private final WorkforceService workforceService;
 

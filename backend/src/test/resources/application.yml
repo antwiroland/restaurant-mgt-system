@@ -16,6 +16,10 @@ hr:
   documents:
     dir: target/test-hr-documents
 
+store:
+  documents:
+    dir: target/test-store-documents
+
 # Same as production (main application.yml): no session in the view, so lazy-loading bugs show up in tests.
 spring:
   jpa:

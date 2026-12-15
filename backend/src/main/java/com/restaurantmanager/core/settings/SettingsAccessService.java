@@ -89,11 +89,19 @@ public class SettingsAccessService {
             for (SettingsSection s : Set.of(SettingsSection.GENERAL, SettingsSection.ORDERS, SettingsSection.TABLES, SettingsSection.LOYALTY, SettingsSection.INVENTORY)) {
                 levels.put(s, Level.VIEW);
             }
+            // Managers decide how requisitions are approved (and the other store rules), as do administrators.
+            levels.put(SettingsSection.STORE, Level.MANAGE);
         }
         var hr = hrAccess.access(principal);
         if (hr.has(HrPermission.SETTINGS_MANAGE)) raise(levels, SettingsSection.HR, Level.MANAGE);
         if (hr.has(HrPermission.PAYROLL_APPROVE) || hr.has(HrPermission.PAYROLL_FINALIZE)) raise(levels, SettingsSection.PAYROLL, Level.VIEW);
-        if (storeAccess.access(principal).has(StorePermission.SETTINGS_MANAGE)) raise(levels, SettingsSection.INVENTORY, Level.MANAGE);
+        var store = storeAccess.access(principal);
+        if (store.has(StorePermission.SETTINGS_MANAGE)) {
+            raise(levels, SettingsSection.INVENTORY, Level.MANAGE);
+            raise(levels, SettingsSection.STORE, Level.MANAGE);
+        } else if (store.has(StorePermission.VIEW)) {
+            raise(levels, SettingsSection.STORE, Level.VIEW);
+        }
         for (SettingsPermissionEntity g : grants.findByUserId(user.getId())) {
             for (SettingsSection s : SettingsSection.values()) {
                 if (g.getPermission().equals(s.managePermission())) raise(levels, s, Level.MANAGE);

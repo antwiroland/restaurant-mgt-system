@@ -648,7 +648,7 @@ public class PerformanceService {
     @Transactional(readOnly = true)
     public List<EvaluatorCandidate> evaluatorCandidates(UserPrincipal principal) {
         HrAccess access = accessService.require(principal, HrPermission.PERFORMANCE_MANAGE);
-        return userRepository.findByRoleInAndActiveTrueOrderByNameAsc(EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER, Role.HR, Role.CHEF))
+        return userRepository.findByRoleInAndActiveTrueOrderByNameAsc(EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER, Role.HR, Role.CHEF, Role.STORE))
                 .stream()
                 .filter(u -> u.getBranch() == null ? access.allBranches() || u.getRole() == Role.ADMIN || u.getRole() == Role.HR : access.canSeeBranch(u.getBranch().getId()))
                 .map(u -> new EvaluatorCandidate(u.getId(), u.getName(), u.getRole().name(), u.getBranch() == null ? null : u.getBranch().getName()))

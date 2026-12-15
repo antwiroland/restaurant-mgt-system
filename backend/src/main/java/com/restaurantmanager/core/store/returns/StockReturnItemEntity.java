@@ -24,8 +24,13 @@ public class StockReturnItemEntity {
     @JoinColumn(name = "return_id", nullable = false)
     private StockReturnEntity stockReturn;
 
-    @Column(name = "obligation_id", nullable = false)
+    /** The loan this return clears (returnable items); null for items issued for consumption. */
+    @Column(name = "obligation_id")
     private UUID obligationId;
+
+    /** For items issued for consumption: the waybill line they were issued on. */
+    @Column(name = "waybill_item_id")
+    private UUID waybillItemId;
 
     @Column(name = "waybill_id", nullable = false)
     private UUID waybillId;
@@ -53,6 +58,8 @@ public class StockReturnItemEntity {
     public UUID getId() { return id; }
     public StockReturnEntity getStockReturn() { return stockReturn; }
     void setStockReturn(StockReturnEntity stockReturn) { this.stockReturn = stockReturn; }
+    public UUID getWaybillItemId() { return waybillItemId; }
+    public void setWaybillItemId(UUID waybillItemId) { this.waybillItemId = waybillItemId; }
     public UUID getObligationId() { return obligationId; }
     public void setObligationId(UUID obligationId) { this.obligationId = obligationId; }
     public UUID getWaybillId() { return waybillId; }

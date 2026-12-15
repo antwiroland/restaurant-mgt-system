@@ -1,17 +1,32 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/ui";
 import { useStaffSession } from "@/components/SessionProvider";
 import { Pager, SearchBox, StoreBadge, StoreTabs, TableSkeleton, errorMessage, formatDateTime, useDebounced } from "@/features/store/ui";
-import { getStores, qty, getWaybills, type Page, type Store, type WaybillFilters, type WaybillStatus, type WaybillSummary } from "@/lib/storeApi";
+import {
+  DOCUMENT_STATUS_LABELS, getStores, qty, getWaybills, type Page, type Store, type WaybillDocumentStatus, type WaybillFilters, type WaybillStatus,
+  type WaybillSummary,
+} from "@/lib/storeApi";
+import { useSearchParams } from "next/navigation";
 
 export default function WaybillsPage() {
+  return (
+    <Suspense fallback={<TableSkeleton />}>
+      <WaybillsList />
+    </Suspense>
+  );
+}
+
+function WaybillsList() {
   const { authenticatedFetch } = useStaffSession();
   const [search, setSearch] = useState("");
   const q = useDebounced(search);
-  const [filters, setFilters] = useState<WaybillFilters>({ page: 0, size: 25 });
+  const params = useSearchParams();
+  const [filters, setFilters] = useState<WaybillFilters>({
+    page: 0, size: 25, documentStatus: (params.get("documentStatus") ?? "") as WaybillDocumentStatus | "",
+  });
   const [data, setData] = useState<Page<WaybillSummary> | null>(null);
   const [stores, setStores] = useState<Store[]>([]);
   const [error, setError] = useState("");
@@ -44,13 +59,20 @@ export default function WaybillsPage() {
         description="Every stock issue produces a waybill. The recipient signs it; a signed waybill never changes." />
       <StoreTabs />
       <section className="panel grid gap-4">
-        <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))]">
+        <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_repeat(5,minmax(0,1fr))]">
           <SearchBox value={search} onChange={setSearch} placeholder="Waybill, requisition or recipient" />
           <select className="select" aria-label="Status" value={filters.status ?? ""} onChange={(e) => set({ status: e.target.value as WaybillStatus | "" })}>
             <option value="">Any status</option>
             <option value="PENDING_ACKNOWLEDGEMENT">Awaiting signature</option>
             <option value="ACKNOWLEDGED">Signed</option>
             <option value="REVERSED">Reversed</option>
+          </select>
+          <select className="select" aria-label="Signed copy" value={filters.documentStatus ?? ""}
+            onChange={(e) => set({ documentStatus: e.target.value as WaybillDocumentStatus | "" })}>
+            <option value="">Any paperwork</option>
+            {(["AWAITING_SIGNED_COPY", "SIGNED_COPY_UPLOADED", "COMPLETED", "NOT_REQUIRED"] as WaybillDocumentStatus[]).map((d) => (
+              <option key={d} value={d}>{DOCUMENT_STATUS_LABELS[d]}</option>
+            ))}
           </select>
           <select className="select" aria-label="Store" value={filters.storeId ?? ""} onChange={(e) => set({ storeId: e.target.value || undefined })}>
             <option value="">All stores</option>
@@ -81,7 +103,10 @@ export default function WaybillsPage() {
                       <td>{formatDateTime(w.issuedAt)}<p className="text-xs text-ink-muted">by {w.issuedByName}</p></td>
                       <td className="text-right tabular">{w.lineCount}{w.returnableLines ? <p className="text-xs text-warning-on">{w.returnableLines} returnable</p> : null}</td>
                       <td className="text-right tabular">{w.returnableLines ? qty(w.outstandingQty) : "—"}</td>
-                      <td><StoreBadge status={w.status} /></td>
+                      <td>
+                        <StoreBadge status={w.status} />
+                        {w.documentStatus !== "NOT_REQUIRED" ? <p className="mt-1"><StoreBadge status={w.documentStatus} /></p> : null}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

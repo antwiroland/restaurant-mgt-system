@@ -145,6 +145,11 @@ hr:
   documents:
     # Private directory for employee documents. Must be persistent, shared between instances, and never web-served.
     dir: ${HR_DOCUMENTS_DIR:hr-documents}
+
+store:
+  documents:
+    # Private directory for supplier invoices, delivery notes and signed waybills. Persistent, shared, never web-served.
+    dir: ${STORE_DOCUMENTS_DIR:store-documents}
   contracts:
     expiry-cron: ${HR_CONTRACT_EXPIRY_CRON:0 15 1 * * *}
 

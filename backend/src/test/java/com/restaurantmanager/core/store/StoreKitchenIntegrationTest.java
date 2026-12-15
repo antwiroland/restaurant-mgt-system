@@ -49,6 +49,9 @@ class StoreKitchenIntegrationTest extends StoreIntegrationTestSupport {
         UUID oil = item("OIL-1", "NON_RETURNABLE", pcs, 5.0, List.of(Map.of("unitId", ctn, "factor", 12)));
         opening(oil, 10);
 
+        // a storekeeper may not register a new supplier while receiving: an unknown name is refused
+        postJson("/store/receipts", receipt("grn-0", "Accra Oils Ltd", oil, ctn, 2, 72.0), keeper).andExpect(status().isForbidden());
+        supplier("Accra Oils Ltd");
         Map<String, Object> body = receipt("grn-1", "Accra Oils Ltd", oil, ctn, 2, 72.0);
         JsonNode grn = json(postJson("/store/receipts", body, keeper).andExpect(status().isOk()));
         assertThat(grn.get("number").asText()).startsWith("GRN-");
@@ -99,6 +102,7 @@ class StoreKitchenIntegrationTest extends StoreIntegrationTestSupport {
         restock.put("branchId", branchA.getId());
         postJson("/inventory/ingredients/" + rice + "/restock", restock, admin).andExpect(status().isConflict());
 
+        supplier("Rice Mills");
         postJson("/store/receipts", receipt("grn-r", "Rice Mills", riceItem, kg, 20, 12.0), keeper).andExpect(status().isOk());
         JsonNode req = approve(requisition(riceItem, 3));
         // kitchen supplies are received by kitchen staff: a cashier cannot be named to receive them
@@ -183,6 +187,7 @@ class StoreKitchenIntegrationTest extends StoreIntegrationTestSupport {
         verify(messagingTemplate, never()).convertAndSend(eq(StoreStockAlerts.TOPIC), any(Object.class));
 
         // restocked above the level: re-armed
+        supplier("Cup Co");
         postJson("/store/receipts", receipt("grn-c", "Cup Co", cups, pcs, 20, 2.0), keeper).andExpect(status().isOk());
         assertThat(flag(cups)).isFalse();
     }
@@ -197,6 +202,10 @@ class StoreKitchenIntegrationTest extends StoreIntegrationTestSupport {
     }
 
     // ------------------------------------------------------------ helpers
+
+    private void supplier(String name) throws Exception {
+        postJson("/store/suppliers", Map.of("name", name), manager).andExpect(status().isOk());
+    }
 
     private Map<String, Object> receipt(String key, String supplier, UUID itemId, UUID unitId, double qty, double unitCost) {
         Map<String, Object> line = new LinkedHashMap<>();

@@ -31,7 +31,7 @@ const OPS: StaffRole[] = ["ADMIN", "MANAGER", "CASHIER"];
 const MGMT: StaffRole[] = ["ADMIN", "MANAGER"];
 /** Kitchen screens: chefs and managers by role; a cashier only when an admin has granted the kitchen permission. */
 const KITCHEN_ROLES: StaffRole[] = ["ADMIN", "MANAGER", "CASHIER", "CHEF"];
-const STAFF: StaffRole[] = ["ADMIN", "MANAGER", "CASHIER", "RIDER", "CHEF"];
+const STAFF: StaffRole[] = ["ADMIN", "MANAGER", "CASHIER", "RIDER", "CHEF", "STORE"];
 /** HR screens: every staff role (filtered further by HR permission) plus the HR role, which sees nothing else. */
 const HR_STAFF: StaffRole[] = [...STAFF, "HR"];
 
@@ -77,9 +77,10 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Store Dashboard", href: "/store", icon: "chart", roles: STAFF, store: ["store.view", "store.reports.view", "store.audit.view"], description: "Stock, requests and returnables" },
       { label: "Items & Stock", href: "/store/items", icon: "box", roles: STAFF, store: ["store.view"], description: "Catalogue, balances, opening stock" },
-      { label: "Goods Received", href: "/store/receiving", icon: "download", roles: STAFF, store: ["store.stock.receive", "store.audit.view"], description: "Deliveries from suppliers" },
+      { label: "Goods Received", href: "/store/receiving", icon: "download", roles: STAFF, store: ["store.stock.receive", "store.receipt.create", "store.audit.view"], description: "Deliveries from suppliers" },
+      { label: "Suppliers", href: "/store/suppliers", icon: "scooter", roles: STAFF, store: ["store.supplier.view", "store.supplier.manage", "store.stock.receive", "store.receipt.create", "store.reports.view"], description: "Who delivers, what and when" },
       { label: "Requisitions", href: "/store/requisitions", icon: "clipboard", roles: STAFF, store: ["store.requisition.create", "store.requisition.approve", "store.requisition.endorse", "store.issue", "store.requisition.view_all"], description: "Request, approve and issue" },
-      { label: "Waybills", href: "/store/waybills", icon: "note", roles: STAFF, store: ["store.requisition.create", "store.issue", "store.audit.view", "store.requisition.view_all"], description: "Issue documents and signatures" },
+      { label: "Waybills", href: "/store/waybills", icon: "note", roles: STAFF, store: ["store.requisition.create", "store.issue", "store.waybill.view", "store.waybill.upload_signed", "store.audit.view", "store.requisition.view_all"], description: "Issue documents and signed copies" },
       { label: "Returns & Write-offs", href: "/store/returns", icon: "refresh", roles: STAFF, store: ["store.requisition.create", "store.return.process", "store.writeoff.request", "store.writeoff.approve", "store.view"], description: "Outstanding returnables, overdue, quarantine" },
       { label: "Stock Ledger", href: "/store/movements", icon: "book", roles: STAFF, store: ["store.view", "store.audit.view"], description: "Every stock movement" },
       { label: "Store Reports", href: "/store/reports", icon: "download", roles: STAFF, store: ["store.reports.view", "store.audit.view"], description: "CSV, Excel and PDF exports" },
@@ -182,6 +183,7 @@ const bottomByRole: Partial<Record<StaffRole, string[]>> = {
   MANAGER: ["/dashboard", "/pos", "/orders", "/kds", "/tables"],
   CASHIER: ["/pos", "/orders", "/tables", "/orders/pickup", "/payments"],
   CHEF: ["/kds", "/inventory", "/schedule", "/account"],
+  STORE: ["/store", "/store/requisitions", "/store/receiving", "/store/waybills", "/account"],
   RIDER: ["/rider", "/schedule", "/account"],
   HR: ["/hr", "/hr/employees", "/hr/leave", "/hr/attendance", "/hr/payroll"],
 };
@@ -201,4 +203,5 @@ export const roleLabel: Record<StaffRole, string> = {
   CUSTOMER: "Customer",
   HR: "HR Officer",
   CHEF: "Chef",
+  STORE: "Store officer",
 };

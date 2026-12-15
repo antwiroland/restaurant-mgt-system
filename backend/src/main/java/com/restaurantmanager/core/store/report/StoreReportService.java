@@ -3,6 +3,8 @@ package com.restaurantmanager.core.store.report;
 import com.restaurantmanager.core.common.ApiException;
 import com.restaurantmanager.core.reporting.PdfTableDocument;
 import com.restaurantmanager.core.store.access.StoreAccessService.StoreAccess;
+import com.restaurantmanager.core.store.ledger.MovementType;
+import com.restaurantmanager.core.store.receiving.GoodsReceiptService;
 import com.restaurantmanager.core.store.access.StorePermission;
 import com.restaurantmanager.core.store.ledger.StockQueryService;
 import com.restaurantmanager.core.store.ledger.StockQueryService.BalanceFilter;
@@ -42,8 +44,15 @@ public class StoreReportService {
     public enum ReportType {
         STOCK_BALANCE("Stock balance"),
         LOW_STOCK("Low and out of stock"),
+        OUT_OF_STOCK("Out of stock items"),
         VALUATION("Stock valuation by category"),
         MOVEMENTS("Stock movement ledger"),
+        RECEIPTS("Stock received by supplier"),
+        SUPPLIERS("Supplier transaction history"),
+        ISSUED_BY_DEPARTMENT("Stock issued by department"),
+        ADJUSTMENTS("Stock adjustments"),
+        DAMAGED_EXPIRED("Damaged and expired stock"),
+        OUTSTANDING_WAYBILLS("Outstanding signed waybills"),
         REQUISITIONS("Requisitions"),
         ISSUES("Stock issues (waybills)"),
         OUTSTANDING_RETURNABLES("Outstanding returnable items"),
@@ -61,7 +70,12 @@ public class StoreReportService {
 
     public enum Format { CSV, XLSX, PDF }
 
-    public record Filter(UUID branchId, UUID storeId, UUID departmentId, UUID categoryId, LocalDate from, LocalDate to) {}
+    public record Filter(UUID branchId, UUID storeId, UUID departmentId, UUID categoryId, LocalDate from, LocalDate to,
+                         UUID supplierId, UUID itemId, MovementType movementType) {
+        public Filter(UUID branchId, UUID storeId, UUID departmentId, UUID categoryId, LocalDate from, LocalDate to) {
+            this(branchId, storeId, departmentId, categoryId, from, to, null, null, null);
+        }
+    }
 
     public record Table(String title, List<String> subtitle, List<String> columns, List<List<Object>> rows,
                         List<String> totals) {}
@@ -75,9 +89,11 @@ public class StoreReportService {
     private final WaybillService waybills;
     private final ReturnService returns;
     private final WriteOffService writeOffs;
+    private final GoodsReceiptService receipts;
 
     public StoreReportService(StockQueryService stock, RequisitionService requisitions, WaybillService waybills,
-                              ReturnService returns, WriteOffService writeOffs) {
+                              ReturnService returns, WriteOffService writeOffs, GoodsReceiptService receipts) {
+        this.receipts = receipts;
         this.stock = stock;
         this.requisitions = requisitions;
         this.waybills = waybills;
@@ -91,7 +107,8 @@ public class StoreReportService {
 
     private static boolean dated(ReportType t) {
         return switch (t) {
-            case MOVEMENTS, REQUISITIONS, ISSUES, RETURNS, WRITE_OFFS -> true;
+            case MOVEMENTS, REQUISITIONS, ISSUES, RETURNS, WRITE_OFFS, RECEIPTS, SUPPLIERS, ISSUED_BY_DEPARTMENT, ADJUSTMENTS,
+                 DAMAGED_EXPIRED -> true;
             default -> false;
         };
     }
@@ -113,7 +130,7 @@ public class StoreReportService {
         List<String> totals = new ArrayList<>();
         List<String> columns;
         switch (type) {
-            case STOCK_BALANCE, LOW_STOCK, QUARANTINE -> {
+            case STOCK_BALANCE, LOW_STOCK, OUT_OF_STOCK, QUARANTINE -> {
                 columns = List.of("Store", "SKU", "Item", "Category", "Unit", "Class", "Available", "Quarantine", "On loan",
                         "Unit cost (GHS)", "Value (GHS)", "Status");
                 List<BalanceView> balances = stock.allBalances(access, new BalanceFilter(f.branchId(), f.storeId(), f.categoryId(),
@@ -121,6 +138,8 @@ public class StoreReportService {
                 BigDecimal value = BigDecimal.ZERO;
                 for (BalanceView b : balances) {
                     if (type == ReportType.LOW_STOCK && b.status() == StockStatus.OK) continue;
+                    if (type == ReportType.OUT_OF_STOCK && b.status() != StockStatus.OUT) continue;
+                    if (f.itemId() != null && !f.itemId().equals(b.itemId())) continue;
                     if (type == ReportType.STOCK_BALANCE && b.available().signum() == 0 && b.quarantine().signum() == 0
                             && b.onLoan().signum() == 0) continue;
                     rows.add(List.of(b.storeName(), b.sku(), b.itemName(), nz(b.categoryName()), b.unitCode(), label(b.classification()),
@@ -153,7 +172,7 @@ public class StoreReportService {
             case MOVEMENTS -> {
                 columns = List.of("Date", "Reference", "Type", "Store", "SKU", "Item", "State", "Quantity", "Before", "After",
                         "Unit", "Department", "By", "Reason");
-                stock.allMovements(access, new MovementFilter(f.branchId(), f.storeId(), null, null, f.departmentId(),
+                stock.allMovements(access, new MovementFilter(f.branchId(), f.storeId(), f.itemId(), f.movementType(), f.departmentId(),
                         from.atStartOfDay(zone).toInstant(), to.plusDays(1).atStartOfDay(zone).toInstant(), null)).forEach(m ->
                         rows.add(List.of(time(m.createdAt(), zone), nz(m.referenceNo()), label(m.type()), m.storeName(), m.sku(),
                                 m.itemName(), label(m.state()), m.quantity(), m.previousBalance(), m.resultingBalance(), m.unitCode(),
@@ -221,6 +240,136 @@ public class StoreReportService {
                 }
                 totals.add("Write-offs: " + rows.size());
                 totals.add("Approved value: GHS " + money(value));
+            }
+            case RECEIPTS -> {
+                columns = List.of("GRN", "Received", "Status", "Supplier", "Invoice", "Delivery note", "Store", "SKU", "Item", "Unit",
+                        "Ordered", "Received qty", "Damaged", "Rejected", "Missing", "Accepted", "Unit cost (GHS)", "Value (GHS)",
+                        "Batch", "Expiry", "Received by", "Confirmed by");
+                BigDecimal value = BigDecimal.ZERO;
+                for (var r : receipts.all(access, new GoodsReceiptService.ReceiptFilter(f.branchId(), f.storeId(), f.supplierId(), null,
+                        from, to, null))) {
+                    if (r.status().equals("CANCELLED")) continue;
+                    for (var l : r.lines()) {
+                        if (f.itemId() != null && !f.itemId().equals(l.itemId())) continue;
+                        rows.add(List.of(r.number(), r.receivedOn() == null ? "" : r.receivedOn().toString(), r.status(), r.supplier(),
+                                nz(r.invoiceNo()), nz(r.deliveryNoteNo()), r.storeName(), nz(l.sku()), nz(l.itemName()), nz(l.unitCode()),
+                                num(l.quantityOrdered()), num(l.quantityReceived()), l.quantityDamaged(), l.quantityRejected(),
+                                l.quantityMissing(), l.quantity(), num(l.unitCost()), money(l.lineValue()), nz(l.batchNo()),
+                                l.expiryDate() == null ? "" : l.expiryDate().toString(), nz(r.receivedByName()), nz(r.confirmedByName())));
+                        if (r.status().equals("CONFIRMED")) value = value.add(l.lineValue());
+                    }
+                }
+                totals.add("Lines: " + rows.size());
+                totals.add("Confirmed value: GHS " + money(value));
+            }
+            case SUPPLIERS -> {
+                columns = List.of("Supplier", "Deliveries", "Drafts", "With discrepancies", "Lines", "Value (GHS)", "First", "Last");
+                java.util.Map<String, Object[]> bySupplier = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+                for (var r : receipts.all(access, new GoodsReceiptService.ReceiptFilter(f.branchId(), f.storeId(), f.supplierId(), null,
+                        from, to, null))) {
+                    if (r.status().equals("CANCELLED")) continue;
+                    Object[] t = bySupplier.computeIfAbsent(r.supplier(), k -> new Object[]{0, 0, 0, 0, BigDecimal.ZERO, null, null});
+                    boolean confirmed = r.status().equals("CONFIRMED");
+                    if (confirmed) {
+                        t[0] = (int) t[0] + 1;
+                        t[3] = (int) t[3] + r.lines().size();
+                        t[4] = ((BigDecimal) t[4]).add(r.totalValue());
+                    } else {
+                        t[1] = (int) t[1] + 1;
+                    }
+                    if (r.discrepancies()) t[2] = (int) t[2] + 1;
+                    LocalDate day = r.receivedOn();
+                    if (day != null && (t[5] == null || day.isBefore((LocalDate) t[5]))) t[5] = day;
+                    if (day != null && (t[6] == null || day.isAfter((LocalDate) t[6]))) t[6] = day;
+                }
+                BigDecimal value = BigDecimal.ZERO;
+                for (var e : bySupplier.entrySet()) {
+                    Object[] t = e.getValue();
+                    rows.add(List.of(e.getKey(), t[0], t[1], t[2], t[3], money((BigDecimal) t[4]),
+                            t[5] == null ? "" : t[5].toString(), t[6] == null ? "" : t[6].toString()));
+                    value = value.add((BigDecimal) t[4]);
+                }
+                totals.add("Suppliers: " + rows.size());
+                totals.add("Confirmed value: GHS " + money(value));
+            }
+            case ISSUED_BY_DEPARTMENT -> {
+                columns = List.of("Department", "SKU", "Item", "Unit", "Quantity issued", "Value (GHS)", "Issues");
+                java.util.Map<String, Object[]> grouped = new java.util.TreeMap<>();
+                stock.allMovements(access, new MovementFilter(f.branchId(), f.storeId(), f.itemId(), MovementType.STOCK_ISSUED,
+                        f.departmentId(), from.atStartOfDay(zone).toInstant(), to.plusDays(1).atStartOfDay(zone).toInstant(), null))
+                        .stream().filter(m -> m.quantity().signum() < 0)
+                        .forEach(m -> {
+                            Object[] t = grouped.computeIfAbsent(nz(m.departmentName()) + "|" + m.sku(),
+                                    k -> new Object[]{nz(m.departmentName()), m.sku(), m.itemName(), m.unitCode(), BigDecimal.ZERO, BigDecimal.ZERO, 0});
+                            BigDecimal q = m.quantity().negate();
+                            t[4] = ((BigDecimal) t[4]).add(q);
+                            if (m.unitCost() != null) t[5] = ((BigDecimal) t[5]).add(q.multiply(m.unitCost()));
+                            t[6] = (int) t[6] + 1;
+                        });
+                BigDecimal value = BigDecimal.ZERO;
+                for (Object[] t : grouped.values()) {
+                    rows.add(List.of(t[0], t[1], t[2], t[3], t[4], money((BigDecimal) t[5]), t[6]));
+                    value = value.add((BigDecimal) t[5]);
+                }
+                totals.add("Lines: " + rows.size());
+                totals.add("Value issued at cost: GHS " + money(value));
+            }
+            case ADJUSTMENTS -> {
+                columns = List.of("Date", "Reference", "Type", "Store", "SKU", "Item", "Quantity", "Before", "After", "Unit", "By", "Reason");
+                for (MovementType t : List.of(MovementType.STOCK_ADJUSTMENT, MovementType.WASTAGE, MovementType.OPENING_BALANCE,
+                        MovementType.QUARANTINE_RELEASE)) {
+                    if (f.movementType() != null && f.movementType() != t) continue;
+                    stock.allMovements(access, new MovementFilter(f.branchId(), f.storeId(), f.itemId(), t, null,
+                            from.atStartOfDay(zone).toInstant(), to.plusDays(1).atStartOfDay(zone).toInstant(), null)).forEach(m ->
+                            rows.add(List.of(time(m.createdAt(), zone), nz(m.referenceNo()), label(m.type()), m.storeName(), m.sku(),
+                                    m.itemName(), m.quantity(), m.previousBalance(), m.resultingBalance(), m.unitCode(), nz(m.actorName()),
+                                    nz(m.reason()))));
+                }
+                rows.sort((a, b) -> String.valueOf(b.get(0)).compareTo(String.valueOf(a.get(0))));
+                totals.add("Adjustments: " + rows.size());
+            }
+            case DAMAGED_EXPIRED -> {
+                columns = List.of("Date", "Source", "Reference", "Store", "SKU", "Item", "Quantity", "Unit", "Kind", "Status", "Value (GHS)", "Notes");
+                for (var w : writeOffs.all(access, new WriteOffService.WriteOffFilter(null, f.branchId(), f.storeId(), from, to))) {
+                    if (w.kind() != com.restaurantmanager.core.store.returns.WriteOffKind.DAMAGED
+                            && w.kind() != com.restaurantmanager.core.store.returns.WriteOffKind.UNUSABLE
+                            && w.kind() != com.restaurantmanager.core.store.returns.WriteOffKind.EXPIRED) continue;
+                    if (f.itemId() != null && !f.itemId().equals(w.itemId())) continue;
+                    rows.add(List.of(time(w.requestedAt(), zone), "Write-off", w.number(), w.storeName(), w.sku(), w.itemName(), w.quantity(),
+                            w.unitCode(), label(w.kind()), label(w.status()), num(w.value()), nz(w.reason())));
+                }
+                for (var r : returns.allReturns(access, new ReturnService.ReturnFilter(f.branchId(), f.storeId(), f.departmentId(), from, to, null))) {
+                    for (var l : r.lines()) {
+                        if (l.condition().usable()) continue;
+                        if (f.itemId() != null && !f.itemId().equals(l.itemId())) continue;
+                        rows.add(List.of(time(r.receivedAt(), zone), "Return", r.number(), r.storeName(), l.sku(), l.itemName(), l.quantity(),
+                                l.unitCode(), label(l.condition()), "Quarantined", "", nz(l.notes())));
+                    }
+                }
+                for (var r : receipts.all(access, new GoodsReceiptService.ReceiptFilter(f.branchId(), f.storeId(), f.supplierId(),
+                        com.restaurantmanager.core.store.receiving.ReceiptStatus.CONFIRMED, from, to, null))) {
+                    for (var l : r.lines()) {
+                        if (l.quantityDamaged().signum() == 0) continue;
+                        if (f.itemId() != null && !f.itemId().equals(l.itemId())) continue;
+                        rows.add(List.of(r.receivedOn() == null ? "" : r.receivedOn().toString(), "Delivery (refused)", r.number(), r.storeName(),
+                                nz(l.sku()), nz(l.itemName()), l.quantityDamaged(), nz(l.unitCode()), "Damaged on arrival", "Not accepted",
+                                "", r.supplier() + (l.remarks() == null ? "" : ": " + l.remarks())));
+                    }
+                }
+                totals.add("Lines: " + rows.size());
+            }
+            case OUTSTANDING_WAYBILLS -> {
+                columns = List.of("Waybill", "Issued", "Requisition", "Store", "Department", "Issued by", "Recipient", "Paper status", "Days open");
+                LocalDate today = requisitions.today();
+                for (var status : List.of(com.restaurantmanager.core.store.waybill.WaybillDocumentStatus.AWAITING_SIGNED_COPY,
+                        com.restaurantmanager.core.store.waybill.WaybillDocumentStatus.SIGNED_COPY_UPLOADED)) {
+                    waybills.all(access, new WaybillService.ListFilter(null, f.storeId(), f.departmentId(), f.branchId(), null, null, null,
+                            false, false, status)).stream().filter(w -> w.status() != com.restaurantmanager.core.store.waybill.WaybillStatus.REVERSED)
+                            .forEach(w -> rows.add(List.of(w.number(), time(w.issuedAt(), zone), nz(w.requisitionNo()), w.storeName(),
+                                    nz(w.departmentName()), nz(w.issuedByName()), nz(w.recipientName()), label(w.documentStatus()),
+                                    java.time.temporal.ChronoUnit.DAYS.between(w.issuedAt().atZone(zone).toLocalDate(), today))));
+                }
+                totals.add("Waybills: " + rows.size());
             }
             default -> throw new ApiException(400, "Unknown report");
         }

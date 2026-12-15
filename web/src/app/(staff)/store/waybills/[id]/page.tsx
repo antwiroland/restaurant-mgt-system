@@ -11,7 +11,8 @@ import { ClassBadge, Field, SignaturePad, StoreBadge, TableSkeleton, errorMessag
 import { formatMoney } from "@/lib/brand";
 import { saveDownloadedFile } from "@/lib/apiClient";
 import {
-  acknowledgeWaybill, downloadSignature, downloadWaybillPdf, getWaybill, qty, recordWaybillPrint, reverseWaybill, type WaybillDocument,
+  DOCUMENT_STATUS_LABELS, acknowledgeWaybill, completeWaybillWithException, downloadSignature, downloadSignedWaybill, downloadWaybillPdf,
+  getWaybill, qty, recordWaybillPrint, reverseWaybill, reviewSignedWaybill, uploadSignedWaybill, type StoreDocument, type WaybillDocument,
 } from "@/lib/storeApi";
 
 /**
@@ -99,7 +100,10 @@ export default function WaybillPage() {
       </div>
       {actionError ? <p className="alert alert-danger print:hidden" role="alert">{actionError}</p> : null}
       {doc.status === "PENDING_ACKNOWLEDGEMENT" ? (
-        <p className="alert alert-warning print:hidden">Waiting for {doc.recipientName} to sign. Returns can only be recorded once the waybill is signed.</p>
+        <p className="alert alert-warning print:hidden">
+          Waiting for {doc.recipientName} to sign{doc.documentStatus !== "NOT_REQUIRED" ? ", here or on the printed copy" : ""}.
+          Returns can only be recorded once the waybill is signed.
+        </p>
       ) : null}
 
       <article className="panel relative mx-auto w-full max-w-4xl overflow-hidden p-0 print:max-w-none print:border-0 print:shadow-none">
@@ -179,10 +183,25 @@ export default function WaybillPage() {
               {doc.contentHash ? <Row label="Document seal" value={<span className="break-all font-mono text-[10px]">{doc.contentHash}</span>} /> : null}
             </dl>
           </section>
+          {doc.documentStatus !== "NOT_REQUIRED" ? (
+            <section className="hidden gap-6 pt-2 print:grid print:grid-cols-2" aria-label="Signatures on the printed copy">
+              {[["Issued by (store officer)", doc.issuedByName], ["Received by (receiving officer)", doc.recipientName]].map(([title, name]) => (
+                <div key={title} className="grid gap-3 text-sm">
+                  <p className="text-xs font-bold uppercase tracking-wide text-brand">{title}</p>
+                  <p>Name: {name}</p>
+                  <p>Signature: ________________________________</p>
+                  <p>Date: ____________________</p>
+                </div>
+              ))}
+              <p className="col-span-2 text-xs text-ink-muted">After both parties sign, upload a scan or photo of this copy against waybill {doc.number}.</p>
+            </section>
+          ) : null}
           {doc.status === "REVERSED" ? <p className="alert alert-danger">Reversed {formatDateTime(doc.reversedAt)} by {doc.reversedByName}: {doc.reversalReason}</p> : null}
           {doc.notes ? <p className="text-sm text-ink-soft">Notes: {doc.notes}</p> : null}
         </div>
       </article>
+
+      {doc.documentStatus !== "NOT_REQUIRED" ? <SignedCopyPanel doc={doc} onChanged={setDoc} /> : null}
 
       {doc.kitchenSupplies.length > 0 ? (
         <section className="panel mx-auto grid w-full max-w-4xl gap-2 print:hidden" aria-label="Added to kitchen stock">
@@ -202,6 +221,133 @@ export default function WaybillPage() {
       {signing ? <SignModal doc={doc} onClose={() => setSigning(false)} onSigned={(d) => { setSigning(false); setDoc(d); }} /> : null}
       {reversing ? <ReverseModal doc={doc} onClose={() => setReversing(false)} onDone={(d) => { setReversing(false); setDoc(d); }} /> : null}
     </div>
+  );
+}
+
+/**
+ * The paper waybill signed by both parties: upload, preview, and the store's check. A requisition only completes once
+ * the signed copy is accepted, or an authorised officer completes it with a documented exception.
+ */
+function SignedCopyPanel({ doc, onChanged }: { doc: WaybillDocument; onChanged: (d: WaybillDocument) => void }) {
+  const { authenticatedFetch } = useStaffSession();
+  const [file, setFile] = useState<File | null>(null);
+  const [note, setNote] = useState("");
+  const [exception, setException] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const latest = doc.signedCopies.find((c) => c.status === "ACTIVE") ?? null;
+  const awaitingReview = doc.documentStatus === "SIGNED_COPY_UPLOADED";
+
+  async function run(action: () => Promise<WaybillDocument>, fallback: string) {
+    setBusy(true);
+    setError("");
+    try {
+      onChanged(await action());
+      setFile(null);
+      setNote("");
+      setException("");
+    } catch (err) {
+      setError(errorMessage(err, fallback));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function open(copy: StoreDocument, save: boolean) {
+    setError("");
+    try {
+      const downloaded = await authenticatedFetch((s) => downloadSignedWaybill(s, doc.id, copy));
+      if (save) {
+        saveDownloadedFile(downloaded);
+      } else {
+        const url = URL.createObjectURL(downloaded.blob);
+        window.open(url, "_blank", "noopener");
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      }
+    } catch (err) {
+      setError(errorMessage(err, "Could not open the signed copy"));
+    }
+  }
+
+  return (
+    <section className="panel mx-auto grid w-full max-w-4xl gap-3 print:hidden" aria-label="Signed waybill">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="heading-sm">Signed paper waybill</h2>
+        <StoreBadge status={doc.documentStatus} />
+      </div>
+      <p className="text-sm text-ink-soft">
+        {doc.documentStatus === "AWAITING_SIGNED_COPY" ? "Print the waybill, have the issuer and the receiver sign it, then upload a scan or photo. The requisition completes once the store accepts it."
+          : awaitingReview ? "The signed copy is waiting for a store officer to check it against the issue."
+            : DOCUMENT_STATUS_LABELS[doc.documentStatus] + (doc.completedAt ? ` ${formatDateTime(doc.completedAt)} by ${doc.completedByName ?? "—"}` : "") + "."}
+      </p>
+      {doc.completionException ? <p className="alert alert-warning">Completed without an accepted signed copy: {doc.completionException}</p> : null}
+      {error ? <p className="alert alert-danger" role="alert">{error}</p> : null}
+
+      {doc.signedCopies.length > 0 ? (
+        <ul className="grid gap-2">
+          {doc.signedCopies.map((c) => (
+            <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-2 text-sm">
+              <span>
+                {c.fileName} <span className={`badge ${c.status === "ACTIVE" ? "badge-info" : "badge-danger"}`}>{c.status === "ACTIVE" ? "Current" : "Rejected"}</span>
+                <span className="block text-xs text-ink-muted">
+                  Uploaded {formatDateTime(c.uploadedAt)} by {c.uploadedByName ?? "—"}
+                  {c.reviewedAt ? ` · checked ${formatDateTime(c.reviewedAt)} by ${c.reviewedByName ?? "—"}` : ""}
+                  {c.reviewNote ? `: ${c.reviewNote}` : ""}
+                </span>
+              </span>
+              <span className="flex gap-1">
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void open(c, false)}>Preview</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void open(c, true)}><Icon name="download" size={14} /> Download</button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {doc.actions.uploadSignedCopy ? (
+        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <Field label="Signed copy" hint="PDF, PNG or JPEG, up to 5 MB">
+            <input className="input" type="file" accept="application/pdf,image/png,image/jpeg" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          </Field>
+          <button type="button" className="btn btn-primary btn-md" disabled={busy || !file}
+            onClick={() => file && void run(() => authenticatedFetch((s) => uploadSignedWaybill(s, doc.id, file)), "Could not upload the signed copy")}>
+            <Icon name="upload" size={16} /> Upload
+          </button>
+        </div>
+      ) : null}
+
+      {doc.actions.reviewSignedCopy && awaitingReview && latest ? (
+        <div className="grid gap-2 rounded-lg border border-line p-3">
+          <Field label="Note" hint="Required when rejecting: say what is wrong so it can be signed again">
+            <input className="input" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />
+          </Field>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="btn btn-danger btn-sm" disabled={busy || !note.trim()}
+              onClick={() => void run(() => authenticatedFetch((s) => reviewSignedWaybill(s, doc.id, { accept: false, note: note.trim(), version: doc.version })), "Could not reject the copy")}>
+              Reject copy
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy}
+              onClick={() => void run(() => authenticatedFetch((s) => reviewSignedWaybill(s, doc.id, { accept: true, note: note.trim() || undefined, version: doc.version })), "Could not accept the copy")}>
+              Accept and complete
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {doc.actions.completeWithException ? (
+        <details className="rounded-lg border border-line p-3">
+          <summary className="cursor-pointer text-sm font-semibold">Complete without a signed copy</summary>
+          <div className="mt-2 grid gap-2">
+            <p className="text-xs text-ink-muted">Only for documented exceptions, such as a lost copy confirmed by the department. The reason is kept on the waybill and in the audit log.</p>
+            <Field label="Reason"><textarea className="input" rows={2} value={exception} onChange={(e) => setException(e.target.value)} maxLength={500} /></Field>
+            <button type="button" className="btn btn-secondary btn-sm justify-self-end" disabled={busy || !exception.trim()}
+              onClick={() => void run(() => authenticatedFetch((s) => completeWaybillWithException(s, doc.id, { note: exception.trim(), version: doc.version })), "Could not complete the waybill")}>
+              Complete with exception
+            </button>
+          </div>
+        </details>
+      ) : null}
+    </section>
   );
 }
 

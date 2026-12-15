@@ -1,6 +1,11 @@
 package com.restaurantmanager.core.store.report;
 
 import com.restaurantmanager.core.store.access.StoreAccessService.StoreAccess;
+import com.restaurantmanager.core.store.waybill.WaybillStatus;
+import com.restaurantmanager.core.store.waybill.WaybillDocumentStatus;
+import com.restaurantmanager.core.store.common.ApprovalMode;
+import com.restaurantmanager.core.store.receiving.ReceiptStatus;
+import com.restaurantmanager.core.store.receiving.GoodsReceiptService;
 import com.restaurantmanager.core.store.access.StorePermission;
 import com.restaurantmanager.core.store.catalog.StoreItemEntity;
 import com.restaurantmanager.core.store.catalog.StoreItemRepository;
@@ -53,11 +58,13 @@ public class StoreDashboardService {
     private final WaybillService waybills;
     private final ReturnService returns;
     private final WriteOffService writeOffs;
+    private final GoodsReceiptService receipts;
 
     public StoreDashboardService(StoreLocationService locations, StoreItemRepository itemRepository,
                                  StoreBalanceRepository balanceRepository, StockQueryService stock,
                                  RequisitionService requisitions, WaybillService waybills, ReturnService returns,
-                                 WriteOffService writeOffs) {
+                                 WriteOffService writeOffs, GoodsReceiptService receipts) {
+        this.receipts = receipts;
         this.locations = locations;
         this.itemRepository = itemRepository;
         this.balanceRepository = balanceRepository;
@@ -121,6 +128,9 @@ public class StoreDashboardService {
                 f.storeId(), f.departmentId(), f.branchId(), null, null, null));
         int pendingEndorsement = (int) reqs.stream().filter(r -> r.getStatus() == RequisitionStatus.SUBMITTED).count();
         int pendingApproval = (int) reqs.stream().filter(r -> r.getStatus() == RequisitionStatus.PENDING_APPROVAL).count();
+        int pendingManagerApproval = (int) reqs.stream().filter(r -> r.getStatus() == RequisitionStatus.PENDING_APPROVAL
+                && r.getApprovalMode() != ApprovalMode.STORE).count();
+        int pendingStoreReview = pendingApproval - pendingManagerApproval;
         int awaitingIssue = (int) reqs.stream().filter(r -> RequisitionStatus.ISSUABLE.contains(r.getStatus())).count();
         int myDecisions = requisitions.filtered(access, new RequisitionService.ListFilter(null, "approvals",
                 f.storeId(), f.departmentId(), f.branchId(), null, null, null)).size();
@@ -153,6 +163,19 @@ public class StoreDashboardService {
         movements.forEach(m -> movementCounts.merge(m.type(), 1L, Long::sum));
         List<WaybillSummary> recentIssues = waybills.all(access, new WaybillService.ListFilter(null, f.storeId(), f.departmentId(),
                 f.branchId(), null, null, null, false, false)).stream().limit(6).toList();
+        List<WaybillSummary> paperOutstanding = waybills.all(access, new WaybillService.ListFilter(null, f.storeId(), f.departmentId(),
+                f.branchId(), null, null, null, false, false, null)).stream()
+                .filter(w -> w.status() != WaybillStatus.REVERSED && (w.documentStatus() == WaybillDocumentStatus.AWAITING_SIGNED_COPY
+                        || w.documentStatus() == WaybillDocumentStatus.SIGNED_COPY_UPLOADED)).toList();
+        int awaitingSignedCopy = (int) paperOutstanding.stream().filter(w -> w.documentStatus() == WaybillDocumentStatus.AWAITING_SIGNED_COPY).count();
+        int signedCopiesToCheck = paperOutstanding.size() - awaitingSignedCopy;
+        boolean seesDeliveries = access.has(StorePermission.VIEW) || access.has(StorePermission.STOCK_RECEIVE)
+                || access.has(StorePermission.RECEIPT_CREATE) || access.has(StorePermission.SUPPLIER_VIEW);
+        List<GoodsReceiptService.ReceiptView> deliveries = seesDeliveries
+                ? receipts.all(access, new GoodsReceiptService.ReceiptFilter(f.branchId(), f.storeId(), null, null, null, null, null)) : List.of();
+        int draftDeliveries = (int) deliveries.stream().filter(r -> r.status().equals(ReceiptStatus.DRAFT.name())).count();
+        List<GoodsReceiptService.ReceiptView> recentDeliveries = deliveries.stream()
+                .filter(r -> !r.status().equals(ReceiptStatus.CANCELLED.name())).limit(6).toList();
         List<ReturnView> recentReturns = returns.allReturns(access, new ReturnService.ReturnFilter(f.branchId(), f.storeId(),
                 f.departmentId(), null, null, null)).stream().limit(6).toList();
 
@@ -160,7 +183,8 @@ public class StoreDashboardService {
         return new Dashboard(from, to,
                 new Totals(items.size(), stores.size(), money(value), money(onLoanValue), money(quarantineValue), low, out,
                         quarantineItems, pendingEndorsement, pendingApproval, awaitingIssue, myDecisions, open.size(),
-                        overdue.size(), dueSoon, money(outstandingValue), pendingWriteOffs),
+                        overdue.size(), dueSoon, money(outstandingValue), pendingWriteOffs, pendingManagerApproval,
+                        pendingStoreReview, awaitingSignedCopy, signedCopiesToCheck, draftDeliveries),
                 seesStock ? alerts.stream().limit(10).toList() : List.of(),
                 overdue.stream().limit(8).toList(),
                 seesStock ? movements.stream().limit(10).toList() : List.of(),
@@ -170,7 +194,8 @@ public class StoreDashboardService {
                         .map(e -> new Count(e.getKey(), e.getValue())).toList(),
                 seesStock ? valueByCategory.entrySet().stream().filter(e -> e.getValue().signum() > 0)
                         .sorted(Map.Entry.<String, BigDecimal>comparingByValue().reversed())
-                        .map(e -> new Amount(e.getKey(), money(e.getValue()))).toList() : List.of());
+                        .map(e -> new Amount(e.getKey(), money(e.getValue()))).toList() : List.of(),
+                recentDeliveries);
     }
 
     private static BigDecimal money(BigDecimal v) {
@@ -180,7 +205,8 @@ public class StoreDashboardService {
     public record Totals(int activeItems, int stores, BigDecimal stockValue, BigDecimal onLoanValue, BigDecimal quarantineValue,
                          int lowStock, int outOfStock, int quarantineItems, int pendingEndorsement, int pendingApproval,
                          int awaitingIssue, int awaitingMyDecision, int outstandingReturnables, int overdueReturnables,
-                         int dueWithinTwoDays, BigDecimal outstandingValue, int pendingWriteOffs) {}
+                         int dueWithinTwoDays, BigDecimal outstandingValue, int pendingWriteOffs, int pendingManagerApproval,
+                         int pendingStoreReview, int awaitingSignedCopy, int signedCopiesToCheck, int draftDeliveries) {}
 
     public record StockAlert(UUID itemId, String sku, String name, String unitCode, BigDecimal available,
                              BigDecimal reorderLevel, BigDecimal minLevel, StockStatus status) {}
@@ -193,5 +219,5 @@ public class StoreDashboardService {
                             List<ObligationView> overdue, List<MovementView> recentMovements,
                             List<WaybillSummary> recentIssues, List<ReturnView> recentReturns,
                             List<Count> movementsByType, List<Count> requisitionsByDepartment,
-                            List<Amount> valueByCategory) {}
+                            List<Amount> valueByCategory, List<GoodsReceiptService.ReceiptView> recentDeliveries) {}
 }

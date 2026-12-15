@@ -129,7 +129,7 @@ function Requisitions() {
                       <td>{r.requestedByName}<p className="text-xs text-ink-muted">{formatDateTime(r.submittedAt ?? r.createdAt)}</p></td>
                       <td>{formatDate(r.requiredDate)}</td>
                       <td className="text-right tabular">{r.lineCount}{r.hasReturnables ? <p className="text-xs text-warning-on">returnables</p> : null}</td>
-                      <td><StoreBadge status={r.status} /></td>
+                      <td><StoreBadge status={r.status} /><p className="text-xs text-ink-muted">{r.stage}</p></td>
                     </tr>
                   ))}
                 </tbody>

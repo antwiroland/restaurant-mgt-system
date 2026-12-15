@@ -17,5 +17,12 @@ public enum Role {
      * staff self-service every employee has (own schedule, leave, payslips, store requests). No admin, HR, cashier or
      * store-management access unless an administrator grants it.
      */
-    CHEF
+    CHEF,
+    /**
+     * Store officer: works the store (stock, supplier deliveries, requisitions, issuing, waybills, returns) with only the
+     * store permissions an administrator grants. The role alone gives store.view; everything else is assigned per account,
+     * so receiving, approving and issuing can sit with different people. Plus staff self-service; no POS, orders,
+     * kitchen, HR administration or admin access.
+     */
+    STORE
 }

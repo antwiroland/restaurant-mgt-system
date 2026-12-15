@@ -1,5 +1,9 @@
 package com.restaurantmanager.core.store.returns;
 
+import com.restaurantmanager.core.store.catalog.IssueClassification;
+import com.restaurantmanager.core.store.waybill.WaybillDocumentStatus;
+import com.restaurantmanager.core.store.waybill.WaybillItemRepository;
+import com.restaurantmanager.core.store.waybill.WaybillItemEntity;
 import com.restaurantmanager.core.common.ApiException;
 import com.restaurantmanager.core.common.AuditAction;
 import com.restaurantmanager.core.store.access.StoreAccessService.StoreAccess;
@@ -73,6 +77,12 @@ public class ReturnService {
     private final UserRepository userRepository;
     private final StoreLookups lookups;
     private final StoreAuditService audit;
+    private WaybillItemRepository waybillItemRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setWaybillItemRepository(WaybillItemRepository waybillItemRepository) {
+        this.waybillItemRepository = waybillItemRepository;
+    }
 
     public ReturnService(ReturnObligationRepository obligationRepository, StockReturnRepository returnRepository,
                          StockReturnItemRepository returnItemRepository, WriteOffRepository writeOffRepository,
@@ -195,8 +205,11 @@ public class ReturnService {
     // ------------------------------------------------------------ recording a return
 
     /**
-     * Records items brought back to one store against their obligations. Each line's quantity may not exceed what is
-     * still outstanding (minus anything already reported for write-off). The same {@code requestKey} twice records once.
+     * Records items brought back to one store. A line either clears a loan (returnable items, by {@code obligationId})
+     * or brings back something issued for consumption (by {@code waybillItemId}, the line it was issued on). A line may not
+     * exceed what is still outstanding on the loan, or what was issued on that waybill line less earlier returns. GOOD
+     * items go back to available stock; anything else goes to quarantine for review. The same {@code requestKey} twice
+     * records once.
      */
     @Transactional
     public ReturnView record(StoreAccess access, ReturnRequest request) {
@@ -207,21 +220,36 @@ public class ReturnService {
             return view(earlier.get());
         }
         Set<UUID> ids = new HashSet<>();
+        Set<UUID> consumableIds = new HashSet<>();
         for (ReturnLine line : request.lines()) {
-            if (!ids.add(line.obligationId())) {
+            if ((line.obligationId() == null) == (line.waybillItemId() == null)) {
+                throw new ApiException(400, "Each returned line must name either the loan it clears or the waybill line it was issued on");
+            }
+            boolean fresh = line.obligationId() != null ? ids.add(line.obligationId()) : consumableIds.add(line.waybillItemId());
+            if (!fresh) {
                 throw new ApiException(400, "Each item may appear once in a return; put the different conditions on separate returns");
             }
         }
-        List<ReturnObligationEntity> obligations = obligationRepository.lockAll(ids);
+        List<ReturnObligationEntity> obligations = ids.isEmpty() ? List.of() : obligationRepository.lockAll(ids);
         if (obligations.size() != ids.size()) {
             throw new ApiException(404, "Returnable item not found");
+        }
+        List<WaybillItemEntity> consumables = consumableIds.isEmpty() ? List.of() : waybillItemRepository.findAllById(consumableIds);
+        if (consumables.size() != consumableIds.size()) {
+            throw new ApiException(404, "Issued item not found");
         }
         var again = returnRepository.findByRequestKey(key);
         if (again.isPresent()) {
             return view(again.get());
         }
         Map<UUID, ReturnObligationEntity> byId = obligations.stream().collect(Collectors.toMap(ReturnObligationEntity::getId, Function.identity()));
-        Set<UUID> storeIds = obligations.stream().map(ReturnObligationEntity::getStoreId).collect(Collectors.toSet());
+        Map<UUID, WaybillItemEntity> consumableById = consumables.stream().collect(Collectors.toMap(WaybillItemEntity::getId, Function.identity()));
+        Set<UUID> waybillIds = new HashSet<>();
+        obligations.forEach(o -> waybillIds.add(o.getWaybillId()));
+        consumables.forEach(i -> waybillIds.add(i.getWaybill().getId()));
+        Map<UUID, WaybillEntity> waybills = waybillRepository.findAllById(waybillIds).stream()
+                .collect(Collectors.toMap(WaybillEntity::getId, Function.identity()));
+        Set<UUID> storeIds = waybills.values().stream().map(WaybillEntity::getStoreId).collect(Collectors.toSet());
         if (storeIds.size() != 1) {
             throw new ApiException(400, "Record returns to one store at a time");
         }
@@ -230,38 +258,61 @@ public class ReturnService {
         if (!store.isActive()) {
             throw new ApiException(400, store.getName() + " is closed");
         }
-        Map<UUID, WaybillEntity> waybills = waybillRepository.findAllById(obligations.stream().map(ReturnObligationEntity::getWaybillId).collect(Collectors.toSet()))
-                .stream().collect(Collectors.toMap(WaybillEntity::getId, Function.identity()));
-        Map<UUID, StoreItemEntity> items = itemRepository.findAllById(obligations.stream().map(ReturnObligationEntity::getItemId).collect(Collectors.toSet()))
-                .stream().collect(Collectors.toMap(StoreItemEntity::getId, Function.identity()));
+        Set<UUID> itemIds = new HashSet<>();
+        obligations.forEach(o -> itemIds.add(o.getItemId()));
+        consumables.forEach(i -> itemIds.add(i.getItemId()));
+        Map<UUID, StoreItemEntity> items = itemRepository.findAllById(itemIds).stream()
+                .collect(Collectors.toMap(StoreItemEntity::getId, Function.identity()));
+        Map<UUID, BigDecimal> returnedBefore = new HashMap<>();
+        if (!consumableIds.isEmpty()) {
+            returnItemRepository.findByWaybillItemIdIn(consumableIds)
+                    .forEach(ri -> returnedBefore.merge(ri.getWaybillItemId(), ri.getQuantity(), BigDecimal::add));
+        }
 
         Map<UUID, BigDecimal> quantities = new LinkedHashMap<>();
         for (ReturnLine line : request.lines()) {
-            ReturnObligationEntity o = byId.get(line.obligationId());
-            StoreItemEntity item = items.get(o.getItemId());
-            if (!o.open()) {
-                throw new ApiException(409, item.getName() + " on " + waybills.get(o.getWaybillId()).getWaybillNo() + " has nothing outstanding");
+            StoreItemEntity item;
+            WaybillEntity w;
+            BigDecimal limit;
+            String limitText;
+            if (line.obligationId() != null) {
+                ReturnObligationEntity o = byId.get(line.obligationId());
+                item = items.get(o.getItemId());
+                w = waybills.get(o.getWaybillId());
+                if (!o.open()) {
+                    throw new ApiException(409, item.getName() + " on " + w.getWaybillNo() + " has nothing outstanding");
+                }
+                BigDecimal pending = writeOffRepository.pendingForObligation(o.getId());
+                limit = o.getQtyOutstanding().subtract(pending);
+                limitText = " is outstanding on " + w.getWaybillNo()
+                        + (pending.signum() > 0 ? " (" + Quantities.plain(pending) + " is reported for write-off)" : "");
+            } else {
+                WaybillItemEntity wi = consumableById.get(line.waybillItemId());
+                item = items.get(wi.getItemId());
+                w = waybills.get(wi.getWaybill().getId());
+                if (wi.getClassification() != IssueClassification.NON_RETURNABLE) {
+                    throw new ApiException(400, item.getName() + " on " + w.getWaybillNo() + " is on loan: return it against its loan");
+                }
+                limit = wi.getQtyIssued().subtract(returnedBefore.getOrDefault(wi.getId(), BigDecimal.ZERO));
+                limitText = " issued on " + w.getWaybillNo() + " has not already come back";
             }
-            if (waybills.get(o.getWaybillId()).getStatus() != WaybillStatus.ACKNOWLEDGED) {
-                throw new ApiException(409, "Waybill " + waybills.get(o.getWaybillId()).getWaybillNo()
+            if (!received(w)) {
+                throw new ApiException(409, "Waybill " + w.getWaybillNo()
                         + " has not been signed by the recipient yet: have it signed, or reverse it");
             }
             BigDecimal qty = Quantities.positive(line.quantity(), item.getBaseUnit(), "Returned quantity of " + item.getName());
-            BigDecimal pending = writeOffRepository.pendingForObligation(o.getId());
-            BigDecimal returnable = o.getQtyOutstanding().subtract(pending);
-            if (qty.compareTo(returnable) > 0) {
-                throw new ApiException(400, "Only " + Quantities.plain(returnable) + " " + item.getBaseUnit().getCode() + " of " + item.getName()
-                        + " is outstanding on " + waybills.get(o.getWaybillId()).getWaybillNo()
-                        + (pending.signum() > 0 ? " (" + Quantities.plain(pending) + " is reported for write-off)" : ""));
+            if (qty.compareTo(limit) > 0) {
+                throw new ApiException(400, "Only " + Quantities.plain(limit.max(BigDecimal.ZERO)) + " " + item.getBaseUnit().getCode()
+                        + " of " + item.getName() + limitText);
             }
             if (line.condition() != ItemCondition.GOOD && Texts.trimToNull(line.notes()) == null) {
                 throw new ApiException(400, "Describe the condition of the " + item.getName() + " being returned "
                         + line.condition().name().toLowerCase());
             }
-            quantities.put(o.getId(), qty);
+            quantities.put(line.obligationId() != null ? line.obligationId() : line.waybillItemId(), qty);
         }
 
-        Set<UUID> recipients = obligations.stream().map(ReturnObligationEntity::getRecipientUserId).collect(Collectors.toSet());
+        Set<UUID> recipients = waybills.values().stream().map(WaybillEntity::getRecipientUserId).collect(Collectors.toSet());
         UUID returnedBy = request.returnedByUserId() != null ? request.returnedByUserId()
                 : recipients.size() == 1 ? recipients.iterator().next() : null;
         String returnedByName;
@@ -276,7 +327,7 @@ public class ReturnService {
         ret.setReturnNo(numbers.next(DocumentType.RETURN));
         ret.setStoreId(store.getId());
         ret.setBranchId(store.getBranchId());
-        Set<UUID> departments = obligations.stream().map(ReturnObligationEntity::getDepartmentId).collect(Collectors.toSet());
+        Set<UUID> departments = waybills.values().stream().map(WaybillEntity::getDepartmentId).collect(Collectors.toSet());
         ret.setDepartmentId(departments.size() == 1 ? departments.iterator().next() : null);
         ret.setReturnedByUserId(returnedBy);
         ret.setReturnedByName(returnedByName);
@@ -285,35 +336,53 @@ public class ReturnService {
         ret.setNotes(Texts.trimToNull(request.notes()));
         ret.setRequestKey(key);
         for (ReturnLine line : request.lines()) {
-            ReturnObligationEntity o = byId.get(line.obligationId());
             StockReturnItemEntity ri = new StockReturnItemEntity();
-            ri.setObligationId(o.getId());
-            ri.setWaybillId(o.getWaybillId());
-            ri.setItemId(o.getItemId());
-            ri.setQuantity(quantities.get(o.getId()));
+            if (line.obligationId() != null) {
+                ReturnObligationEntity o = byId.get(line.obligationId());
+                ri.setObligationId(o.getId());
+                ri.setWaybillId(o.getWaybillId());
+                ri.setItemId(o.getItemId());
+                ri.setQuantity(quantities.get(o.getId()));
+            } else {
+                WaybillItemEntity wi = consumableById.get(line.waybillItemId());
+                ri.setWaybillItemId(wi.getId());
+                ri.setWaybillId(wi.getWaybill().getId());
+                ri.setItemId(wi.getItemId());
+                ri.setQuantity(quantities.get(wi.getId()));
+            }
             ri.setCondition(line.condition());
             ri.setNotes(Texts.trimToNull(line.notes()));
             ret.addItem(ri);
         }
         returnRepository.saveAndFlush(ret);
 
-        Map<UUID, StoreBalanceEntity> balances = ledger.lock(store, items.keySet(), false);
+        Map<UUID, StoreBalanceEntity> balances = ledger.lock(store, items.keySet(), true);
         Instant now = Instant.now();
         for (StockReturnItemEntity ri : ret.getItems()) {
-            ReturnObligationEntity o = byId.get(ri.getObligationId());
-            StoreItemEntity item = items.get(o.getItemId());
-            WaybillEntity w = waybills.get(o.getWaybillId());
+            StoreItemEntity item = items.get(ri.getItemId());
+            WaybillEntity w = waybills.get(ri.getWaybillId());
             StockState to = ri.getCondition().usable() ? StockState.AVAILABLE : StockState.QUARANTINE;
-            ledger.shift(store, balances.get(o.getItemId()), StockState.ON_LOAN, to, ri.getQuantity(), item.getCostPrice(),
-                    new StockLedgerService.Posting(MovementType.STOCK_RETURNED, "RETURN", ret.getId(), ret.getReturnNo(),
-                            o.getDepartmentId(), "Returned " + ri.getCondition().name().toLowerCase() + " against " + w.getWaybillNo()
-                            + (ri.getNotes() == null ? "" : ": " + ri.getNotes()), access.userId()));
-            o.setQtyReturned(o.getQtyReturned().add(ri.getQuantity()));
-            o.setLastReturnedAt(now);
-            o.recompute();
-            obligationRepository.save(o);
+            String reason = "Returned " + ri.getCondition().name().toLowerCase() + " against " + w.getWaybillNo()
+                    + (ri.getNotes() == null ? "" : ": " + ri.getNotes());
+            if (ri.getObligationId() != null) {
+                ReturnObligationEntity o = byId.get(ri.getObligationId());
+                ledger.shift(store, balances.get(ri.getItemId()), StockState.ON_LOAN, to, ri.getQuantity(), item.getCostPrice(),
+                        new StockLedgerService.Posting(MovementType.STOCK_RETURNED, "RETURN", ret.getId(), ret.getReturnNo(),
+                                o.getDepartmentId(), reason, access.userId()));
+                o.setQtyReturned(o.getQtyReturned().add(ri.getQuantity()));
+                o.setLastReturnedAt(now);
+                o.recompute();
+                obligationRepository.save(o);
+            } else {
+                // Consumed stock coming back enters the store again, at the cost it left at.
+                WaybillItemEntity wi = consumableById.get(ri.getWaybillItemId());
+                BigDecimal cost = wi.getUnitCost() != null ? wi.getUnitCost() : item.getCostPrice();
+                ledger.post(store, balances.get(ri.getItemId()), to, ri.getQuantity(), cost,
+                        new StockLedgerService.Posting(MovementType.STOCK_RETURNED, "RETURN", ret.getId(), ret.getReturnNo(),
+                                w.getDepartmentId(), reason, access.userId()));
+            }
         }
-        for (UUID requisitionId : obligations.stream().map(ReturnObligationEntity::getRequisitionId).collect(Collectors.toSet())) {
+        for (UUID requisitionId : waybills.values().stream().map(WaybillEntity::getRequisitionId).collect(Collectors.toSet())) {
             history.record(RequisitionService.DOC, requisitionId, "RETURN_RECORDED", access.userId(), ret.getReturnNo());
         }
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -321,9 +390,49 @@ public class ReturnService {
         meta.put("store", store.getCode());
         meta.put("returnedBy", returnedByName);
         meta.put("lines", ret.getItems().stream().map(i -> Map.of("sku", items.get(i.getItemId()).getSku(),
+                "waybill", waybills.get(i.getWaybillId()).getWaybillNo(),
                 "quantity", i.getQuantity().toPlainString(), "condition", i.getCondition().name())).toList());
         audit.log(access.userId(), AuditAction.STORE_RETURN_RECORDED, "StoreReturn", ret.getId(), meta);
         return view(ret);
+    }
+
+    /**
+     * The lines of a waybill issued for consumption, with how much of each could still come back. A store officer picks
+     * from these to take back unused consumables against their original issue.
+     */
+    @Transactional(readOnly = true)
+    public List<IssuedLine> issuedForConsumption(StoreAccess access, UUID waybillId) {
+        access.require(StorePermission.RETURN_PROCESS);
+        WaybillEntity w = waybillRepository.findById(waybillId).orElseThrow(() -> new ApiException(404, "Waybill not found"));
+        access.assertOperate(locations.store(w.getStoreId()));
+        List<WaybillItemEntity> lines = w.getItems().stream()
+                .filter(i -> i.getClassification() == IssueClassification.NON_RETURNABLE).toList();
+        Map<UUID, BigDecimal> returned = new HashMap<>();
+        if (!lines.isEmpty()) {
+            returnItemRepository.findByWaybillItemIdIn(lines.stream().map(WaybillItemEntity::getId).toList())
+                    .forEach(ri -> returned.merge(ri.getWaybillItemId(), ri.getQuantity(), BigDecimal::add));
+        }
+        Map<UUID, StoreItemEntity> items = itemRepository.findAllById(lines.stream().map(WaybillItemEntity::getItemId).collect(Collectors.toSet()))
+                .stream().collect(Collectors.toMap(StoreItemEntity::getId, Function.identity()));
+        boolean received = received(w);
+        return lines.stream().map(i -> {
+            StoreItemEntity item = items.get(i.getItemId());
+            BigDecimal back = returned.getOrDefault(i.getId(), BigDecimal.ZERO);
+            return new IssuedLine(i.getId(), w.getId(), w.getWaybillNo(), i.getItemId(), item == null ? null : item.getSku(),
+                    item == null ? i.getItemName() : item.getName(), item == null ? null : item.getBaseUnit().getCode(),
+                    item != null && item.getBaseUnit().isAllowsDecimal(), i.getQtyIssued(), back,
+                    received ? i.getQtyIssued().subtract(back).max(BigDecimal.ZERO) : BigDecimal.ZERO, received);
+        }).toList();
+    }
+
+    public record IssuedLine(UUID waybillItemId, UUID waybillId, String waybillNo, UUID itemId, String sku, String itemName,
+                             String unitCode, boolean allowsDecimal, BigDecimal qtyIssued, BigDecimal qtyReturned,
+                             BigDecimal qtyReturnable, boolean received) {}
+
+    /** Received by the department: signed digitally by the recipient, or its signed paper copy accepted. */
+    private static boolean received(WaybillEntity w) {
+        return w.getStatus() == WaybillStatus.ACKNOWLEDGED
+                || (w.getStatus() != WaybillStatus.REVERSED && w.getDocumentStatus() == WaybillDocumentStatus.COMPLETED);
     }
 
     // ------------------------------------------------------------ return history
@@ -375,8 +484,13 @@ public class ReturnService {
 
     // ------------------------------------------------------------ DTOs
 
-    public record ReturnLine(@NotNull UUID obligationId, @NotNull BigDecimal quantity, @NotNull ItemCondition condition,
-                             @Size(max = 500) String notes) {}
+    /** Either {@code obligationId} (a returnable item on loan) or {@code waybillItemId} (an item issued for consumption). */
+    public record ReturnLine(UUID obligationId, UUID waybillItemId, @NotNull BigDecimal quantity, @NotNull ItemCondition condition,
+                             @Size(max = 500) String notes) {
+        public ReturnLine(UUID obligationId, BigDecimal quantity, ItemCondition condition, String notes) {
+            this(obligationId, null, quantity, condition, notes);
+        }
+    }
 
     public record ReturnRequest(@NotBlank @Size(max = 80) String requestKey, UUID returnedByUserId,
                                 @Size(max = 160) String returnedByName, @NotEmpty List<@Valid ReturnLine> lines,

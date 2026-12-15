@@ -11,6 +11,7 @@ import com.restaurantmanager.core.store.catalog.IssueClassification;
 import com.restaurantmanager.core.store.catalog.StoreItemEntity;
 import com.restaurantmanager.core.store.catalog.StoreItemRepository;
 import com.restaurantmanager.core.store.common.ApprovalHistoryService;
+import com.restaurantmanager.core.store.common.ApprovalMode;
 import com.restaurantmanager.core.store.common.DocumentNumberService;
 import com.restaurantmanager.core.store.common.DocumentType;
 import com.restaurantmanager.core.store.common.PageResult;
@@ -23,6 +24,9 @@ import com.restaurantmanager.core.store.ledger.StoreBalanceEntity;
 import com.restaurantmanager.core.store.ledger.StoreBalanceRepository;
 import com.restaurantmanager.core.store.location.StoreEntity;
 import com.restaurantmanager.core.store.location.StoreLocationService;
+import com.restaurantmanager.core.store.waybill.WaybillEntity;
+import com.restaurantmanager.core.store.waybill.WaybillRepository;
+import com.restaurantmanager.core.store.waybill.WaybillStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -63,13 +67,14 @@ public class RequisitionService {
     private final ApprovalHistoryService history;
     private final StoreLookups lookups;
     private final StoreAuditService audit;
+    private final WaybillRepository waybills;
     private final ZoneId zone;
 
     public RequisitionService(RequisitionRepository repository, StoreItemRepository itemRepository,
                               DepartmentRepository departmentRepository, StoreBalanceRepository balanceRepository,
                               StoreLocationService locations, DocumentNumberService numbers, StoreSettingsService settings,
                               ApprovalHistoryService history, StoreLookups lookups, StoreAuditService audit,
-                              @Value("${app.timezone:Africa/Accra}") String timezone) {
+                              WaybillRepository waybills, @Value("${app.timezone:Africa/Accra}") String timezone) {
         this.repository = repository;
         this.itemRepository = itemRepository;
         this.departmentRepository = departmentRepository;
@@ -80,6 +85,7 @@ public class RequisitionService {
         this.history = history;
         this.lookups = lookups;
         this.audit = audit;
+        this.waybills = waybills;
         this.zone = ZoneId.of(timezone);
     }
 
@@ -263,11 +269,56 @@ public class RequisitionService {
             throw new ApiException(400, "Add at least one item before submitting");
         }
         boolean endorse = settings.current().isRequireDepartmentEndorsement();
-        r.setStatus(endorse ? RequisitionStatus.SUBMITTED : RequisitionStatus.PENDING_APPROVAL);
+        // The approval mode is fixed now: changing the setting later does not move this requisition.
+        r.setApprovalMode(settings.current().getRequisitionApprovalMode());
         r.setSubmittedAt(Instant.now());
+        if (endorse) {
+            r.setStatus(RequisitionStatus.SUBMITTED);
+        }
         repository.saveAndFlush(r);
-        history.record(DOC, r.getId(), "SUBMITTED", access.userId(), endorse ? "Waiting for department endorsement" : null);
+        history.record(DOC, r.getId(), "SUBMITTED", access.userId(), endorse ? "Waiting for department endorsement"
+                : "Approval: " + r.getApprovalMode().label().toLowerCase());
         auditChange(access, r, "submitted", null);
+        if (!endorse) {
+            routeForDecision(access, r);
+        }
+    }
+
+    /**
+     * After submission (and endorsement, when required): to the manager or the store for a decision, or, with no
+     * additional approval, straight to the store as approved in full. The store still checks stock and issues.
+     */
+    private void routeForDecision(StoreAccess access, RequisitionEntity r) {
+        if (r.getApprovalMode() == ApprovalMode.NONE) {
+            for (RequisitionItemEntity line : r.getLines()) {
+                line.setApprovedQty(line.getRequestedQty());
+            }
+            r.setStatus(RequisitionStatus.APPROVED);
+            r.setApprovedAt(Instant.now());
+            repository.saveAndFlush(r);
+            history.record(DOC, r.getId(), "SENT_TO_STORE", access.userId(), "No additional approval needed: the store issues what it holds");
+            auditChange(access, r, "sent to the store without approval", null);
+        } else {
+            r.setStatus(RequisitionStatus.PENDING_APPROVAL);
+            repository.saveAndFlush(r);
+        }
+    }
+
+    /** Whether this person may approve or reject this requisition, given the mode it was submitted under. */
+    public static boolean mayDecide(StoreAccess access, RequisitionEntity r) {
+        if (!access.has(StorePermission.REQUISITION_APPROVE) || !access.canSeeBranch(r.getBranchId())) {
+            return false;
+        }
+        return r.getApprovalMode() != ApprovalMode.MANAGER || access.role() == Role.ADMIN || access.role() == Role.MANAGER;
+    }
+
+    private static void requireDecider(StoreAccess access, RequisitionEntity r) {
+        access.require(StorePermission.REQUISITION_APPROVE);
+        if (!mayDecide(access, r)) {
+            throw new ApiException(403, r.getApprovalMode() == ApprovalMode.MANAGER
+                    ? "This requisition needs a manager or administrator to approve it; the store cannot approve it"
+                    : "You do not have permission to do this");
+        }
     }
 
     @Transactional
@@ -283,12 +334,15 @@ public class RequisitionService {
             throw new ApiException(403, "Only a manager of the requesting department can endorse it");
         }
         checkNotSelf(access, r.getRequestedBy(), "endorse");
-        r.setStatus(RequisitionStatus.PENDING_APPROVAL);
         r.setEndorsedBy(access.userId());
         r.setEndorsedAt(Instant.now());
+        if (r.getApprovalMode() == null) {
+            r.setApprovalMode(settings.current().getRequisitionApprovalMode());
+        }
         repository.saveAndFlush(r);
         history.record(DOC, r.getId(), "ENDORSED", access.userId(), request.comment());
         auditChange(access, r, "endorsed", request.comment());
+        routeForDecision(access, r);
         return detail(access, r);
     }
 
@@ -302,6 +356,7 @@ public class RequisitionService {
         if (r.getStatus() != RequisitionStatus.PENDING_APPROVAL) {
             throw new ApiException(409, "Only a requisition pending approval can be approved; this one is " + label(r.getStatus()));
         }
+        requireDecider(access, r);
         checkNotSelf(access, r.getRequestedBy(), "approve");
         Map<UUID, BigDecimal> approved = new HashMap<>();
         if (request.lines() != null) {
@@ -315,6 +370,15 @@ public class RequisitionService {
             qty = Quantities.nonNegative(qty, line.getItem().getBaseUnit(), "Approved quantity of " + line.getItem().getName());
             if (qty.compareTo(line.getRequestedQty()) > 0) {
                 throw new ApiException(400, "You cannot approve more " + line.getItem().getName() + " than was requested");
+            }
+            if (r.getApprovalMode() == ApprovalMode.STORE && qty.signum() > 0) {
+                // The store approves only what it can actually hand over.
+                BigDecimal available = balanceRepository.findByStoreIdAndItemId(r.getStoreId(), line.getItem().getId())
+                        .map(StoreBalanceEntity::getAvailable).orElse(BigDecimal.ZERO);
+                if (qty.compareTo(available) > 0) {
+                    throw new ApiException(400, "The store holds only " + Quantities.plain(available) + " " + line.getItem().getBaseUnit().getCode()
+                            + " of " + line.getItem().getName() + ": approve no more than that");
+                }
             }
             line.setApprovedQty(qty);
             total = total.add(qty);
@@ -344,7 +408,7 @@ public class RequisitionService {
                 throw new ApiException(403, "You do not have permission to do this");
             }
         } else if (r.getStatus() == RequisitionStatus.PENDING_APPROVAL) {
-            access.require(StorePermission.REQUISITION_APPROVE);
+            requireDecider(access, r);
         } else {
             throw new ApiException(409, "Only a requisition waiting for a decision can be rejected; this one is " + label(r.getStatus()));
         }
@@ -414,7 +478,29 @@ public class RequisitionService {
         repository.saveAndFlush(r);
         history.record(DOC, r.getId(), "REMAINDER_CLOSED", access.userId(), reason);
         auditChange(access, r, "remainder closed", reason);
+        refreshCompletion(access.userId(), r);
         return detail(access, r);
+    }
+
+    /**
+     * A fully issued requisition is COMPLETED once every waybill on it (not reversed) is settled on paper: its signed copy
+     * accepted, completed with a documented exception, or (when no copy was required) signed digitally. Until then it
+     * stays ISSUED, so it cannot be closed while signed documentation is outstanding.
+     */
+    public void refreshCompletion(UUID actorId, RequisitionEntity r) {
+        if (r.getStatus() != RequisitionStatus.ISSUED) return;
+        var list = waybills.findByRequisitionIdOrderByIssuedAtAsc(r.getId()).stream()
+                .filter(w -> w.getStatus() != WaybillStatus.REVERSED).toList();
+        if (list.isEmpty() || !list.stream().allMatch(WaybillEntity::documented)) return;
+        r.setStatus(RequisitionStatus.COMPLETED);
+        r.setCompletedAt(Instant.now());
+        repository.saveAndFlush(r);
+        history.record(DOC, r.getId(), "COMPLETED", actorId, "Every waybill is signed and documented");
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("requisition", r.getRequisitionNo());
+        meta.put("change", "completed");
+        meta.put("status", r.getStatus().name());
+        audit.log(actorId, AuditAction.STORE_REQUISITION_CHANGED, "StoreRequisition", r.getId(), meta);
     }
 
     /** Status after issues or reversals: everything settled = ISSUED; something issued = PARTIALLY_ISSUED; else APPROVED. */
@@ -500,7 +586,7 @@ public class RequisitionService {
         if (scope == null || scope.isBlank() || scope.equals("all")) return true;
         return switch (scope) {
             case "mine" -> access.isSelf(r.getRequestedBy());
-            case "approvals" -> (r.getStatus() == RequisitionStatus.PENDING_APPROVAL && access.has(StorePermission.REQUISITION_APPROVE))
+            case "approvals" -> (r.getStatus() == RequisitionStatus.PENDING_APPROVAL && mayDecide(access, r))
                     || (r.getStatus() == RequisitionStatus.SUBMITTED && access.has(StorePermission.REQUISITION_ENDORSE)
                     && (Objects.equals(access.departmentId(), r.getDepartmentId()) || access.role() == Role.ADMIN
                     || access.has(StorePermission.REQUISITION_VIEW_ALL)));
@@ -521,7 +607,24 @@ public class RequisitionService {
                 departments.get(r.getDepartmentId()), r.getRequestedBy(), people.get(r.getRequestedBy()), r.getPurpose(),
                 r.getRequiredDate(), r.getLines().size(),
                 r.getLines().stream().anyMatch(l -> l.getClassification() == IssueClassification.RETURNABLE),
-                r.getCreatedAt(), r.getSubmittedAt())).toList();
+                r.getCreatedAt(), r.getSubmittedAt(), r.getApprovalMode() == null ? null : r.getApprovalMode().name(),
+                stage(r), r.getCompletedAt())).toList();
+    }
+
+    /** Where the requisition is waiting, in words, taking its approval mode into account. */
+    public static String stage(RequisitionEntity r) {
+        return switch (r.getStatus()) {
+            case DRAFT -> "Draft";
+            case SUBMITTED -> "Pending department endorsement";
+            case PENDING_APPROVAL -> r.getApprovalMode() == ApprovalMode.STORE ? "Pending store review"
+                    : r.getApprovalMode() == ApprovalMode.MANAGER ? "Pending manager approval" : "Pending approval";
+            case APPROVED -> "Pending issue";
+            case PARTIALLY_ISSUED -> "Partially issued";
+            case ISSUED -> "Issued";
+            case COMPLETED -> "Completed";
+            case REJECTED -> "Rejected";
+            case CANCELLED -> "Cancelled";
+        };
     }
 
     @Transactional(readOnly = true)
@@ -547,7 +650,7 @@ public class RequisitionService {
         boolean requester = access.isSelf(r.getRequestedBy());
         boolean selfBlocked = requester && !settings.current().isAllowSelfApproval();
         boolean nothingIssued = r.getLines().stream().allMatch(l -> l.getIssuedQty().signum() == 0);
-        boolean approver = access.has(StorePermission.REQUISITION_APPROVE) && access.canSeeBranch(r.getBranchId());
+        boolean approver = mayDecide(access, r);
         boolean endorser = access.has(StorePermission.REQUISITION_ENDORSE) && (Objects.equals(access.departmentId(), r.getDepartmentId())
                 || access.role() == Role.ADMIN || access.has(StorePermission.REQUISITION_VIEW_ALL));
         RequisitionStatus s = r.getStatus();
@@ -594,7 +697,8 @@ public class RequisitionService {
     public record RequisitionSummary(UUID id, String number, RequisitionStatus status, UUID storeId, String storeName,
                                      UUID branchId, String branchName, UUID departmentId, String departmentName,
                                      UUID requestedById, String requestedByName, String purpose, LocalDate requiredDate,
-                                     int lineCount, boolean hasReturnables, Instant createdAt, Instant submittedAt) {}
+                                     int lineCount, boolean hasReturnables, Instant createdAt, Instant submittedAt,
+                                     String approvalMode, String stage, Instant completedAt) {}
 
     public record LineView(UUID id, int lineNo, UUID itemId, String sku, String itemName, String categoryName, String unitCode,
                            boolean decimalUnit, BigDecimal requestedQty, BigDecimal approvedQty, BigDecimal issuedQty,

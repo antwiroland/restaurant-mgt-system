@@ -9,14 +9,18 @@ import {
   getInventorySettings,
   getLoyaltySettings,
   getPayrollSettings,
+  getStoreSettings,
   saveHrSettings,
   saveInventorySettings,
   saveLoyaltySettings,
   savePayrollSettings,
+  saveStoreSettings,
   type HrView,
   type InventoryView,
   type LoyaltyView,
   type PayrollView,
+  type StoreSettingsRequest,
+  type StoreSettingsView,
 } from "@/lib/settingsApi";
 import { useHrAccess } from "@/features/hr/HrAccessContext";
 import { AttendanceRulesPanel } from "@/features/hr/attendance/AttendancePanels";
@@ -212,6 +216,77 @@ export function InventorySection({ canManage }: { canManage: boolean }) {
       <p className="text-sm text-ink-muted">
         Low-stock alerts are switched on or off under <Link className="font-semibold underline" href="/settings/notifications">Notifications</Link>.
         Stores, units and categories are set up in <Link className="font-semibold underline" href="/store/setup">Store Setup</Link>.
+      </p>
+    </div>
+  );
+}
+
+// ============================================================================================== store
+
+type StoreDraft = Omit<StoreSettingsRequest, "version">;
+
+const APPROVAL_OPTIONS: { value: StoreDraft["requisitionApprovalMode"]; label: string }[] = [
+  { value: "MANAGER", label: "Manager/Admin approval required" },
+  { value: "STORE", label: "Store approval required" },
+  { value: "NONE", label: "No additional approval required" },
+];
+
+const APPROVAL_HINTS: Record<StoreDraft["requisitionApprovalMode"], string> = {
+  MANAGER: "A manager or administrator approves each requisition before the store can issue it. Store staff cannot approve.",
+  STORE: "A store officer with approval rights approves, rejects or partly approves, up to what the store holds.",
+  NONE: "Submitted requisitions go straight to the store for issue. The store still decides what it issues.",
+};
+
+export function StoreSection({ canManage }: { canManage: boolean }) {
+  return (
+    <div className="grid gap-5">
+      <SettingsForm<StoreSettingsView, StoreDraft>
+        load={getStoreSettings}
+        toDraft={(v) => ({
+          requisitionApprovalMode: v.requisitionApprovalMode, requireDepartmentEndorsement: v.requireDepartmentEndorsement,
+          allowSelfApproval: v.allowSelfApproval, requireSignedWaybill: v.requireSignedWaybill, defaultReturnDays: v.defaultReturnDays,
+          expiryWarningDays: v.expiryWarningDays,
+        })}
+        save={(s, d, v) => saveStoreSettings(s, { ...d, version: v.meta.version })}
+        canManage={canManage}
+        validate={(d) => d.defaultReturnDays < 0 || d.defaultReturnDays > 365 || d.expiryWarningDays < 0 || d.expiryWarningDays > 365
+          ? "Day counts must be between 0 and 365." : null}
+        confirm={(d, v) => d.requisitionApprovalMode !== v.requisitionApprovalMode
+          ? {
+            title: "Change how requisitions are approved?",
+            message: `New requisitions will follow "${APPROVAL_OPTIONS.find((o) => o.value === d.requisitionApprovalMode)?.label}". Requisitions already submitted keep the approval route they started with.`,
+          }
+          : !d.requireSignedWaybill && v.requireSignedWaybill
+            ? { title: "Stop requiring signed waybills?", message: "Requisitions will complete on issue without a signed paper copy. Waybills already awaiting a signed copy still need one." }
+            : null}
+      >
+        {(d, set, { disabled }) => (
+          <>
+            <Panel title="Requisition approval" description="Applies to requisitions submitted after the change.">
+              <SelectField label="Store requisition approval mode" value={d.requisitionApprovalMode} disabled={disabled}
+                options={APPROVAL_OPTIONS} hint={APPROVAL_HINTS[d.requisitionApprovalMode]}
+                onChange={(requisitionApprovalMode) => set({ requisitionApprovalMode })} />
+              <Toggle label="Department manager endorses first" checked={d.requireDepartmentEndorsement} disabled={disabled}
+                hint="Submitted requisitions wait for the department manager before they reach the approver."
+                onChange={(requireDepartmentEndorsement) => set({ requireDepartmentEndorsement })} />
+              <Toggle label="Allow approving or issuing your own requests" checked={d.allowSelfApproval} disabled={disabled}
+                hint="Off: requisitions and write-offs need a second person, and the requester cannot issue their own."
+                onChange={(allowSelfApproval) => set({ allowSelfApproval })} />
+            </Panel>
+            <Panel title="Waybills and returns">
+              <Toggle label="Require the signed paper waybill" checked={d.requireSignedWaybill} disabled={disabled}
+                hint="On: a requisition is complete only once the waybill signed by both parties is uploaded and accepted."
+                onChange={(requireSignedWaybill) => set({ requireSignedWaybill })} />
+              <NumberField label="Default return period" suffix="days" value={d.defaultReturnDays} min={0} max={365} disabled={disabled}
+                hint="For returnable items without their own period" onChange={(v) => set({ defaultReturnDays: v ?? 0 })} />
+              <NumberField label="Expiry warning" suffix="days" value={d.expiryWarningDays} min={0} max={365} disabled={disabled}
+                onChange={(v) => set({ expiryWarningDays: v ?? 0 })} />
+            </Panel>
+          </>
+        )}
+      </SettingsForm>
+      <p className="text-sm text-ink-muted">
+        Who may approve, issue, receive or upload waybills is set per person in <Link className="font-semibold underline" href="/store/setup">Store Setup</Link>.
       </p>
     </div>
   );
