@@ -95,6 +95,8 @@ app:
     public-window-seconds: ${RATE_LIMIT_PUBLIC_WINDOW_SECONDS:60}
     code-lookup-requests: ${RATE_LIMIT_CODE_LOOKUP_REQUESTS:20}
     code-lookup-window-seconds: ${RATE_LIMIT_CODE_LOOKUP_WINDOW_SECONDS:60}
+    table-access-requests: ${RATE_LIMIT_TABLE_ACCESS_REQUESTS:20}
+    table-access-window-seconds: ${RATE_LIMIT_TABLE_ACCESS_WINDOW_SECONDS:60}
     hr-clock-requests: ${RATE_LIMIT_HR_CLOCK_REQUESTS:60}
     hr-clock-window-seconds: ${RATE_LIMIT_HR_CLOCK_WINDOW_SECONDS:60}
 

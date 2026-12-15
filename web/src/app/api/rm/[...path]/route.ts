@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { FORWARDED_REQUEST_HEADERS, resolveClientIp } from "@/lib/proxyHeaders";
 
 const BACKEND_BASE_URL = process.env.RESTAURANT_MANAGER_BACKEND_URL ?? "http://localhost:8080";
 
@@ -16,14 +17,17 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
   if (authorization) {
     headers.set("authorization", authorization);
   }
-  const clientChannel = request.headers.get("x-client-channel");
-  if (clientChannel) {
-    headers.set("x-client-channel", clientChannel);
+  for (const name of FORWARDED_REQUEST_HEADERS) {
+    const value = request.headers.get(name);
+    if (value) {
+      headers.set(name, value);
+    }
   }
-  // First-administrator setup (POST /setup/admin) proves itself with the one-time setup token.
-  const setupToken = request.headers.get("x-setup-token");
-  if (setupToken) {
-    headers.set("x-setup-token", setupToken);
+  // The backend rate-limits per client. Without the caller's address every browser would share the address of this
+  // server, so one busy table (or a few guests) would exhaust the budget for everyone.
+  const clientIp = resolveClientIp(request);
+  if (clientIp) {
+    headers.set("x-forwarded-for", clientIp);
   }
 
   const init: RequestInit = {

@@ -21,7 +21,7 @@ public class TableGuestAccessController {
     @PostMapping("/tables/public/{tableToken}/access")
     public TableGuestAccessService.AccessGrant verify(@PathVariable String tableToken, @Valid @RequestBody VerifyRequest request,
                                                       HttpServletRequest http) {
-        return access.verify(tableToken, request.phone(), clientIp(http));
+        return access.verify(tableToken, request.phone(), clientIp(http), http.getHeader(TableGuestAccessService.HEADER));
     }
 
     static String clientIp(HttpServletRequest request) {

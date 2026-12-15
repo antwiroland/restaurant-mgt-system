@@ -76,3 +76,37 @@ export function guardedTableToken(path: string, body?: unknown): string | null {
   }
   return null;
 }
+
+/**
+ * What the guest sees when the phone check could not be completed, by cause: a bad number (400), a closed table
+ * (409), too many attempts (429), the server failing (5xx) or no connection at all. The 403 "occupied" case is shown
+ * by the gate itself.
+ */
+export function tableAccessErrorMessage(err: unknown): string {
+  const status = (err as { status?: number } | null)?.status;
+  const serverMessage = err instanceof Error && err.message && !/^Request failed with status/.test(err.message) ? err.message : "";
+  if (status === 400) return serverMessage || "Enter a valid phone number, e.g. 024 123 4567";
+  if (status === 409) return serverMessage || "This table is not taking orders right now. Please ask a member of staff.";
+  if (status === 429) return "Too many attempts from this device. Please wait a minute, then tap Continue again.";
+  if (typeof status === "number" && status >= 500) {
+    return "Something went wrong on our side. Your number is kept; tap Continue to try again.";
+  }
+  if (status === undefined) {
+    return "We couldn't reach the restaurant. Check your connection, then tap Continue to try again.";
+  }
+  return serverMessage || "Could not check the number. Please try again.";
+}
+
+const pendingVerifications = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs {@code check} once for a table and phone number even when it is asked for again while the first call is still
+ * running (a double click, React running an effect twice): every caller shares the one request and its result.
+ */
+export function singleFlight<T>(key: string, check: () => Promise<T>): Promise<T> {
+  const running = pendingVerifications.get(key);
+  if (running) return running as Promise<T>;
+  const started = check().finally(() => pendingVerifications.delete(key));
+  pendingVerifications.set(key, started);
+  return started;
+}

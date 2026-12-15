@@ -19,7 +19,7 @@ import { useBrand } from "@/components/BrandProvider";
 import { TableServiceButtons } from "@/components/TableServiceButtons";
 import { Spinner } from "@/components/Spinner";
 import { isValidGuestPhone, loadGuestContact, saveGuestContact, type GuestContact } from "@/features/orders/guestContact";
-import { clearTableAccess, loadTableAccess } from "@/features/tables/tableAccess";
+import { clearTableAccess, loadTableAccess, tableAccessErrorMessage } from "@/features/tables/tableAccess";
 import { TableAccessGate } from "@/components/TableAccessGate";
 import {
   createPublicDineInOrder,
@@ -74,6 +74,9 @@ function buildInitialSelection(groups: MenuModifierGroupRecord[]): SelectionByGr
   return initial;
 }
 
+/** A 403 within this long of obtaining access means the server refused a fresh token, not that the visit ended. */
+const FRESH_ACCESS_MS = 15_000;
+
 export default function GuestScanMenuPage() {
   const brand = useBrand();
   const params = useParams<{ token: string }>();
@@ -112,6 +115,17 @@ export default function GuestScanMenuPage() {
    */
   const [gate, setGate] = useState<"checking" | "verify" | "denied" | "open">("checking");
   const [gateCheck, setGateCheck] = useState(0);
+  const [guestSubmitting, setGuestSubmitting] = useState(false);
+  const guestSubmitRef = useRef(false);
+  /**
+   * Verification without a click (a returning guest at a free table) happens at most once per page: if the server
+   * turns the fresh access down, the guest is asked again instead of the page verifying in a loop.
+   */
+  const autoVerifyUsed = useRef(false);
+  /** When this page last obtained an access token; a 403 right after it is not "access lost". */
+  const lastVerifiedAt = useRef(0);
+  const recheckInFlight = useRef(false);
+  const [accessProblem, setAccessProblem] = useState("");
 
   // A returning guest on this device skips the phone step.
   useEffect(() => {
@@ -126,6 +140,8 @@ export default function GuestScanMenuPage() {
 
   async function submitGuest(event: React.FormEvent) {
     event.preventDefault();
+    // One submission at a time: a double click or Enter pressed twice must not send a second check.
+    if (guestSubmitRef.current) return;
     if (!isValidGuestPhone(guestPhoneInput)) {
       setGuestPhoneError("Enter your phone number, e.g. 024 123 4567");
       return;
@@ -133,8 +149,11 @@ export default function GuestScanMenuPage() {
     const contact = { name: guestNameInput.trim(), phone: guestPhoneInput.trim() };
     if (contact.phone !== guest?.phone || !loadTableAccess(token)) {
       // The server checks the number against the table (and starts a new session if the table is free).
+      guestSubmitRef.current = true;
+      setGuestSubmitting(true);
       try {
         await verifyTableAccess(token, contact.phone);
+        lastVerifiedAt.current = Date.now();
       } catch (err) {
         const status = (err as { status?: number }).status;
         if (status === 403 && guest && editingGuest) {
@@ -142,9 +161,13 @@ export default function GuestScanMenuPage() {
         } else if (status === 403) {
           setGate("denied");
         } else {
-          setGuestPhoneError(err instanceof Error ? err.message : "Could not check the number. Please try again.");
+          // the number stays in the field; the guest retries when they choose to
+          setGuestPhoneError(tableAccessErrorMessage(err));
         }
         return;
+      } finally {
+        guestSubmitRef.current = false;
+        setGuestSubmitting(false);
       }
     }
     saveGuestContact(contact);
@@ -230,13 +253,26 @@ export default function GuestScanMenuPage() {
       }
       // A free table: the guest's phone number starts a new session (asked for below if not known yet).
       if (guest) {
+        if (autoVerifyUsed.current) {
+          // Already tried once without a click on this page: let the guest press Continue themselves.
+          if (!cancelled) setGate("verify");
+          return;
+        }
+        autoVerifyUsed.current = true;
         try {
           await verifyTableAccess(token, guest.phone);
+          lastVerifiedAt.current = Date.now();
         } catch (err) {
-          if (!cancelled && (err as { status?: number }).status === 403) {
+          if (cancelled) return;
+          const status = (err as { status?: number }).status;
+          if (status === 403) {
             setGate("verify"); // someone sat down in the meantime
             return;
           }
+          // Network trouble or too many attempts: ask the guest instead of checking again by ourselves.
+          setAccessProblem(tableAccessErrorMessage(err));
+          setGate("verify");
+          return;
         }
       }
       if (!cancelled) setGate("open");
@@ -248,7 +284,15 @@ export default function GuestScanMenuPage() {
 
   // Access lost while the page is open (the session ended and another party sat down): scan the table again.
   const recheckAccess = useCallback(() => {
-    if (!token) return;
+    if (!token || recheckInFlight.current) return;
+    if (Date.now() - lastVerifiedAt.current < FRESH_ACCESS_MS) {
+      // The server refused a token it issued moments ago: checking again would only repeat that. Stop and say so.
+      setAccessProblem("We couldn't open this table. Check your connection, then tap Continue to try again.");
+      clearTableAccess(token);
+      setGate("verify");
+      return;
+    }
+    recheckInFlight.current = true;
     clearTableAccess(token);
     getTableScan(token)
       .then((next) => {
@@ -257,7 +301,10 @@ export default function GuestScanMenuPage() {
         setGate("checking");
         setGateCheck((value) => value + 1);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        recheckInFlight.current = false;
+      });
   }, [token]);
 
   const refreshTracking = useCallback(() => {
@@ -531,9 +578,13 @@ export default function GuestScanMenuPage() {
       <TableAccessGate
         tableToken={token}
         tableNumber={table.tableNumber}
+        occupied={table.requiresVerification !== false}
+        initialError={accessProblem}
         initiallyDenied={gate === "denied"}
         initialPhone={gate === "denied" ? "" : guest?.phone ?? ""}
         onVerified={(phone) => {
+          lastVerifiedAt.current = Date.now();
+          setAccessProblem("");
           const contact = { name: guest?.name ?? "", phone };
           saveGuestContact(contact);
           setGuest(contact);
@@ -655,8 +706,10 @@ export default function GuestScanMenuPage() {
               <input className="input" autoComplete="given-name" value={guestNameInput} onChange={(e) => setGuestNameInput(e.target.value)} />
             </label>
             <div className="flex gap-2">
-              {guest ? <button type="button" className="btn btn-secondary btn-lg" onClick={() => setEditingGuest(false)}>Cancel</button> : null}
-              <button type="submit" className="btn btn-primary btn-lg flex-1"><Icon name="arrowRight" size={18} /> {guest ? "Save" : "See the menu"}</button>
+              {guest ? <button type="button" className="btn btn-secondary btn-lg" disabled={guestSubmitting} onClick={() => setEditingGuest(false)}>Cancel</button> : null}
+              <button type="submit" className="btn btn-primary btn-lg flex-1" disabled={guestSubmitting} aria-busy={guestSubmitting || undefined}>
+                {guestSubmitting ? <Spinner size={18} /> : <Icon name="arrowRight" size={18} />} {guest ? "Save" : "See the menu"}
+              </button>
             </div>
           </form>
         ) : null}
