@@ -2,15 +2,13 @@ import { useState } from 'react';
 import { View, Text, StyleSheet, Alert, TouchableOpacity } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { router } from 'expo-router';
-import { linkTableSession, scanQrToken } from '../src/api/tables';
-import { useCartStore } from '../src/store/cart';
+import { scanQrToken } from '../src/api/tables';
 import { useOfflineStore } from '../src/store/offline';
 import { colors } from '../src/theme';
 
 export default function QrScanScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const [scanned, setScanned] = useState(false);
-  const { setTable } = useCartStore();
   const { isOnline } = useOfflineStore();
 
   if (!permission) return <View />;
@@ -69,13 +67,17 @@ export default function QrScanScreen() {
         throw new Error("Invalid token");
       }
       const result = await scanQrToken(token);
-      setTable(result.tableId, result.tableNumber, token, result.status);
-      linkTableSession(token).catch(() => undefined);
-      Alert.alert(
-        'Table linked',
-        `Table ${result.tableNumber} linked to your cart.`,
-        [{ text: 'Start Ordering', onPress: () => router.replace('/(tabs)/menu') }]
-      );
+      // The table opens only after the guest's phone number is checked (against the open session if occupied).
+      router.replace({
+        pathname: '/table-verify',
+        params: {
+          token,
+          tableId: result.tableId,
+          number: result.tableNumber,
+          status: result.status,
+          occupied: result.requiresVerification ? '1' : '0',
+        },
+      });
     } catch {
       Alert.alert('Invalid QR', 'This QR code is not valid.', [
         { text: 'Try again', onPress: () => setScanned(false) },

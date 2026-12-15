@@ -133,7 +133,9 @@ public class ServiceRequestService {
         payload.put("createdAt", view.createdAt().toString());
         messagingTemplate.convertAndSend("/topic/service-requests", payload);
         if (tableToken != null) {
-            messagingTemplate.convertAndSend("/topic/public.tables." + tableToken + ".requests", payload);
+            // anyone holding the QR code can subscribe: a bare ping, the guest page reloads through the guarded endpoint
+            messagingTemplate.convertAndSend("/topic/public.tables." + tableToken + ".requests",
+                    Map.of("event", "SERVICE_REQUEST_" + view.status()));
         }
     }
 

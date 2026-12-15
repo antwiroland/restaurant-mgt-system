@@ -1,5 +1,6 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { TABLE_ACCESS_HEADER, guardedTableToken, loadTableAccess } from '../tableAccess';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
 
@@ -21,6 +22,12 @@ export const apiClient = axios.create({
 apiClient.interceptors.request.use(async (config) => {
   const token = await AsyncStorage.getItem('accessToken');
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  // Table pages and table orders: the access token issued after the guest's phone number was checked.
+  const tableToken = guardedTableToken(config.url, config.data);
+  if (tableToken) {
+    const access = await loadTableAccess(tableToken);
+    if (access) config.headers[TABLE_ACCESS_HEADER] = access.accessToken;
+  }
   return config;
 });
 

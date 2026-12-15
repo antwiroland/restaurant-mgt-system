@@ -75,6 +75,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/qr/sessions/link").permitAll()
                         .requestMatchers(HttpMethod.GET, "/tables/public").permitAll()
                         .requestMatchers("/tables/public/*/requests").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/tables/public/*/access").permitAll()
                         .requestMatchers("/orders/public/**").permitAll()
                         // Course dining from the table QR page: the table's secret token is the key
                         .requestMatchers("/dining/public/**").permitAll()

@@ -69,7 +69,7 @@ class TablePaymentIntegrationTest extends BaseIntegrationTest {
         // 25 minutes after serving with nothing paid: staff should go over
         jdbcTemplate.update("UPDATE orders SET served_at = ? WHERE id = ?", Timestamp.from(Instant.now().minusSeconds(25 * 60)), servedOrder);
         // the bill was asked for 12 minutes ago and is still unpaid
-        mockMvc.perform(post("/tables/public/" + billAsked.getQrToken() + "/requests").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/tables/public/" + billAsked.getQrToken() + "/requests").with(tableGuest()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"type\":\"BILL\"}")).andExpect(status().isCreated());
         jdbcTemplate.update("UPDATE service_requests SET created_at = ?", Timestamp.from(Instant.now().minusSeconds(12 * 60)));
 
@@ -118,7 +118,7 @@ class TablePaymentIntegrationTest extends BaseIntegrationTest {
         assertThat(pos.isWrittenOff()).isTrue();
         assertThat(pos.getStatus()).isEqualTo(OrderStatus.COMPLETED); // off the kitchen screen
         assertThat(watch(manager)).isEmpty();
-        mockMvc.perform(get("/orders/public/dine-in/tables/" + table.getQrToken() + "/bill"))
+        mockMvc.perform(get("/orders/public/dine-in/tables/" + table.getQrToken() + "/bill").with(tableGuest()))
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.outstandingTotal").value(0));
         mockMvc.perform(post("/orders/dine-in/tables/" + table.getId() + "/close").header("Authorization", "Bearer " + accessToken(manager)))
@@ -162,7 +162,8 @@ class TablePaymentIntegrationTest extends BaseIntegrationTest {
     }
 
     private UUID guestOrder(RestaurantTableEntity table, String phone) throws Exception {
-        String body = mockMvc.perform(post("/orders/public/dine-in").contentType(MediaType.APPLICATION_JSON)
+        tableAccess(table.getQrToken(), phone);
+        String body = mockMvc.perform(post("/orders/public/dine-in").with(tableGuest()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + jollof.getId()
                                 + "\",\"quantity\":1}],\"guestPhone\":\"" + phone + "\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();

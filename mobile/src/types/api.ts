@@ -74,6 +74,15 @@ export type TableScanResult = {
   tableId: string;
   tableNumber: string;
   status: string;
+  /** Another party's orders are open at the table: the guest must enter the phone number on them first. */
+  requiresVerification?: boolean;
+};
+
+export type TableAccessGrant = {
+  accessToken: string;
+  expiresAt: string;
+  tableNumber: string;
+  joinedExistingSession: boolean;
 };
 
 export type OrderItem = {

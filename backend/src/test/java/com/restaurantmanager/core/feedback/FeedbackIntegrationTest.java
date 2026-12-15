@@ -109,19 +109,20 @@ class FeedbackIntegrationTest extends BaseIntegrationTest {
         table.setStatus(TableStatus.AVAILABLE);
         table.setQrToken("fb1-" + Instant.now().toEpochMilli());
         table = restaurantTableRepository.save(table);
-        String body = mockMvc.perform(post("/orders/public/dine-in")
+        tableAccess(table.getQrToken());
+        String body = mockMvc.perform(post("/orders/public/dine-in").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":1}]}"))
+                        .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":1}],\"guestPhone\":\"" + TABLE_GUEST_PHONE + "\"}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         UUID orderId = UUID.fromString(objectMapper.readTree(body).get("id").asText());
         complete(orderId);
 
-        mockMvc.perform(post("/orders/public/dine-in/tables/wrong-token/orders/" + orderId + "/feedback")
+        mockMvc.perform(post("/orders/public/dine-in/tables/wrong-token/orders/" + orderId + "/feedback").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"rating\":5}"))
                 .andExpect(status().isNotFound());
-        mockMvc.perform(post("/orders/public/dine-in/tables/" + table.getQrToken() + "/orders/" + orderId + "/feedback")
+        mockMvc.perform(post("/orders/public/dine-in/tables/" + table.getQrToken() + "/orders/" + orderId + "/feedback").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"rating\":5,\"guestName\":\"Table guest\"}"))
                 .andExpect(status().isCreated())

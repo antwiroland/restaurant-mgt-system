@@ -53,6 +53,7 @@ export default function RootLayout() {
         <Stack.Screen name="cart" options={{ presentation: 'modal', headerShown: true, title: 'Your order' }} />
         <Stack.Screen name="checkout" options={{ presentation: 'modal', headerShown: true, title: 'Checkout' }} />
         <Stack.Screen name="qr-scan" options={{ presentation: 'modal', headerShown: true, title: 'Scan QR Code' }} />
+        <Stack.Screen name="table-verify" options={{ headerShown: true, title: 'Your table' }} />
         <Stack.Screen name="order/[id]" options={{ headerShown: true, title: 'Track order' }} />
         <Stack.Screen name="track-table/[token]" options={{ headerShown: true, title: 'Your table' }} />
         <Stack.Screen name="reservation" options={{ headerShown: true, title: 'Reservations' }} />

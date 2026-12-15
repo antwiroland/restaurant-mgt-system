@@ -44,12 +44,15 @@ public class DiningNotifier {
         }
     }
 
-    /** Tells the guest's table page that its courses changed. */
+    /**
+     * Tells the guest's table page that its courses changed. Anyone holding the table's QR code can subscribe, so
+     * only the event name is sent; the page reloads the details through the endpoints that check the guest's access.
+     */
     public void guest(String event, String tableToken, Map<String, Object> details) {
         if (tableToken == null || tableToken.isBlank()) {
             return;
         }
-        send("/topic/public.tables." + tableToken + ".courses", payload(event, details));
+        send("/topic/public.tables." + tableToken + ".courses", payload(event, Map.of()));
     }
 
     private static Map<String, Object> payload(String event, Map<String, Object> details) {

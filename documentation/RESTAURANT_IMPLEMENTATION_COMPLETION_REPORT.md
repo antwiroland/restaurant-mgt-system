@@ -479,3 +479,38 @@ Operational configuration has moved out of `application.yml` and environment var
 - 2026-12-13: branches created; Phase 1 bootstrap implemented and tested; HR Performance implemented and tested. HR Training (with §3.5 review recommendations) implemented and tested; Phase 2 complete.
 - 2026-12-13: Phase 3 §4 payroll disbursement implemented and tested (provider workflow, encryption at rest); live transfers await Paystack credentials.
 - 2026-12-14: centralised admin settings implemented (V65, Settings UI, import of old configuration); HR rule tabs and restaurant profile moved into Settings.
+
+## Occupied table QR scanning and phone verification (2026-12-15, `feature/sc-table-qr-verify`)
+
+A guest who scans the QR code of a table with an open session sees nothing about it until they enter the phone
+number on that session's orders. The check happens on the server; the stored number is never sent to the device.
+
+- **Session** = the table's current sitting (orders since `guest_history_from` that are not all settled), reused from
+  `TableSittingService`. Its phone numbers are the `guest_phone` / `customer_phone` on those orders, normalised to E.164
+  with `PhoneNormalizer` (so `024XXXXXXX`, `+23324XXXXXXX`, `23324XXXXXXX` and `24XXXXXXX` match; no partial matching).
+- **V68 `table_guest_access`**: a verified guest's access grant (table, keyed hash of the token, keyed hash of the phone,
+  expiry, last use, revoked). Plain tokens and numbers are never stored. Expired grants are purged nightly.
+- **API**: `POST /tables/public/{qrToken}/access {phone}` returns `{accessToken, expiresAt, tableNumber,
+  joinedExistingSession}` or 403 with exactly "Table Occupied. Please scan a different table." Free table: any valid
+  number starts a new session. `POST /tables/scan` now also returns `requiresVerification`.
+- **Guard**: `TableGuestAccessInterceptor` covers every guest endpoint addressed by a table's QR token
+  (`/orders/public/dine-in/tables/**`, `/dining/public/tables/**`, `/tables/public/*/requests`). It needs header
+  `X-Table-Access`, re-checked on each request against the table's *current* session. Order-specific endpoints also
+  require that the order is at that table and is the guest's own or in the session they verified. Placing a QR order
+  (`POST /orders/public/dine-in`, `/dining/public/tables/{t}/items`) needs the token and the verified phone. A signed-in
+  customer ordering to an occupied table through `POST /orders` must be part of the session (account phone on it, or a
+  verified token); a bare `tableId` from a customer is refused.
+- **Limits and logs**: failed numbers per table and IP: 5 per 15 minutes (`app.table-access.*`), plus the per-IP
+  `codes` rate limit on the endpoint. Logs show only the last three digits.
+- **Realtime**: the public table topics (`/topic/public.tables.{token}.orders|requests|courses`) now carry only the
+  event name; pages reload through the guarded endpoints.
+- **Staff-opened tables**: a session started by staff without a guest phone cannot be opened by scanning (staff can
+  record the guest's number on a POS order with `customerPhone`).
+- **Web**: `/scan/[token]` decides access before loading anything. An occupied table shows `TableAccessGate`
+  (branding, table number, "This table is currently occupied.", phone, Continue). A wrong number shows the exact
+  message plus "Scan another table" (`TableQrScanner`: camera via BarcodeDetector, or camera-app instructions). The
+  token is kept per table in localStorage and attached by `apiRequest`. `/bill/[token]` redirects to the scan page on 403.
+- **Mobile**: `qr-scan` goes to the new `table-verify` screen; the axios interceptor attaches the token; guest
+  orders send the verified phone; `track-table` asks to scan again on 403.
+- **Tests**: `TableGuestAccessIntegrationTest` (acceptance 1–10, rate limit, expiry/revocation, customer app);
+  guest tests updated to verify first; web `features/tables/tableAccess.test.tsx`; mobile `src/tableAccess.test.ts`.

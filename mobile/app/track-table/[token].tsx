@@ -22,6 +22,8 @@ export default function PublicTableTrackingScreen() {
   const [bill, setBill] = useState<TableBill | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  /** The server no longer accepts this device for the table (session over, or access expired). */
+  const [noAccess, setNoAccess] = useState(false);
 
   const live = useRealtimeTopics(
     token ? [`/topic/public.tables.${token}.orders`] : [],
@@ -48,6 +50,13 @@ export default function PublicTableTrackingScreen() {
       ]);
       setOrders(nextOrders);
       setBill(nextBill);
+      setNoAccess(false);
+    } catch (err) {
+      if ((err as { response?: { status?: number } }).response?.status === 403) {
+        setNoAccess(true);
+        setOrders([]);
+        setBill(null);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -56,6 +65,20 @@ export default function PublicTableTrackingScreen() {
 
   if (loading) {
     return <ActivityIndicator size="large" color={colors.brand} style={{ flex: 1, marginTop: 40 }} />;
+  }
+
+  if (noAccess) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.section}>
+          <Text style={styles.heading}>Scan the table again</Text>
+          <Text style={styles.meta}>{"To see this table's orders, scan its QR code and enter your phone number."}</Text>
+        </View>
+        <TouchableOpacity style={styles.cta} onPress={() => router.replace('/qr-scan')}>
+          <Text style={styles.ctaText}>Scan QR code</Text>
+        </TouchableOpacity>
+      </View>
+    );
   }
 
   return (

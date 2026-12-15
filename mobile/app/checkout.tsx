@@ -25,6 +25,7 @@ import { fetchBillingConfig } from '../src/api/billing';
 import { billingNote, TIP_CHOICES, tipAmountFor, type TipChoice } from '../src/features/billing/billing';
 import type { BillingConfig, CustomerAddress, LoyaltyBalance, PaymentMethod, OrderType } from '../src/types/api';
 import { colors } from '../src/theme';
+import { loadTableAccess } from '../src/tableAccess';
 
 export default function CheckoutScreen() {
   const { lines, tableId, tableToken, tableStatus, promoCode, total, clear } = useCartStore();
@@ -148,12 +149,21 @@ export default function CheckoutScreen() {
       return;
     }
 
+    // A guest orders to the table under the phone number they verified for it after scanning.
+    const tableAccess = isGuest && effectiveOrderType === 'DINE_IN' && tableToken ? await loadTableAccess(tableToken) : null;
+    if (isGuest && effectiveOrderType === 'DINE_IN' && tableToken && !tableAccess) {
+      Alert.alert('Scan the table again', 'Your access to this table has ended. Scan its QR code and enter your phone number.', [
+        { text: 'Scan', onPress: () => router.replace('/qr-scan') },
+      ]);
+      return;
+    }
+
     if (!isOnline) {
       const isGuestTableOrder = isGuest && effectiveOrderType === 'DINE_IN' && !!tableToken;
       await enqueue(
         isGuestTableOrder ? 'CREATE_PUBLIC_TABLE_ORDER' : 'CREATE_ORDER',
         isGuestTableOrder
-          ? { tableToken: tableToken ?? '', items: orderPayload.items }
+          ? { tableToken: tableToken ?? '', items: orderPayload.items, guestPhone: tableAccess?.phone }
           : orderPayload,
         effectiveOrderType === 'DINE_IN'
           ? {
@@ -186,6 +196,7 @@ export default function CheckoutScreen() {
             tableToken: tableToken ?? '',
             items: orderPayload.items,
             promoCode: orderPayload.promoCode,
+            guestPhone: tableAccess?.phone,
           })
         : await createOrder(orderPayload);
 

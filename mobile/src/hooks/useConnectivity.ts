@@ -78,7 +78,7 @@ export function useConnectivity() {
               await markConflict(entry.id, conflictReason);
               continue;
             }
-            await createPublicTableOrder(entry.payload as { tableToken: string; items: CreateOrderRequest['items']; notes?: string });
+            await createPublicTableOrder(entry.payload as { tableToken: string; items: CreateOrderRequest['items']; notes?: string; guestPhone?: string });
           } else if (entry.action === 'CREATE_RESERVATION') {
             await createReservation(entry.payload as CreateReservationRequest);
           }

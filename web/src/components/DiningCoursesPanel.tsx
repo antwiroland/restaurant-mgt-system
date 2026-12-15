@@ -58,11 +58,12 @@ export function DiningCoursesPanel({
         client.subscribe(`/topic/public.tables.${token}.courses`, (message) => {
           void load();
           try {
-            const event = JSON.parse(message.body) as { event?: string; courseName?: string };
+            // The public topic carries only the event name; the details come from the reload above.
+            const event = JSON.parse(message.body) as { event?: string };
             if (event.event === "COURSE_RELEASED") {
-              setNotice({ tone: "success", text: `Your ${event.courseName ?? "next course"} has been sent to the kitchen.` });
+              setNotice({ tone: "success", text: "Your next course has been sent to the kitchen." });
             } else if (event.event === "COURSE_READY") {
-              setNotice({ tone: "success", text: `Your ${event.courseName ?? "course"} is ready and on its way.` });
+              setNotice({ tone: "success", text: "Your course is ready and on its way." });
             }
           } catch {
             /* reload is enough */

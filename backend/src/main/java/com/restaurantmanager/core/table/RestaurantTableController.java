@@ -36,9 +36,12 @@ import java.util.UUID;
 @RequestMapping("/tables")
 public class RestaurantTableController {
     private final RestaurantTableService tableService;
+    private final com.restaurantmanager.core.table.access.TableGuestAccessService guestAccess;
 
-    public RestaurantTableController(RestaurantTableService tableService) {
+    public RestaurantTableController(RestaurantTableService tableService,
+                                     com.restaurantmanager.core.table.access.TableGuestAccessService guestAccess) {
         this.tableService = tableService;
+        this.guestAccess = guestAccess;
     }
 
     @GetMapping("/public")
@@ -106,6 +109,8 @@ public class RestaurantTableController {
 
     @PostMapping("/scan")
     public TableScanResponse scan(@Valid @RequestBody TableScanRequest request) {
-        return tableService.scan(request);
+        TableScanResponse scanned = tableService.scan(request);
+        return new TableScanResponse(scanned.tableId(), scanned.tableNumber(), scanned.status(),
+                guestAccess.occupied(request.qrToken()));
     }
 }

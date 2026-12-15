@@ -32,8 +32,13 @@ public class StompOrderRealtimePublisher implements OrderRealtimePublisher {
         );
         send("/topic/orders.new", payload);
         send(PICKUP_BOARD, PICKUP_BOARD_PING);
+        publicTablePing(tableToken, "ORDER_CREATED");
+    }
+
+    /** Anyone holding the QR code can subscribe to the table topic, so it carries no order details. */
+    private void publicTablePing(String tableToken, String event) {
         if (tableToken != null && !tableToken.isBlank()) {
-            send("/topic/public.tables." + tableToken + ".orders", payload);
+            send("/topic/public.tables." + tableToken + ".orders", Map.of("event", event));
         }
     }
 
@@ -50,9 +55,7 @@ public class StompOrderRealtimePublisher implements OrderRealtimePublisher {
         send(PICKUP_BOARD, PICKUP_BOARD_PING);
         // Per-order topic (order IDs are unguessable UUIDs) so customer apps only receive their own updates.
         send("/topic/orders." + orderId, payload);
-        if (tableToken != null && !tableToken.isBlank()) {
-            send("/topic/public.tables." + tableToken + ".orders", payload);
-        }
+        publicTablePing(tableToken, "ORDER_STATUS_CHANGED");
     }
 
     /** Sent on the same topics as status changes, so the KDS, dining board and order screens reload. */
@@ -67,9 +70,7 @@ public class StompOrderRealtimePublisher implements OrderRealtimePublisher {
         );
         send("/topic/orders.status", payload);
         send("/topic/orders." + orderId, payload);
-        if (tableToken != null && !tableToken.isBlank()) {
-            send("/topic/public.tables." + tableToken + ".orders", payload);
-        }
+        publicTablePing(tableToken, "ORDER_UPDATED");
     }
 
     @Override
