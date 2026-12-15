@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { BrandMark } from "@/components/NavSidebar";
 import { Icon } from "@/components/Icon";
 import { Spinner } from "@/components/Spinner";
 import { TableQrScanner } from "@/components/TableQrScanner";
 import { useBrand } from "@/components/BrandProvider";
 import { isValidGuestPhone } from "@/features/orders/guestContact";
-import { TABLE_OCCUPIED_MESSAGE } from "@/features/tables/tableAccess";
+import { TABLE_OCCUPIED_MESSAGE, tableAccessErrorMessage } from "@/features/tables/tableAccess";
 import { verifyTableAccess } from "@/lib/apiClient";
 
 /**
@@ -20,45 +20,59 @@ export function TableAccessGate({
   tableNumber,
   initialPhone = "",
   initiallyDenied = false,
+  occupied = true,
+  initialError = "",
   onVerified,
 }: {
   tableToken: string;
   tableNumber: string;
   initialPhone?: string;
   initiallyDenied?: boolean;
+  /** False for a free table whose automatic check could not finish: the guest confirms their number to start. */
+  occupied?: boolean;
+  /** Why the guest is asked again (for example a failed automatic check), shown above Continue. */
+  initialError?: string;
   onVerified: (phone: string) => void;
 }) {
   const brand = useBrand();
   const [phone, setPhone] = useState(initialPhone);
   const [fieldError, setFieldError] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
   const [denied, setDenied] = useState(initiallyDenied);
   const [busy, setBusy] = useState(false);
+  // Set synchronously, so a second click or Enter before React re-renders never sends a second request.
+  const submitting = useRef(false);
   const [scanning, setScanning] = useState(false);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (submitting.current) return;
     if (!isValidGuestPhone(phone)) {
       setFieldError("Enter your phone number, e.g. 024 123 4567");
       return;
     }
+    submitting.current = true;
     setBusy(true);
     setError("");
+    let verified = false;
     try {
       await verifyTableAccess(tableToken, phone.trim());
-      onVerified(phone.trim());
+      verified = true;
     } catch (err) {
       const status = (err as { status?: number }).status;
       if (status === 403) {
         setDenied(true);
       } else if (status === 400) {
-        setFieldError(err instanceof Error ? err.message : "Enter a valid phone number");
+        setFieldError(tableAccessErrorMessage(err));
       } else {
-        setError(err instanceof Error ? err.message : "Could not check the number. Please try again.");
+        // network trouble, too many attempts, server error: the number stays; nothing is retried automatically
+        setError(tableAccessErrorMessage(err));
       }
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
+    if (verified) onVerified(phone.trim());
   }
 
   return (
@@ -93,9 +107,13 @@ export function TableAccessGate({
         ) : (
           <form className="grid gap-4 rounded-2xl border border-line bg-surface p-5 shadow-sm" onSubmit={submit} aria-labelledby="verify-title" noValidate>
             <div>
-              <h1 id="verify-title" className="font-display text-xl font-extrabold">This table is currently occupied.</h1>
+              <h1 id="verify-title" className="font-display text-xl font-extrabold">
+                {occupied ? "This table is currently occupied." : `Welcome to table ${tableNumber}`}
+              </h1>
               <p className="mt-1 text-sm text-ink-soft">
-                If you are sitting here, enter the phone number your table ordered with to see your orders and keep ordering.
+                {occupied
+                  ? "If you are sitting here, enter the phone number your table ordered with to see your orders and keep ordering."
+                  : "Confirm your phone number to see the menu and order."}
               </p>
             </div>
             <label className="field">
@@ -107,7 +125,7 @@ export function TableAccessGate({
               {fieldError ? <span id="verify-phone-error" className="field-error" role="alert">{fieldError}</span> : null}
             </label>
             {error ? <p className="alert alert-danger" role="alert"><Icon name="alert" size={18} className="mt-0.5 shrink-0" />{error}</p> : null}
-            <button type="submit" className="btn btn-primary btn-lg" disabled={busy}>
+            <button type="submit" className="btn btn-primary btn-lg" disabled={busy} aria-busy={busy || undefined}>
               {busy ? <Spinner size={18} /> : <Icon name="arrowRight" size={18} />} Continue
             </button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setScanning(true)}>

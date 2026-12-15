@@ -145,6 +145,32 @@ class TableGuestAccessIntegrationTest extends BaseIntegrationTest {
         verify(table, AMA).andExpect(status().isTooManyRequests()); // even the right number, until the window passes
     }
 
+    // Pressing Continue again from a device that already has access must not pile up grants or start anything new
+    @Test
+    void repeatedCheckFromADeviceWithAccess_reusesItsGrant() throws Exception {
+        RestaurantTableEntity table = table("A5b");
+        String first = json(verify(table, AMA).andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+                .get("accessToken").asText();
+        long grants = tableGuestAccessRepository.count();
+
+        for (int i = 0; i < 3; i++) {
+            String again = json(mockMvc.perform(post("/tables/public/" + table.getQrToken() + "/access")
+                            .header(TableGuestAccessService.HEADER, first)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"phone\":\"+233244000111\"}"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("accessToken").asText();
+            assertThat(again).isEqualTo(first);
+        }
+        assertThat(tableGuestAccessRepository.count()).isEqualTo(grants);
+        // a different number from the same device is a new check, with its own grant
+        String other = json(mockMvc.perform(post("/tables/public/" + table.getQrToken() + "/access")
+                        .header(TableGuestAccessService.HEADER, first)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"phone\":\"0244000222\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("accessToken").asText();
+        assertThat(other).isNotEqualTo(first);
+        // nothing was ordered: verifying never creates orders
+        tracking(table, first).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
     // 8. Tokens and orders cannot be moved to another table
     @Test
     void anotherTablesTokenOrOrder_isRefused() throws Exception {

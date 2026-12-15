@@ -1,4 +1,4 @@
-import { TABLE_ACCESS_HEADER, guardedTableToken, loadTableAccess, saveTableAccess } from "@/features/tables/tableAccess";
+import { TABLE_ACCESS_HEADER, guardedTableToken, loadTableAccess, saveTableAccess, singleFlight } from "@/features/tables/tableAccess";
 
 export type TokenPair = { accessToken: string; refreshToken: string; expiresAtEpochMs: number };
 
@@ -1036,12 +1036,15 @@ export type TableAccessGrant = {
  * pages. A number that does not match an occupied table fails with 403 and the generic "Table Occupied" message.
  */
 export async function verifyTableAccess(tableToken: string, phone: string): Promise<TableAccessGrant> {
-  const grant = await apiRequest<TableAccessGrant>(`/tables/public/${encodeURIComponent(tableToken)}/access`, {
-    method: "POST",
-    body: { phone },
+  // One request per table and number at a time: repeated calls while it runs share its answer.
+  return singleFlight(`${tableToken}|${phone.replace(/\s+/g, "")}`, async () => {
+    const grant = await apiRequest<TableAccessGrant>(`/tables/public/${encodeURIComponent(tableToken)}/access`, {
+      method: "POST",
+      body: { phone },
+    });
+    saveTableAccess(tableToken, grant.accessToken, grant.expiresAt);
+    return grant;
   });
-  saveTableAccess(tableToken, grant.accessToken, grant.expiresAt);
-  return grant;
 }
 
 export async function getPublicMenuItems(): Promise<MenuItemRecord[]> {

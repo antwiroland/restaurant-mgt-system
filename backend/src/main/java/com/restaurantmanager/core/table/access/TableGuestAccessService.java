@@ -103,6 +103,16 @@ public class TableGuestAccessService {
      */
     @Transactional
     public AccessGrant verify(String tableToken, String rawPhone, String client) {
+        return verify(tableToken, rawPhone, client, null);
+    }
+
+    /**
+     * As {@link #verify(String, String, String)}. When the device already holds a usable access token for this table
+     * and the same number ({@code currentToken}), that token is returned again instead of issuing another: pressing
+     * Continue twice, or checking again after a refresh, never piles up grants.
+     */
+    @Transactional
+    public AccessGrant verify(String tableToken, String rawPhone, String client, String currentToken) {
         RestaurantTableEntity table = table(tableToken);
         String failureKey = table.getId() + "|" + Objects.requireNonNullElse(client, "?");
         if (tooManyFailures(failureKey)) {
@@ -122,6 +132,15 @@ public class TableGuestAccessService {
             throw new ApiException(403, OCCUPIED);
         }
         failures.remove(failureKey);
+
+        if (currentToken != null && !currentToken.isBlank()) {
+            var existing = repository.findByTokenHash(tokenHash(currentToken.trim()))
+                    .filter(g -> g.getTableId().equals(table.getId()) && g.usable(Instant.now()) && phoneHash.equals(g.getPhoneHash()));
+            if (existing.isPresent()) {
+                touch(existing.get());
+                return new AccessGrant(currentToken.trim(), existing.get().getExpiresAt(), table.getNumber(), joining);
+            }
+        }
 
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);

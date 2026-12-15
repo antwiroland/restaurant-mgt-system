@@ -47,6 +47,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         WindowCounter counter = counters.computeIfAbsent(key, ignored -> new WindowCounter(now));
         boolean allowed = counter.allow(now, spec.limit(), spec.windowMs());
         if (!allowed) {
+            response.setHeader("Retry-After", String.valueOf(Math.max(1, counter.secondsUntilReset(now, spec.windowMs()))));
             writeTooManyRequests(response);
             return;
         }
@@ -77,10 +78,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 || "/auth/email/verify".equals(path) || "/setup/admin".equals(path)) {
             return new LimitSpec("auth", rateLimitProps.getAuthRequests(), rateLimitProps.getAuthWindowSeconds() * 1000L);
         }
+        // Table QR phone checks: their own per-client budget, so order-tracking lookups from the same address do not
+        // use it up. Wrong numbers are limited separately per table in TableGuestAccessService.
+        if (path.startsWith("/tables/public/") && path.endsWith("/access")) {
+            return new LimitSpec("table-access", rateLimitProps.getTableAccessRequests(), rateLimitProps.getTableAccessWindowSeconds() * 1000L);
+        }
         // Secret-code endpoints: tight per-IP budget so codes cannot be guessed by volume.
         if ("/reservations/lookup".equals(path) || path.startsWith("/reservations/lookup/")
-                || "/reservations/guest/lookup".equals(path) || path.startsWith("/orders/public/track")
-                || (path.startsWith("/tables/public/") && path.endsWith("/access"))) {
+                || "/reservations/guest/lookup".equals(path) || path.startsWith("/orders/public/track")) {
             return new LimitSpec("codes", rateLimitProps.getCodeLookupRequests(), rateLimitProps.getCodeLookupWindowSeconds() * 1000L);
         }
         if ("/hr/pos/clock".equals(path) || "/hr/pos/me".equals(path)) {
@@ -141,6 +146,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
             }
             count++;
             return count <= limit;
+        }
+
+        private synchronized long secondsUntilReset(long nowMs, long windowMs) {
+            return (windowStartMs + windowMs - nowMs + 999) / 1000;
         }
 
         private synchronized long windowStartMs() {

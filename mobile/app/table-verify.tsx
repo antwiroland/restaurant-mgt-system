@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { linkTableSession, verifyTableAccess } from '../src/api/tables';
@@ -33,8 +33,14 @@ export default function TableVerifyScreen() {
   const [denied, setDenied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(true);
+  // Set synchronously: a second tap before the button re-renders as disabled never sends a second check,
+  // and the table opens (navigates) once.
+  const submitting = useRef(false);
+  const opened = useRef(false);
 
   function open() {
+    if (opened.current) return;
+    opened.current = true;
     setTable(params.tableId, params.number, params.token, params.status);
     linkTableSession(params.token).catch(() => undefined);
     router.replace('/(tabs)/menu');
@@ -64,10 +70,12 @@ export default function TableVerifyScreen() {
   }, [params.token]);
 
   async function submit() {
+    if (submitting.current) return;
     if (!validPhone(phone)) {
       setFieldError('Enter your phone number, e.g. 024 123 4567');
       return;
     }
+    submitting.current = true;
     setBusy(true);
     setError('');
     try {
@@ -80,10 +88,16 @@ export default function TableVerifyScreen() {
         setDenied(true);
       } else if (status === 400) {
         setFieldError(message ?? 'Enter a valid phone number');
+      } else if (status === 429) {
+        setError('Too many attempts from this device. Please wait a minute, then tap Continue again.');
+      } else if (status === undefined) {
+        // no answer at all: the number stays, nothing is retried automatically
+        setError("We couldn't reach the restaurant. Check your connection, then tap Continue to try again.");
       } else {
         setError(message ?? 'Could not check the number. Please try again.');
       }
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
