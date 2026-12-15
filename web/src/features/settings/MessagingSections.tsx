@@ -4,15 +4,11 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Icon } from "@/components/Icon";
-import { Skeleton } from "@/components/Skeleton";
 import { Spinner } from "@/components/Spinner";
-import { ErrorState } from "@/components/ui";
 import { useStaffSession } from "@/components/SessionProvider";
-import { getUsers, type UserRecord } from "@/lib/apiClient";
 import {
   getEmailSettings,
   getNotificationSettings,
-  getSettingsAccess,
   previewEmailTemplate,
   resetEmailTemplate,
   saveEmailSettings,
@@ -20,9 +16,7 @@ import {
   saveNotificationSettings,
   secretOrNull,
   sendTestSms,
-  setSettingsAccess,
   type EmailView,
-  type GrantsView,
   type NotificationsView,
   type Outcome,
   type TemplateView,
@@ -286,93 +280,3 @@ export function NotificationsSection({ canManage }: { canManage: boolean }) {
 // ============================================================================================== access
 
 /** Admins grant individual staff view or change rights on a settings section. */
-export function AccessSection() {
-  const { authenticatedFetch } = useStaffSession();
-  const [grants, setGrants] = useState<GrantsView | null>(null);
-  const [staff, setStaff] = useState<UserRecord[]>([]);
-  const [error, setError] = useState("");
-  const [userId, setUserId] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState("");
-
-  async function load() {
-    setError("");
-    try {
-      const [g, users] = await Promise.all([authenticatedFetch(getSettingsAccess), authenticatedFetch(getUsers)]);
-      setGrants(g);
-      setStaff(users.filter((u) => u.role !== "ADMIN" && u.role !== "CUSTOMER"));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load access");
-    }
-  }
-
-  useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    setSelected(grants?.users.find((u) => u.userId === userId)?.permissions ?? []);
-    setSaved("");
-  }, [userId, grants]);
-
-  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
-  if (!grants) return <Skeleton className="h-48" />;
-
-  const sections = [...new Set(grants.grantable.map((p) => p.split(".")[1]))];
-  const level = (section: string) => selected.includes(`settings.${section}.manage`) ? "manage" : selected.includes(`settings.${section}.view`) ? "view" : "none";
-  const setLevel = (section: string, value: string) => {
-    const rest = selected.filter((p) => p.split(".")[1] !== section);
-    setSelected(value === "none" ? rest : [...rest, `settings.${section}.${value}`]);
-    setSaved("");
-  };
-
-  async function save() {
-    setBusy(true);
-    try {
-      const result = await authenticatedFetch((s) => setSettingsAccess(s, userId, selected));
-      setGrants((g) => g ? { ...g, users: [...g.users.filter((u) => u.userId !== userId), result].filter((u) => u.permissions.length > 0) } : g);
-      setSaved(`Saved for ${result.name}.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="grid gap-5">
-      <Panel title="Who can change settings" description="Administrators can see and change everything. Managers can view General, Orders, Tables, Loyalty and Inventory. Give other staff exactly the sections they need here.">
-        {grants.users.length ? (
-          <ul className="grid gap-1 text-sm">
-            {grants.users.map((u) => (
-              <li key={u.userId}><span className="font-semibold">{u.name}</span> ({u.role.toLowerCase()}): {u.permissions.map((p) => p.replace("settings.", "")).join(", ")}</li>
-            ))}
-          </ul>
-        ) : <p className="text-sm text-ink-muted">No extra access has been granted.</p>}
-      </Panel>
-      <Panel title="Change access">
-        <div className="max-w-sm">
-          <SelectField label="Staff member" value={userId} onChange={setUserId}
-            options={[{ value: "", label: "Choose…" }, ...staff.map((u) => ({ value: u.id, label: `${u.name} (${u.role.toLowerCase()})` }))]} />
-        </div>
-        {userId ? (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {sections.map((section) => (
-                <SelectField key={section} label={section.charAt(0).toUpperCase() + section.slice(1)} value={level(section)}
-                  onChange={(value) => setLevel(section, value)}
-                  options={[{ value: "none", label: "No access" }, { value: "view", label: "View" }, { value: "manage", label: "View and change" }]} />
-              ))}
-            </div>
-            <div className="flex items-center justify-end gap-3">
-              {saved ? <span className="text-sm font-semibold text-success-on" role="status">{saved}</span> : null}
-              <button type="button" className="btn btn-primary btn-md" disabled={busy} onClick={() => void save()}>{busy ? <Spinner /> : null} Save access</button>
-            </div>
-          </>
-        ) : null}
-      </Panel>
-    </div>
-  );
-}

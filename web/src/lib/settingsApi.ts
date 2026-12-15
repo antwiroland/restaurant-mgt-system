@@ -157,6 +157,49 @@ export const getSettingsAccess = (s: StaffSession) => apiRequest<GrantsView>("/s
 export const setSettingsAccess = (s: StaffSession, userId: string, permissions: string[]) =>
   put<UserGrants>(s, `/settings/access/users/${userId}`, { permissions });
 
+/** One staff member on Settings → Access. firstName, lastName, employeeNumber and department come from the linked HR record. */
+export type AccessStaffRow = {
+  userId: string;
+  name: string;
+  firstName: string | null;
+  lastName: string | null;
+  employeeNumber: string | null;
+  email: string | null;
+  phone: string;
+  role: string;
+  active: boolean;
+  departmentId: string | null;
+  departmentName: string | null;
+  permissions: string[];
+};
+export type AccessStaffFilters = {
+  q?: string;
+  role?: string;
+  status?: "" | "ACTIVE" | "INACTIVE";
+  departmentId?: string;
+  access?: "" | "GRANTED" | "NONE";
+  page?: number;
+  size?: number;
+};
+export type AccessStaffPage = {
+  items: AccessStaffRow[];
+  page: number;
+  size: number;
+  total: number;
+  roles: { value: string; label: string }[];
+  departments: { value: string; label: string }[];
+};
+
+/** Staff searched and filtered on the server, one page at a time (never the whole list). */
+export function searchAccessStaff(s: StaffSession, filters: AccessStaffFilters): Promise<AccessStaffPage> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
+  }
+  const query = params.toString();
+  return apiRequest<AccessStaffPage>(`/settings/access/staff${query ? `?${query}` : ""}`, auth(s));
+}
+
 /** "settings.payroll.manage" → { section: "payroll", level: "manage" } */
 export function parsePermission(code: string): { section: string; level: "view" | "manage" } {
   const [, section, level] = code.split(".");
