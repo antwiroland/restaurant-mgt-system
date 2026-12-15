@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { Skeleton } from "@/components/Skeleton";
@@ -7,7 +8,7 @@ import { EmptyState, ErrorState, PageHeader, StatCard, humanize } from "@/compon
 import { useStaffSession } from "@/components/SessionProvider";
 import { useHrAccess } from "@/features/hr/HrAccessContext";
 import { HrGuard, Field, errorMessage } from "@/features/hr/ui";
-import { OvertimeRequestsPanel, OvertimeRulesPanel } from "@/features/hr/timesheets/OvertimePanels";
+import { OvertimeRequestsPanel } from "@/features/hr/timesheets/OvertimePanels";
 import { TimesheetDrawer, timesheetTone } from "@/features/hr/timesheets/TimesheetDrawer";
 import { addDays, formatMinutes, isoDate, startOfWeek } from "@/features/workforce/time";
 import { getBranches, type BranchRecord } from "@/lib/apiClient";
@@ -113,7 +114,7 @@ function Timesheets() {
       <div className="segmented max-w-full overflow-x-auto" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "sheets"} onClick={() => setTab("sheets")}>Timesheets</button>
         <button type="button" role="tab" aria-selected={tab === "requests"} onClick={() => setTab("requests")}>Overtime requests</button>
-        <button type="button" role="tab" aria-selected={tab === "rules"} onClick={() => setTab("rules")}>Overtime rules &amp; holidays</button>
+        <Link role="tab" aria-selected={false} href="/settings/hr" title="Moved to Settings">Overtime rules &amp; holidays (Settings)</Link>
       </div>
       {notice ? <p className="alert alert-info" role="status">{notice}</p> : null}
       {error ? <ErrorState message={error} onRetry={load} /> : null}
@@ -186,7 +187,6 @@ function Timesheets() {
         </>
       ) : null}
       {tab === "requests" && branchId ? <section className="panel"><OvertimeRequestsPanel branchId={branchId} /></section> : null}
-      {tab === "rules" && branchId ? <section className="panel"><OvertimeRulesPanel branchId={branchId} /></section> : null}
 
       {open ? <TimesheetDrawer id={open} onClose={() => setOpen(null)} onChanged={() => void load()} /> : null}
     </div>

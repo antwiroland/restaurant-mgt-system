@@ -43,7 +43,7 @@ class DomainRuntimeIntegrationTest extends BaseIntegrationTest {
     private BranchRepository branchRepository;
 
     @Test
-    void givenCustomer_whenApplyPromoViaPromotions_thenDiscountReturned() throws Exception {
+    void givenCustomer_whenApplyPromoWithClientValues_thenEndpointIsRetired() throws Exception {
         UserEntity customer = createUser("Customer", "+233220000001", "customer1@x.com", "secret123", Role.CUSTOMER);
 
         String payload = """
@@ -64,9 +64,8 @@ class DomainRuntimeIntegrationTest extends BaseIntegrationTest {
                         .header("Authorization", "Bearer " + accessToken(customer))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.discount").value(5.0))
-                .andExpect(jsonPath("$.newTotal").value(45.0));
+                // Discounts are priced by the server (order quote / order creation), never from client-sent values.
+                .andExpect(status().isGone());
     }
 
     @Test

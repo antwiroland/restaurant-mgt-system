@@ -873,10 +873,12 @@ export type PayoutDetails = {
   momoNetwork?: string | null; momoNumber?: string | null;
   /** Numbers shown masked (payroll viewers who cannot prepare or pay payroll). */
   masked: boolean; complete: boolean; updatedAt?: string | null;
+  /** The payout provider's bank code (needed to pay a bank account through the provider). */
+  bankCode?: string | null;
 };
 export type PayoutRequest = {
   method: PaymentMethod; bankName?: string; bankBranch?: string; bankAccountName?: string; bankAccountNumber?: string;
-  momoNetwork?: string; momoNumber?: string;
+  momoNetwork?: string; momoNumber?: string; bankCode?: string;
 };
 export const getPayout = (s: StaffSession, employeeId: string) => apiRequest<PayoutDetails>(`/hr/employees/${employeeId}/payout`, auth(s));
 export const updatePayout = (s: StaffSession, employeeId: string, body: PayoutRequest) =>

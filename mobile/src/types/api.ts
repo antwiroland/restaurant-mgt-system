@@ -105,6 +105,8 @@ export type Order = {
   notes?: string;
   createdAt: string;
   pickupCode?: string;
+  /** "TRK-XXXX-XXXX" for pickup/delivery orders. */
+  trackingCode?: string | null;
   promoCode?: string | null;
   discountTotal?: string;
   loyaltyPointsRedeemed?: number;
@@ -225,7 +227,63 @@ export type Reservation = {
   reservedAt: string;
   durationMins: number;
   notes?: string;
-  status: 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'NO_SHOW';
+  status: ReservationStatus;
+  /** Non-secret label, e.g. "R-7KQ4M2". */
+  reference?: string;
+  /** "RSV-XXXXX-XXXXX": returned when booking and to the signed-in owner. */
+  manageCode?: string | null;
+  cancelledAt?: string | null;
+  depositRequired?: number;
+  depositStatus?: DepositStatus;
+  /** PENDING_PAYMENT only: released if the deposit is not paid by then. */
+  paymentDueBy?: string | null;
+};
+
+export type ReservationStatus =
+  | 'PENDING_PAYMENT'
+  | 'PENDING'
+  | 'CONFIRMED'
+  | 'SEATED'
+  | 'COMPLETED'
+  | 'NO_SHOW'
+  | 'CANCELLED';
+
+export type DepositStatus = 'NONE' | 'DUE' | 'PAID' | 'APPLIED' | 'REFUNDED' | 'RETAINED' | 'PARTIALLY_REFUNDED';
+
+export type CancellationQuote = { free: boolean; refund: number; fee: number; kept: number; owed: number };
+
+/** A reservation's deposit, from the server's ledger. */
+export type DepositView = {
+  required: number;
+  status: DepositStatus;
+  paid: number;
+  held: number;
+  applied: number;
+  refunded: number;
+  retained: number;
+  outstanding: number;
+  payBy?: string | null;
+  deductible: boolean;
+  refundDue: boolean;
+  policy: string;
+  ifCancelledNow?: CancellationQuote | null;
+};
+
+/** What the holder of a reservation code sees (no internal ids; phone masked). */
+export type PublicReservation = {
+  reference: string;
+  status: ReservationStatus;
+  reservedAt: string;
+  durationMins: number;
+  partySize: number;
+  tableNumber: string;
+  tableZone?: string | null;
+  customerName: string;
+  customerPhoneMasked: string;
+  notes?: string | null;
+  cancellable: boolean;
+  cancelledAt?: string | null;
+  deposit?: DepositView | null;
 };
 
 export type CreateReservationRequest = {
@@ -238,9 +296,6 @@ export type CreateReservationRequest = {
   notes?: string;
 };
 
-export type GuestReservationLookupRequest = {
-  phone: string;
-};
 
 export type GroupSession = {
   sessionId: string;
@@ -334,9 +389,11 @@ export type TableBill = {
 
 export type PromoValidation = {
   code: string;
-  discountType: 'PERCENTAGE' | 'FLAT';
+  discountType: 'PERCENTAGE' | 'FLAT' | 'FREE_DELIVERY';
   discountValue: string;
   valid: boolean;
+  /** Only some dishes are discounted; the checkout quote shows the exact amount. */
+  itemScoped?: boolean;
 };
 
 export type ApiError = {

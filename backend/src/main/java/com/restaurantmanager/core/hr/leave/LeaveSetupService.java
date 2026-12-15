@@ -20,7 +20,6 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,22 +46,22 @@ public class LeaveSetupService {
     private final BranchRepository branchRepository;
     private final HrAccessService accessService;
     private final HrAuditService audit;
-    private final Set<DayOfWeek> nonWorkingDays;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
     public LeaveSetupService(LeaveTypeRepository typeRepository, LeavePolicyRepository policyRepository, BranchRepository branchRepository,
                              HrAccessService accessService, HrAuditService audit,
-                             @Value("${hr.leave.non-working-days:SAT,SUN}") String nonWorkingDays) {
+                             com.restaurantmanager.core.settings.SettingsService settings) {
         this.typeRepository = typeRepository;
         this.policyRepository = policyRepository;
         this.branchRepository = branchRepository;
         this.accessService = accessService;
         this.audit = audit;
-        this.nonWorkingDays = parseDays(nonWorkingDays);
+        this.settings = settings;
     }
 
-    /** Weekdays skipped when a leave type counts WORKDAYS. */
+    /** Weekdays skipped when a leave type counts WORKDAYS (Settings > HR). */
     public Set<DayOfWeek> nonWorkingDays() {
-        return nonWorkingDays;
+        return settings.hr().leaveNonWorkingDays();
     }
 
     // ------------------------------------------------------------ types
@@ -219,18 +218,6 @@ public class LeaveSetupService {
                 .filter(p -> p.getEffectiveFrom().isAfter(ref) && !p.getEffectiveFrom().isAfter(yearEnd))
                 .min(Comparator.comparing(LeavePolicyEntity::getEffectiveFrom)
                         .thenComparing(Comparator.comparingInt(LeavePolicyEntity::specificity).reversed()));
-    }
-
-    static Set<DayOfWeek> parseDays(String csv) {
-        Set<DayOfWeek> days = EnumSet.noneOf(DayOfWeek.class);
-        if (csv != null) {
-            for (String d : csv.split(",")) {
-                if (!d.isBlank()) {
-                    days.add(ShiftTemplateEntity.parseDay(d.trim()));
-                }
-            }
-        }
-        return days;
     }
 
     static TypeView toView(LeaveTypeEntity t) {

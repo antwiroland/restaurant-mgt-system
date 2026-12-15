@@ -25,8 +25,19 @@ public record OrderCreateRequest(
         UUID deliveryZoneId,
         @jakarta.validation.constraints.DecimalMin("0.00") java.math.BigDecimal tipAmount,
         /** Optional: the branch to send this order to (customer apps). Staff and dine-in orders ignore it. */
-        UUID branchId
+        UUID branchId,
+        /** Staff (POS) only: who the order is for. Customers' own name/phone come from their account. */
+        @jakarta.validation.constraints.Size(max = 120) String customerName,
+        @jakarta.validation.constraints.Size(max = 20) String customerPhone
 ) {
+    public OrderCreateRequest(OrderType type, UUID tableId, String tableToken, List<OrderCreateItemRequest> items,
+                              String deliveryAddress, Instant pickupTime, Instant estimatedDeliveryTime,
+                              UUID groupSessionId, String notes, String promoCode, Integer loyaltyPointsToRedeem,
+                              UUID deliveryZoneId, java.math.BigDecimal tipAmount, UUID branchId) {
+        this(type, tableId, tableToken, items, deliveryAddress, pickupTime, estimatedDeliveryTime, groupSessionId, notes,
+                promoCode, loyaltyPointsToRedeem, deliveryZoneId, tipAmount, branchId, null, null);
+    }
+
     public OrderCreateRequest(OrderType type, UUID tableId, String tableToken, List<OrderCreateItemRequest> items,
                               String deliveryAddress, Instant pickupTime, Instant estimatedDeliveryTime,
                               UUID groupSessionId, String notes, String promoCode, Integer loyaltyPointsToRedeem,

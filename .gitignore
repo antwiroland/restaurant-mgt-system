@@ -1,5 +1,7 @@
 # Backend
 backend/target/
+# Generated data encryption key (local runs); production sets DATA_ENCRYPTION_KEY
+backend/secrets/
 
 # Attendance gateway (build output, local queue, device logins)
 attendance-gateway/target/

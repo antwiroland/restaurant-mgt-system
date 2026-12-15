@@ -22,7 +22,7 @@ public class BranchService {
     @Transactional(readOnly = true)
     public List<BranchResponse> list(UserPrincipal principal) {
         if (principal != null
-                && (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER)
+                && (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER || principal.role() == Role.CHEF)
                 && principal.branchId() != null) {
             BranchEntity branch = branchRepository.findById(principal.branchId())
                     .orElseThrow(() -> new ApiException(404, "Branch not found"));

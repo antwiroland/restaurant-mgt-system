@@ -44,30 +44,38 @@ import java.util.UUID;
 @RequestMapping("/orders")
 public class OrderController {
     private final OrderService orderService;
+    private final OrderTrackingService trackingService;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService, OrderTrackingService trackingService) {
         this.orderService = orderService;
+        this.trackingService = trackingService;
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CUSTOMER')")
     public OrderResponse createOrder(@Valid @RequestBody OrderCreateRequest request,
-                                     @AuthenticationPrincipal UserPrincipal principal) {
-        return orderService.createOrder(request, principal);
+                                     @AuthenticationPrincipal UserPrincipal principal,
+                                     @org.springframework.web.bind.annotation.RequestHeader(value = OrderChannel.HEADER, required = false) String clientChannel) {
+        return orderService.createOrder(request, principal, clientChannel);
     }
 
     @PostMapping("/quote")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CUSTOMER')")
     public OrderService.OrderQuoteResponse quote(@Valid @RequestBody OrderCreateRequest request,
-                                                 @AuthenticationPrincipal UserPrincipal principal) {
-        return orderService.quote(request, principal);
+                                                 @AuthenticationPrincipal UserPrincipal principal,
+                                                 @org.springframework.web.bind.annotation.RequestHeader(value = OrderChannel.HEADER, required = false) String clientChannel) {
+        return orderService.quote(request, principal, OrderChannel.resolve(principal, clientChannel));
     }
 
     /** Public cart estimate (guests ordering from the web or a table QR). */
     @PostMapping("/public/quote")
-    public OrderService.OrderQuoteResponse publicQuote(@Valid @RequestBody OrderCreateRequest request) {
-        return orderService.quote(request, null);
+    public OrderService.OrderQuoteResponse publicQuote(@Valid @RequestBody OrderCreateRequest request,
+                                                       @org.springframework.web.bind.annotation.RequestHeader(value = OrderChannel.HEADER, required = false) String clientChannel) {
+        // A guest on the website or app becomes a customer at checkout (SMS code), so quote for that channel.
+        OrderChannel channel = "WEB".equalsIgnoreCase(clientChannel) ? OrderChannel.WEB
+                : "MOBILE".equalsIgnoreCase(clientChannel) ? OrderChannel.MOBILE : OrderChannel.QR;
+        return orderService.quote(request, null, channel);
     }
 
     @PutMapping("/{id}/tip")
@@ -78,6 +86,27 @@ public class OrderController {
     }
 
     public record TipRequest(java.math.BigDecimal amount, java.math.BigDecimal percent) {}
+
+    /** Public: progress of a pickup/delivery order by tracking code; private details need {@code accessToken}. */
+    @PostMapping("/public/track")
+    public com.restaurantmanager.core.order.dto.PublicOrderTrackView track(
+            @Valid @RequestBody com.restaurantmanager.core.order.dto.OrderTrackRequests.Track request) {
+        return trackingService.track(request);
+    }
+
+    /** Public: text a verification code to the phone on the order. */
+    @PostMapping("/public/track/verify/request")
+    public com.restaurantmanager.core.order.dto.OrderTrackRequests.VerifyChallenge requestTrackVerification(
+            @Valid @RequestBody com.restaurantmanager.core.order.dto.OrderTrackRequests.VerifyRequest request) {
+        return trackingService.requestVerification(request.code());
+    }
+
+    /** Public: exchange the SMS code for a short-lived token that unlocks private details. */
+    @PostMapping("/public/track/verify")
+    public com.restaurantmanager.core.order.dto.OrderTrackRequests.AccessGrant verifyTrack(
+            @Valid @RequestBody com.restaurantmanager.core.order.dto.OrderTrackRequests.Verify request) {
+        return trackingService.verify(request.code(), request.otp());
+    }
 
     @GetMapping("/public/status")
     public List<OrderPublicStatusView> listPublicOrders() {
@@ -115,7 +144,7 @@ public class OrderController {
 
     /** Kitchen: mark one item ready / not ready (the order follows automatically). */
     @PatchMapping("/{id}/items/{itemId}/ready")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CHEF')")
     public OrderResponse setItemReady(@PathVariable UUID id,
                                       @PathVariable UUID itemId,
                                       @RequestBody ItemReadyRequest request,
@@ -126,7 +155,7 @@ public class OrderController {
     public record ItemReadyRequest(Boolean ready) {}
 
     @PatchMapping("/{id}/status")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CHEF')")
     public OrderResponse updateStatus(@PathVariable UUID id,
                                       @Valid @RequestBody OrderStatusUpdateRequest request,
                                       @AuthenticationPrincipal UserPrincipal principal) {

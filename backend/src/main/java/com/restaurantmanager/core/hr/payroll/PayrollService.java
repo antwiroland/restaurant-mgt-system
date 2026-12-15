@@ -99,6 +99,27 @@ public class PayrollService {
     private final RecurringInstallmentRepository installmentRepository;
     private final com.restaurantmanager.core.hr.leave.LeaveService leaveService;
 
+    /** Payslips in a payout batch are paid (or not) by the provider, never marked by hand. */
+    private org.springframework.beans.factory.ObjectProvider<com.restaurantmanager.core.hr.payroll.disbursement.DisbursementService> disbursements;
+
+    private com.restaurantmanager.core.settings.SettingsService settings;
+    private com.restaurantmanager.core.settings.TemplatedEmailService emails;
+    private com.restaurantmanager.core.profile.RestaurantProfileService profile;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setNotifications(com.restaurantmanager.core.settings.SettingsService settings,
+                          com.restaurantmanager.core.settings.TemplatedEmailService emails,
+                          com.restaurantmanager.core.profile.RestaurantProfileService profile) {
+        this.settings = settings;
+        this.emails = emails;
+        this.profile = profile;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDisbursements(org.springframework.beans.factory.ObjectProvider<com.restaurantmanager.core.hr.payroll.disbursement.DisbursementService> disbursements) {
+        this.disbursements = disbursements;
+    }
+
     public PayrollService(PayrollRunRepository runRepository, PayslipRepository payslipRepository, PayslipLineRepository lineRepository,
                           PayrollAdjustmentRepository adjustmentRepository, PayrollRuleService ruleService, EmployeeRepository employeeRepository,
                           EmployeeService employeeService, ContractRepository contractRepository, TimesheetRepository timesheetRepository,
@@ -528,11 +549,22 @@ public class PayrollService {
         run.setFinalizedAt(Instant.now());
         log(access, run, "finalized", null);
         tipService.payrollFinalized(run.getId());
-        List<UUID> employees = payslipRepository.findByRunId(run.getId()).stream().map(PayslipEntity::getEmployeeId).toList();
-        List<UUID> logins = employeeRepository.findByIdIn(employees).stream().map(EmployeeEntity::getUserId).filter(Objects::nonNull).toList();
-        if (!logins.isEmpty()) {
-            push.notifyUsers(logins, "Payslip ready", "Your payslip for " + run.getPeriodStart() + " to " + run.getPeriodEnd() + " is available.",
-                    Map.of("type", "PAYSLIP_READY"));
+        // Settings > Payroll decides whether employees are told; Notifications (push) and Email (template) decide how.
+        if (settings.payroll().notifyPayslips()) {
+            List<UUID> employees = payslipRepository.findByRunId(run.getId()).stream().map(PayslipEntity::getEmployeeId).toList();
+            List<EmployeeEntity> people = employeeRepository.findByIdIn(employees);
+            List<UUID> logins = people.stream().map(EmployeeEntity::getUserId).filter(Objects::nonNull).toList();
+            if (!logins.isEmpty()) {
+                push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.PAYROLL, logins, "Payslip ready",
+                        "Your payslip for " + run.getPeriodStart() + " to " + run.getPeriodEnd() + " is available.",
+                        Map.of("type", "PAYSLIP_READY"));
+            }
+            String period = run.getPeriodStart() + " to " + run.getPeriodEnd();
+            for (EmployeeEntity person : people) {
+                emails.send(com.restaurantmanager.core.settings.EmailTemplateType.PAYSLIP_AVAILABLE, person.getEmail(),
+                        Map.of("venue", profile.displayName(), "employeeName", person.getFirstName(), "period", period,
+                                "payDate", String.valueOf(run.getPayDate())));
+            }
         }
         return detail(runRepository.saveAndFlush(run), access);
     }
@@ -549,10 +581,15 @@ public class PayrollService {
         if (chosen != null && !slips.stream().map(PayslipEntity::getId).collect(Collectors.toSet()).containsAll(chosen)) {
             throw new ApiException(400, "Some payslips are not part of this run");
         }
+        Set<UUID> inPayout = disbursements == null || disbursements.getIfAvailable() == null ? Set.of()
+                : disbursements.getObject().lockedPayslips(slips.stream().filter(p -> p.getPaidAt() == null).map(PayslipEntity::getId).toList());
+        if (chosen != null && chosen.stream().anyMatch(inPayout::contains)) {
+            throw new ApiException(409, "Some of these payslips are in a payout batch. Cancel the batch, or take the failed payment out of it, first.");
+        }
         Instant now = Instant.now();
         int marked = 0;
         for (PayslipEntity p : slips) {
-            if (p.getPaidAt() == null && (chosen == null || chosen.contains(p.getId()))) {
+            if (p.getPaidAt() == null && !inPayout.contains(p.getId()) && (chosen == null || chosen.contains(p.getId()))) {
                 p.setPaymentMethod(r.method());
                 p.setPaymentReference(blank(r.reference()));
                 p.setPaidAt(now);

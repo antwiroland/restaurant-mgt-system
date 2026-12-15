@@ -1,6 +1,6 @@
 export type TokenPair = { accessToken: string; refreshToken: string; expiresAtEpochMs: number };
 
-export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "CUSTOMER" | "RIDER" | "HR";
+export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "CUSTOMER" | "RIDER" | "HR" | "CHEF";
 
 export type StaffUser = {
   id: string;
@@ -153,7 +153,106 @@ export type AnalyticsOverviewRecord = {
   orderStatuses: AnalyticsOrderStatusRecord[];
 };
 
-export type ReservationStatus = "PENDING" | "CONFIRMED" | "CANCELLED";
+export type ReservationStatus =
+  | "PENDING_PAYMENT"
+  | "PENDING"
+  | "CONFIRMED"
+  | "SEATED"
+  | "COMPLETED"
+  | "NO_SHOW"
+  | "CANCELLED";
+
+export type DepositStatus = "NONE" | "DUE" | "PAID" | "APPLIED" | "REFUNDED" | "RETAINED" | "PARTIALLY_REFUNDED";
+
+/** What cancelling now would do with the deposit. */
+export type CancellationQuote = {
+  free: boolean;
+  refund: number;
+  fee: number;
+  kept: number;
+  owed: number;
+};
+
+/** A reservation's deposit, computed by the server from its ledger. */
+export type DepositView = {
+  required: number;
+  status: DepositStatus;
+  paid: number;
+  held: number;
+  applied: number;
+  refunded: number;
+  retained: number;
+  outstanding: number;
+  payBy?: string | null;
+  deductible: boolean;
+  /** Money still held on a closed booking that has to be handed back. */
+  refundDue: boolean;
+  policy: string;
+  ifCancelledNow?: CancellationQuote | null;
+};
+
+export type DepositLedgerLine = {
+  type: "DEPOSIT_RECEIVED" | "DEPOSIT_APPLIED" | "DEPOSIT_REFUNDED" | "FEE_RETAINED" | "FEE_OUTSTANDING" | "FEE_WAIVED";
+  amount: number;
+  paymentId?: string | null;
+  orderId?: string | null;
+  note?: string | null;
+  at: string;
+};
+
+export type DepositPolicy = {
+  paymentMode: "NONE" | "OPTIONAL" | "REQUIRED";
+  deposit: number;
+  deductible: boolean;
+  paymentHoldMins: number;
+  policy: string;
+};
+
+export type DepositFeeType = "NONE" | "FIXED" | "PERCENT_OF_DEPOSIT";
+
+export type ReservationPaymentSettings = {
+  paymentMode: "NONE" | "OPTIONAL" | "REQUIRED";
+  depositType: "FIXED" | "PER_GUEST";
+  depositAmount: number;
+  minPartySize: number;
+  paymentHoldMins: number;
+  depositDeductible: boolean;
+  freeCancelWindowMins: number;
+  refundWithinWindow: boolean;
+  lateCancelFeeType: DepositFeeType;
+  lateCancelFeeValue: number;
+  noShowFeeType: DepositFeeType;
+  noShowFeeValue: number;
+  shortfallPolicy: "WAIVE" | "RECORD_OUTSTANDING";
+};
+
+export type ReservationPaymentSettingsRecord = {
+  id: string;
+  branchId?: string | null;
+  settings: ReservationPaymentSettings;
+  policy: string;
+  updatedAt?: string | null;
+};
+
+export type DepositReport = {
+  from: string;
+  to: string;
+  received: number;
+  applied: number;
+  refunded: number;
+  retained: number;
+  outstanding: number;
+  waived: number;
+  depositsReceived: number;
+};
+
+export type DepositApplyResult = {
+  reservationId: string;
+  reference: string;
+  applied: number;
+  refunded: number;
+  orderOutstanding: number;
+};
 
 export type ReservationRecord = {
   id: string;
@@ -166,6 +265,32 @@ export type ReservationRecord = {
   durationMins: number;
   status: ReservationStatus;
   notes?: string;
+  /** Non-secret label, e.g. "R-7KQ4M2". */
+  reference?: string;
+  /** "RSV-XXXXX-XXXXX": only returned to whoever just booked and to the signed-in owner. */
+  manageCode?: string | null;
+  cancelledAt?: string | null;
+  depositRequired?: number;
+  depositStatus?: DepositStatus;
+  /** PENDING_PAYMENT only: the booking is released if the deposit is not paid by then. */
+  paymentDueBy?: string | null;
+};
+
+/** What the holder of a reservation code sees (no internal ids; phone masked). */
+export type PublicReservationView = {
+  reference: string;
+  status: ReservationStatus;
+  reservedAt: string;
+  durationMins: number;
+  partySize: number;
+  tableNumber: string;
+  tableZone?: string | null;
+  customerName: string;
+  customerPhoneMasked: string;
+  notes?: string | null;
+  cancellable: boolean;
+  cancelledAt?: string | null;
+  deposit?: DepositView | null;
 };
 
 export type OverrideActionType = "DISCOUNT" | "VOID" | "REFUND";
@@ -177,7 +302,8 @@ export type PinVerifyResponse = {
   lockedUntil?: string;
 };
 
-export type PaymentMethod = "MOBILE_MONEY" | "CARD" | "CASH";
+/** RESERVATION_DEPOSIT: part of a bill settled from the guest's reservation deposit (no money moves). */
+export type PaymentMethod = "MOBILE_MONEY" | "CARD" | "CASH" | "RESERVATION_DEPOSIT";
 export type PaymentStatus = "INITIATED" | "PENDING" | "SUCCESS" | "FAILED" | "REFUNDED" | "VOIDED" | "PAYMENT_PENDING";
 
 export type PaymentRecord = {
@@ -321,7 +447,8 @@ export type ModifierOptionUpsertRequest = {
   active?: boolean;
 };
 
-export type PromoDiscountType = "PERCENTAGE" | "FLAT";
+export type PromoDiscountType = "PERCENTAGE" | "FLAT" | "FREE_DELIVERY";
+export type OrderChannelName = "POS" | "WEB" | "MOBILE" | "QR";
 
 export type PromoCodeRecord = {
   id: string;
@@ -336,6 +463,18 @@ export type PromoCodeRecord = {
   usageCount: number;
   active: boolean;
   createdAt: string;
+  startsAt?: string | null;
+  perCustomerLimit?: number | null;
+  /** Empty = every channel. */
+  channels?: OrderChannelName[];
+  branchIds?: string[];
+  menuItemIds?: string[];
+  categoryIds?: string[];
+  customerSpecific?: boolean;
+  customerPhones?: string[];
+  redemptionCount?: number;
+  /** Item discounts plus delivery fees waived, for live redemptions. */
+  discountGiven?: string;
 };
 
 export type PromoCodeUpsertRequest = {
@@ -348,7 +487,29 @@ export type PromoCodeUpsertRequest = {
   expiryDate?: string;
   usageLimit?: number;
   active: boolean;
+  startsAt?: string;
+  perCustomerLimit?: number;
+  channels?: OrderChannelName[];
+  branchIds?: string[];
+  menuItemIds?: string[];
+  categoryIds?: string[];
+  customerSpecific?: boolean;
+  customerPhones?: string[];
 };
+
+export type PromoReport = {
+  from: string;
+  to: string;
+  totalUses: number;
+  totalDiscount: string;
+  totalDeliveryFeeWaived: string;
+  codes: { promoCodeId: string; code: string; uses: number; reversed: number; discountTotal: string; deliveryFeeWaived: string }[];
+};
+
+export async function getPromoReport(session: StaffSession, from: string, to: string): Promise<PromoReport> {
+  const params = new URLSearchParams({ from, to });
+  return apiRequest<PromoReport>(`/promotions/codes/report?${params}`, { token: session.accessToken });
+}
 
 export type OrderItemRecord = {
   id: string;
@@ -364,6 +525,11 @@ export type OrderItemRecord = {
 export type OrderRecord = {
   id: string;
   customerUserId?: string;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  channel?: "POS" | "WEB" | "MOBILE" | "QR" | null;
+  /** "TRK-XXXX-XXXX" for pickup/delivery orders. */
+  trackingCode?: string | null;
   type: "DINE_IN" | "PICKUP" | "DELIVERY";
   /** HELD: a dining course waiting for staff to release it to the kitchen (already on the table's bill). */
   status: "PENDING" | "CONFIRMED" | "PREPARING" | "READY" | "OUT_FOR_DELIVERY" | "DELIVERED" | "COMPLETED" | "CANCELLED" | "VOIDED" | "HELD";
@@ -389,6 +555,7 @@ export type OrderRecord = {
   loyaltyDiscount?: string;
   manualDiscount?: string;
   deliveryFee?: string;
+  deliveryFeeWaived?: string;
   discountTotal?: string;
   voidedAt?: string | null;
   deliveryZoneId?: string | null;
@@ -398,6 +565,12 @@ export type OrderRecord = {
   taxInclusive?: boolean;
   tipAmount?: string;
   taxLines?: TaxLineRecord[];
+  groupSessionId?: string | null;
+  diningOrderId?: string | null;
+  pickupTime?: string | null;
+  estimatedDeliveryTime?: string | null;
+  /** Send back when editing the items; an edit made on an out-of-date copy is refused (409). */
+  editVersion?: number;
 };
 
 export type TaxLineRecord = { code: string; name: string; rate: string; amount: string };
@@ -459,6 +632,10 @@ export type KdsOrderCard = {
   diningOrderCourseId?: string | null;
   releasedByName?: string | null;
   releasedAt?: string | null;
+  /** Items changed after the order was placed: how many times, when last, and what changed. */
+  editVersion?: number;
+  changedAt?: string | null;
+  changeSummary?: string | null;
 };
 
 export type KdsBoardRecord = {
@@ -490,6 +667,7 @@ type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string;
+  headers?: Record<string, string>;
 };
 
 export const API_PREFIX = "/api/rm";
@@ -523,6 +701,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (options.token) {
     headers.set("Authorization", `Bearer ${options.token}`);
   }
+  for (const [name, value] of Object.entries(options.headers ?? {})) {
+    headers.set(name, value);
+  }
 
   const response = await fetch(`${API_PREFIX}${path}`, {
     method: options.method ?? "GET",
@@ -533,7 +714,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   if (!response.ok) {
     const payload = await parseResponse<{ message?: string } | undefined>(response).catch(() => undefined);
-    throw new Error(payload?.message ?? `Request failed with status ${response.status}`);
+    // `status` lets callers tell a conflict (409) from other failures; the message stays the server's.
+    throw Object.assign(new Error(payload?.message ?? `Request failed with status ${response.status}`), {
+      status: response.status,
+    });
   }
 
   return parseResponse<T>(response);
@@ -1065,6 +1249,9 @@ export async function createOrder(
     promoCode?: string;
     deliveryZoneId?: string;
     tipAmount?: number;
+    /** POS only: who the order is for. */
+    customerName?: string;
+    customerPhone?: string;
     items: { menuItemId: string; quantity: number; notes?: string; modifierOptionIds?: string[] }[];
   },
 ): Promise<OrderRecord> {
@@ -1072,6 +1259,8 @@ export async function createOrder(
     method: "POST",
     token: session.accessToken,
     body: payload,
+    // Lets the server tell web-storefront orders from mobile-app orders (promotions, reporting).
+    headers: session.user.role === "CUSTOMER" ? { "X-Client-Channel": "WEB" } : undefined,
   });
 }
 
@@ -1493,7 +1682,7 @@ export async function deleteMenuOffer(session: StaffSession, id: string): Promis
   await apiRequest<void>(`/promotions/offers/${id}`, { method: "DELETE", token: session.accessToken });
 }
 
-export type PromoValidationRecord = { code: string; discountType: "FLAT" | "PERCENTAGE"; discountValue: string; valid: boolean };
+export type PromoValidationRecord = { code: string; discountType: PromoDiscountType; discountValue: string; valid: boolean; itemScoped?: boolean };
 
 export async function validatePromoCode(session: StaffSession, code: string, subtotal: number): Promise<PromoValidationRecord> {
   return apiRequest<PromoValidationRecord>(
@@ -1536,12 +1725,111 @@ export async function updateReservationStatus(
   session: StaffSession,
   reservationId: string,
   status: ReservationStatus,
+  options?: { waiveFees?: boolean },
 ): Promise<ReservationRecord> {
   return apiRequest<ReservationRecord>(`/reservations/${reservationId}/status`, {
     method: "PATCH",
     token: session.accessToken,
-    body: { status },
+    body: { status, waiveFees: options?.waiveFees ?? null },
   });
+}
+
+// ------------------------------------------------------------------------------------------ reservation deposits
+
+/** Public: the deposit a party of this size would pay at this table. */
+export async function getDepositPolicy(tableId: string | null, partySize: number): Promise<DepositPolicy> {
+  const query = new URLSearchParams({ partySize: String(partySize) });
+  if (tableId) query.set("tableId", tableId);
+  return apiRequest<DepositPolicy>(`/reservations/deposit-policy?${query.toString()}`);
+}
+
+/** Public: pay the deposit online with the reservation code. */
+export async function payDepositByCode(
+  code: string,
+  method: "MOBILE_MONEY" | "CARD",
+  momoPhone?: string,
+): Promise<PaymentInitiateRecord> {
+  return apiRequest<PaymentInitiateRecord>("/reservations/lookup/deposit/pay", {
+    method: "POST",
+    body: { code, method, momoPhone: momoPhone || null },
+  });
+}
+
+/** Public: "I've paid" — asks the provider and returns the updated booking. */
+export async function verifyDepositByCode(code: string, paymentId: string): Promise<PublicReservationView> {
+  return apiRequest<PublicReservationView>("/reservations/lookup/deposit/verify", {
+    method: "POST",
+    body: { code, paymentId },
+  });
+}
+
+/** Staff take a deposit (cash at the counter, or start an online charge). */
+export async function takeReservationDeposit(
+  session: StaffSession,
+  reservationId: string,
+  method: "MOBILE_MONEY" | "CARD" | "CASH",
+  momoPhone?: string,
+): Promise<PaymentInitiateRecord> {
+  return apiRequest<PaymentInitiateRecord>(`/reservations/${reservationId}/deposit/pay`, {
+    method: "POST",
+    token: session.accessToken,
+    body: { method, momoPhone: momoPhone || null },
+  });
+}
+
+export async function getReservationDeposit(
+  session: StaffSession,
+  reservationId: string,
+): Promise<{ deposit: DepositView; ledger: DepositLedgerLine[] }> {
+  return apiRequest(`/reservations/${reservationId}/deposit`, { token: session.accessToken });
+}
+
+export async function refundReservationDeposit(
+  session: StaffSession,
+  reservationId: string,
+): Promise<{ deposit: DepositView; ledger: DepositLedgerLine[] }> {
+  return apiRequest(`/reservations/${reservationId}/deposit/refund`, { method: "POST", token: session.accessToken });
+}
+
+/** Take a reservation's deposit off an order's bill. {@code reservation} is "R-XXXXXX" or the guest's code. */
+export async function applyReservationDeposit(
+  session: StaffSession,
+  orderId: string,
+  reservation: string,
+): Promise<DepositApplyResult> {
+  return apiRequest<DepositApplyResult>(`/orders/${orderId}/reservation-deposit`, {
+    method: "POST",
+    token: session.accessToken,
+    body: { reservation },
+  });
+}
+
+export async function getReservationPaymentSettings(
+  session: StaffSession,
+  branchId?: string | null,
+): Promise<ReservationPaymentSettingsRecord> {
+  const suffix = branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
+  return apiRequest<ReservationPaymentSettingsRecord>(`/reservations/payment-settings${suffix}`, {
+    token: session.accessToken,
+  });
+}
+
+export async function saveReservationPaymentSettings(
+  session: StaffSession,
+  settings: ReservationPaymentSettings,
+  branchId?: string | null,
+): Promise<ReservationPaymentSettingsRecord> {
+  const suffix = branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
+  return apiRequest<ReservationPaymentSettingsRecord>(`/reservations/payment-settings${suffix}`, {
+    method: "PUT",
+    token: session.accessToken,
+    body: settings,
+  });
+}
+
+export async function getDepositReport(session: StaffSession, from: string, to: string): Promise<DepositReport> {
+  const query = new URLSearchParams({ from, to });
+  return apiRequest<DepositReport>(`/reservations/deposits/report?${query.toString()}`, { token: session.accessToken });
 }
 
 export async function cancelReservation(session: StaffSession, reservationId: string): Promise<void> {
@@ -2471,12 +2759,62 @@ export async function createGuestReservation(payload: {
   return apiRequest<ReservationRecord>("/reservations", { method: "POST", body: payload });
 }
 
-export async function lookupGuestReservations(phone: string): Promise<ReservationRecord[]> {
-  return apiRequest<ReservationRecord[]>("/reservations/guest/lookup", { method: "POST", body: { phone } });
+export type TrackStage = "ORDER_CONFIRMED" | "PAYMENT_CONFIRMED" | "PREPARING" | "READY_FOR_PICKUP" | "OUT_FOR_DELIVERY" | "COMPLETED" | "CANCELLED";
+
+/** Public order tracking (by tracking code). `details` is only present after SMS verification. */
+export type PublicOrderTrackView = {
+  trackingCode: string;
+  type: "PICKUP" | "DELIVERY" | "DINE_IN";
+  status: OrderRecord["status"];
+  progress: { stage: TrackStage; label: string; steps: { stage: TrackStage; label: string; state: "DONE" | "CURRENT" | "UPCOMING" }[] };
+  paymentStatus: "PAID" | "PARTIALLY_PAID" | "UNPAID";
+  branchName?: string | null;
+  placedAt: string;
+  updatedAt: string;
+  estimatedReadyAt?: string | null;
+  cancelReason?: string | null;
+  items: { name: string; quantity: number; options: string[] }[];
+  subtotal: string;
+  discountTotal: string;
+  deliveryFee: string;
+  total: string;
+  verificationPhoneMasked?: string | null;
+  verified: boolean;
+  details?: {
+    customerName?: string | null;
+    customerPhone?: string | null;
+    deliveryAddress?: string | null;
+    pickupCode?: string | null;
+    riderLatitude?: number | null;
+    riderLongitude?: number | null;
+    riderLocationAt?: string | null;
+  } | null;
+};
+
+export async function trackOrderPublic(code: string, accessToken?: string): Promise<PublicOrderTrackView> {
+  return apiRequest<PublicOrderTrackView>("/orders/public/track", { method: "POST", body: { code, accessToken } });
 }
 
-export async function cancelGuestReservation(reservationId: string, phone: string): Promise<void> {
-  return apiRequest<void>(`/reservations/${reservationId}/guest-cancel`, { method: "POST", body: { phone } });
+export async function requestTrackVerification(code: string): Promise<{ phoneMasked: string; expiresInSeconds: number; resendAfterSeconds: number }> {
+  return apiRequest("/orders/public/track/verify/request", { method: "POST", body: { code } });
+}
+
+export async function verifyTrack(code: string, otp: string): Promise<{ accessToken: string; expiresInSeconds: number }> {
+  return apiRequest("/orders/public/track/verify", { method: "POST", body: { code, otp } });
+}
+
+/** Find a booking by its reservation code (sent in the body so it stays out of URLs and logs). */
+export async function lookupReservationByCode(code: string): Promise<PublicReservationView> {
+  return apiRequest<PublicReservationView>("/reservations/lookup", { method: "POST", body: { code } });
+}
+
+export async function cancelReservationByCode(code: string, reason?: string): Promise<PublicReservationView> {
+  return apiRequest<PublicReservationView>("/reservations/lookup/cancel", { method: "POST", body: { code, reason } });
+}
+
+/** Staff: text the guest a fresh code (the old one stops working). */
+export async function reissueReservationCode(session: StaffSession, reservationId: string): Promise<ReservationRecord> {
+  return apiRequest<ReservationRecord>(`/reservations/${reservationId}/code/reissue`, { method: "POST", token: session.accessToken });
 }
 
 export type OrderQuoteRecord = {
@@ -2487,6 +2825,8 @@ export type OrderQuoteRecord = {
   loyaltyPointsRedeemed: number;
   loyaltyDiscount: string;
   deliveryFee: string;
+  /** Delivery fee removed by a free-delivery code (deliveryFee is after it). */
+  deliveryFeeWaived?: string;
   serviceCharge?: string | null;
   taxTotal?: string | null;
   taxInclusive?: boolean;
@@ -2503,7 +2843,13 @@ export async function quoteOrder(
   session: StaffSession,
   payload: Parameters<typeof createOrder>[1],
 ): Promise<OrderQuoteRecord> {
-  return apiRequest<OrderQuoteRecord>("/orders/quote", { method: "POST", token: session.accessToken, body: payload });
+  // Same channel header as order creation, so channel-limited promo codes are quoted exactly as they will be charged.
+  return apiRequest<OrderQuoteRecord>("/orders/quote", {
+    method: "POST",
+    token: session.accessToken,
+    body: payload,
+    headers: session.user.role === "CUSTOMER" ? { "X-Client-Channel": "WEB" } : undefined,
+  });
 }
 
 
@@ -2621,7 +2967,7 @@ export async function sendOrderToPrinter(session: StaffSession, orderId: string,
 /* Customer accounts (web)                                             */
 /* ================================================================== */
 
-export async function requestOtp(phone: string, purpose: "REGISTER" | "LOGIN"): Promise<{ expiresInSeconds: number; resendAfterSeconds: number }> {
+export async function requestOtp(phone: string, purpose: "REGISTER" | "LOGIN" | "CHECKOUT"): Promise<{ expiresInSeconds: number; resendAfterSeconds: number }> {
   return apiRequest("/auth/otp/request", { method: "POST", body: { phone, purpose } });
 }
 
@@ -2631,6 +2977,17 @@ export async function verifyOtp(phone: string, code: string): Promise<{ phone: s
 
 export async function loginWithOtp(phone: string, code: string): Promise<StaffSession> {
   const response = await apiRequest<AuthResponse>("/auth/otp/login", { method: "POST", body: { phone, code } });
+  return {
+    accessToken: response.accessToken,
+    refreshToken: response.refreshToken,
+    expiresAtEpochMs: Date.now() + response.expiresIn * 1000,
+    user: response.user,
+  };
+}
+
+/** Guest checkout: proves the phone by SMS code and signs in (a passwordless customer account is created if new). */
+export async function checkoutWithOtp(phone: string, code: string, name?: string): Promise<StaffSession> {
+  const response = await apiRequest<AuthResponse>("/auth/otp/checkout", { method: "POST", body: { phone, code, name } });
   return {
     accessToken: response.accessToken,
     refreshToken: response.refreshToken,
@@ -2678,7 +3035,7 @@ export async function setFavourite(session: StaffSession, menuItemId: string, fa
 
 /** Guest cart estimate (no sign-in): same pricing rules as the authenticated quote. */
 export async function quoteOrderPublic(payload: Parameters<typeof createOrder>[1]): Promise<OrderQuoteRecord> {
-  return apiRequest<OrderQuoteRecord>("/orders/public/quote", { method: "POST", body: payload });
+  return apiRequest<OrderQuoteRecord>("/orders/public/quote", { method: "POST", body: payload, headers: { "X-Client-Channel": "WEB" } });
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
@@ -2917,4 +3274,151 @@ export async function dismissCourseRequest(session: StaffSession, requestId: str
     method: "POST",
     token: session.accessToken,
   });
+}
+
+// ------------------------------------------------------------------------------------------ saved carts & POS drafts
+
+/** The signed-in customer's cart on the server. version 0 = nothing saved. */
+export type SavedCartRecord<T = unknown> = { payload: T; version: number; updatedAt?: string | null };
+
+export async function getMyCart<T>(session: StaffSession): Promise<SavedCartRecord<T>> {
+  return apiRequest<SavedCartRecord<T>>("/cart", { token: session.accessToken });
+}
+
+/** 409 when another device saved since {@code version}. */
+export async function saveMyCart<T>(session: StaffSession, payload: T, version: number): Promise<SavedCartRecord<T>> {
+  return apiRequest<SavedCartRecord<T>>("/cart", { method: "PUT", token: session.accessToken, body: { payload, version } });
+}
+
+export type PosDraftSummary = {
+  id: string;
+  label: string;
+  itemCount: number;
+  version: number;
+  createdBy: string;
+  createdByName?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PosDraftRecord<T = unknown> = PosDraftSummary & { payload: T };
+
+export async function listPosDrafts(session: StaffSession): Promise<PosDraftSummary[]> {
+  return apiRequest<PosDraftSummary[]>("/pos/drafts", { token: session.accessToken });
+}
+
+export async function getPosDraft<T>(session: StaffSession, id: string): Promise<PosDraftRecord<T>> {
+  return apiRequest<PosDraftRecord<T>>(`/pos/drafts/${id}`, { token: session.accessToken });
+}
+
+export async function createPosDraft<T>(session: StaffSession, label: string, payload: T): Promise<PosDraftRecord<T>> {
+  return apiRequest<PosDraftRecord<T>>("/pos/drafts", { method: "POST", token: session.accessToken, body: { label, payload } });
+}
+
+export async function updatePosDraft<T>(
+  session: StaffSession,
+  id: string,
+  payload: T,
+  version: number,
+  label?: string,
+): Promise<PosDraftRecord<T>> {
+  return apiRequest<PosDraftRecord<T>>(`/pos/drafts/${id}`, {
+    method: "PUT",
+    token: session.accessToken,
+    body: { label: label ?? null, payload, version },
+  });
+}
+
+export async function deletePosDraft(session: StaffSession, id: string): Promise<void> {
+  return apiRequest<void>(`/pos/drafts/${id}`, { method: "DELETE", token: session.accessToken });
+}
+
+/** HTTP status of a failed apiRequest, if any. */
+export function errorStatus(error: unknown): number | undefined {
+  return typeof error === "object" && error !== null && "status" in error && typeof (error as { status: unknown }).status === "number"
+    ? (error as { status: number }).status
+    : undefined;
+}
+
+// --- Order editing (module 7) -------------------------------------------------------------------------------
+
+/** A line of the edited order. With itemId: an existing line (quantity/notes only). Without: a new line. */
+export type OrderEditLine = {
+  itemId?: string;
+  menuItemId: string;
+  quantity: number;
+  notes?: string;
+  modifierOptionIds?: string[];
+};
+
+export type OrderEditRequest = {
+  version: number;
+  items: OrderEditLine[];
+  removePromo?: boolean;
+  reason?: string;
+  overrideToken?: string;
+};
+
+/** Server-computed outcome of an edit or its preview. */
+export type OrderEditResult = {
+  order: OrderRecord;
+  totalBefore: string;
+  totalAfter: string;
+  paid: string;
+  balanceDue: string;
+  refund: string;
+  needsApproval: boolean;
+  preview: boolean;
+};
+
+export type OrderModificationLine = { itemId?: string | null; name: string; price: string; quantity: number; notes?: string | null; options?: string[] };
+
+export type OrderModificationRecord = {
+  id: string;
+  editVersion: number;
+  actorId?: string | null;
+  actorName?: string | null;
+  approvedBy?: string | null;
+  reason?: string | null;
+  /** What changed, e.g. "Jollof 1→2 · +1 Juice · removed Kelewele". */
+  summary?: string;
+  totalBefore: string;
+  totalAfter: string;
+  refunded: string;
+  before: { items: OrderModificationLine[] };
+  after: { items: OrderModificationLine[] };
+  at: string;
+};
+
+export async function previewOrderEdit(session: StaffSession, orderId: string, payload: OrderEditRequest): Promise<OrderEditResult> {
+  return apiRequest<OrderEditResult>(`/orders/${orderId}/items/preview`, { method: "POST", token: session.accessToken, body: payload });
+}
+
+export async function editOrderItems(session: StaffSession, orderId: string, payload: OrderEditRequest): Promise<OrderEditResult> {
+  return apiRequest<OrderEditResult>(`/orders/${orderId}/items`, { method: "PUT", token: session.accessToken, body: payload });
+}
+
+export async function getOrderModifications(session: StaffSession, orderId: string): Promise<OrderModificationRecord[]> {
+  return apiRequest<OrderModificationRecord[]>(`/orders/${orderId}/modifications`, { token: session.accessToken });
+}
+
+// ---- First-administrator setup ----
+
+export type SetupStatus = { setupRequired: boolean; mode: "INITIAL" | "RECOVERY" | "COMPLETE"; tokenConfigured: boolean };
+
+export type SetupPayload = {
+  admin: { name: string; phone: string; email?: string; password: string };
+  restaurant?: { name: string; address?: string; phone?: string; email?: string; currency?: string };
+  branch?: { code: string; name: string };
+};
+
+export type SetupResult = { userId: string; name: string; phone: string; mode: "INITIAL" | "RECOVERY"; branchId: string | null };
+
+export async function getSetupStatus(): Promise<SetupStatus> {
+  return apiRequest<SetupStatus>("/setup/status");
+}
+
+/** Creates the first administrator. `token` is the one-time setup token (server log, or the configured SETUP_TOKEN). */
+export async function completeSetup(token: string, payload: SetupPayload): Promise<SetupResult> {
+  return apiRequest<SetupResult>("/setup/admin", { method: "POST", body: payload, headers: { "X-Setup-Token": token } });
 }

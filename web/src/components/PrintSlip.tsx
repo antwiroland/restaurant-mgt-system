@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useBrand } from "@/components/BrandProvider";
 import { useStaffSession } from "@/components/SessionProvider";
-import { getOrderById, getReceiptByOrderId, type OrderRecord, type ReceiptRecord } from "@/lib/apiClient";
+import { getOrderById, getOrderModifications, getReceiptByOrderId, type OrderRecord, type ReceiptRecord } from "@/lib/apiClient";
 
 type Kind = "receipt" | "kitchen";
 
@@ -17,6 +17,8 @@ export function PrintSlip({ orderId, kind }: { orderId: string; kind: Kind }) {
   const { session, loading, authenticatedFetch } = useStaffSession();
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [receipt, setReceipt] = useState<ReceiptRecord | null>(null);
+  /** Kitchen ticket of an edited order: what the last change was. */
+  const [change, setChange] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [width, setWidth] = useState<58 | 80>(80);
   const [autoPrinted, setAutoPrinted] = useState(false);
@@ -39,9 +41,13 @@ export function PrintSlip({ orderId, kind }: { orderId: string; kind: Kind }) {
     authenticatedFetch(async (s) => {
       const nextOrder = await getOrderById(s, orderId);
       const nextReceipt = kind === "receipt" ? await getReceiptByOrderId(s, orderId).catch(() => null) : null;
+      const nextChange = kind === "kitchen" && (nextOrder.editVersion ?? 0) > 0
+        ? await getOrderModifications(s, orderId).then((list) => list[0]?.summary ?? null).catch(() => null)
+        : null;
       if (!cancelled) {
         setOrder(nextOrder);
         setReceipt(nextReceipt);
+        setChange(nextChange);
       }
     }).catch((err) => !cancelled && setError(err instanceof Error ? err.message : "Could not load the order"));
     return () => {
@@ -145,6 +151,12 @@ export function PrintSlip({ orderId, kind }: { orderId: string; kind: Kind }) {
                 <div style={{ textAlign: "center" }}>
                   <div className="big">{where.toUpperCase()}</div>
                   <div>#{ref} · {time(order.createdAt)}</div>
+                  {(order.editVersion ?? 0) > 0 ? (
+                    <div style={{ fontWeight: 700, marginTop: 4 }}>
+                      <div className="big">** UPDATED ORDER **</div>
+                      {change ? <div>Change {order.editVersion}: {change}</div> : null}
+                    </div>
+                  ) : null}
                 </div>
                 <div className="rule" />
                 {order.items.map((item) => (

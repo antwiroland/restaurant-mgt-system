@@ -26,6 +26,7 @@ type OrderResponse = {
   notes?: string;
   createdAt: string;
   pickupCode?: string;
+  trackingCode?: string | null;
   promoCode?: string | null;
   discountTotal?: string;
   loyaltyPointsRedeemed?: number;
@@ -92,6 +93,7 @@ function toOrder(order: OrderResponse): Order {
     notes: order.notes,
     createdAt: order.createdAt,
     pickupCode: order.pickupCode,
+    trackingCode: order.trackingCode ?? null,
     promoCode: order.promoCode,
     discountTotal: order.discountTotal === undefined ? undefined : String(order.discountTotal),
     loyaltyPointsRedeemed: order.loyaltyPointsRedeemed,
@@ -157,5 +159,14 @@ export async function fetchPublicTableTracking(tableToken: string): Promise<Publ
 
 export async function fetchPublicTableBill(tableToken: string): Promise<TableBill> {
   const { data } = await apiClient.get<TableBill>(`/orders/public/dine-in/tables/${tableToken}/bill`);
+  return data;
+}
+
+export type TrackStep = { stage: string; label: string; state: 'DONE' | 'CURRENT' | 'UPCOMING' };
+export type OrderProgress = { stage: string; label: string; steps: TrackStep[] };
+
+/** Customer-facing progress for a pickup/delivery order, computed by the server from the order status. */
+export async function fetchOrderProgress(trackingCode: string): Promise<{ progress: OrderProgress; paymentStatus: string }> {
+  const { data } = await apiClient.post<{ progress: OrderProgress; paymentStatus: string }>('/orders/public/track', { code: trackingCode });
   return data;
 }

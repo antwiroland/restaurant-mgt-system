@@ -39,6 +39,8 @@ class OrderBranchAssignmentIntegrationTest extends BaseIntegrationTest {
     private UserEntity manager;
     private String osuCashierToken;
     private String legonCashierToken;
+    private String osuChefToken;
+    private String legonChefToken;
     private MenuItemEntity dish;
 
     @BeforeEach
@@ -51,6 +53,8 @@ class OrderBranchAssignmentIntegrationTest extends BaseIntegrationTest {
         manager = createUser("Manager", "+233208" + Math.abs(suffix.hashCode() % 100000), null, "secret123", Role.MANAGER);
         osuCashierToken = cashierToken("+233207" + Math.abs((suffix + "a").hashCode() % 100000), osu);
         legonCashierToken = cashierToken("+233206" + Math.abs((suffix + "b").hashCode() % 100000), legon);
+        osuChefToken = chefToken("+233205" + Math.abs((suffix + "c").hashCode() % 100000), osu);
+        legonChefToken = chefToken("+233204" + Math.abs((suffix + "d").hashCode() % 100000), legon);
         dish = menuItem("Jollof " + suffix, "80.00");
     }
 
@@ -71,13 +75,13 @@ class OrderBranchAssignmentIntegrationTest extends BaseIntegrationTest {
 
         assertEquals(legon.getId(), orderRepository.findById(orderId).orElseThrow().getBranch().getId());
         // pickup reaches the kitchen once paid
-        mockMvc.perform(get("/kds/board").header("Authorization", "Bearer " + legonCashierToken))
+        mockMvc.perform(get("/kds/board").header("Authorization", "Bearer " + legonChefToken))
                 .andExpect(jsonPath("$.columns.PENDING[?(@.orderId == '%s')]".formatted(orderId)).doesNotExist());
         payCash(orderId, legonCashierToken);
-        mockMvc.perform(get("/kds/board").header("Authorization", "Bearer " + legonCashierToken))
+        mockMvc.perform(get("/kds/board").header("Authorization", "Bearer " + legonChefToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.columns.CONFIRMED[?(@.orderId == '%s')]".formatted(orderId)).exists());
-        mockMvc.perform(get("/kds/board").header("Authorization", "Bearer " + osuCashierToken))
+        mockMvc.perform(get("/kds/board").header("Authorization", "Bearer " + osuChefToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.columns.CONFIRMED[?(@.orderId == '%s')]".formatted(orderId)).doesNotExist());
     }
@@ -105,7 +109,7 @@ class OrderBranchAssignmentIntegrationTest extends BaseIntegrationTest {
         assertTrue(list.contains(orderId.toString()), "unassigned order should be in a branch cashier's order list");
         updateStatus(orderId, legonCashierToken, 409); // unpaid pickup cannot be sent to the kitchen
         payCash(orderId, legonCashierToken);
-        mockMvc.perform(get("/kds/board").header("Authorization", "Bearer " + legonCashierToken))
+        mockMvc.perform(get("/kds/board").header("Authorization", "Bearer " + legonChefToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.columns.CONFIRMED[?(@.orderId == '%s')]".formatted(orderId)).exists());
     }
@@ -150,6 +154,14 @@ class OrderBranchAssignmentIntegrationTest extends BaseIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return UUID.fromString(objectMapper.readTree(body).get("id").asText());
+    }
+
+    /** The kitchen display is the kitchen's: a chef tied to the branch. */
+    private String chefToken(String phone, BranchEntity branch) {
+        UserEntity chef = createUser("Chef " + branch.getName(), phone, null, "secret123", Role.CHEF);
+        chef.setBranch(branch);
+        userRepository.save(chef);
+        return jwtService.generateAccessToken(chef.getId(), Role.CHEF, branch.getId());
     }
 
     private String cashierToken(String phone, BranchEntity branch) {

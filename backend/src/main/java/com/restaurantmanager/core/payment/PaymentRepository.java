@@ -41,4 +41,8 @@ public interface PaymentRepository extends JpaRepository<PaymentEntity, UUID> {
                                         @org.springframework.data.repository.query.Param("to") Instant to);
 
     List<PaymentEntity> findByOrderIdAndStatusIn(UUID orderId, List<PaymentStatus> statuses);
+
+    List<PaymentEntity> findByReservationIdAndStatusIn(UUID reservationId, List<PaymentStatus> statuses);
+
+    List<PaymentEntity> findByReservationIdOrderByCreatedAtDesc(UUID reservationId);
 }

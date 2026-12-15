@@ -8,6 +8,8 @@ export type CartQuote = {
   promoDiscount: number;
   loyaltyDiscount: number;
   deliveryFee: number;
+  /** Delivery fee removed by a free-delivery code (deliveryFee is after it). */
+  deliveryFeeWaived: number;
   serviceCharge: number;
   taxTotal: number;
   taxInclusive: boolean;
@@ -43,6 +45,7 @@ function toQuote(data: any, promoRejected: boolean): CartQuote {
     promoDiscount: num(data.promoDiscount),
     loyaltyDiscount: num(data.loyaltyDiscount),
     deliveryFee: num(data.deliveryFee),
+    deliveryFeeWaived: num(data.deliveryFeeWaived),
     serviceCharge: num(data.serviceCharge),
     taxTotal: num(data.taxTotal),
     taxInclusive: !!data.taxInclusive,

@@ -23,9 +23,14 @@ public class PaymentEntity {
     @Id
     private UUID id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "order_id", nullable = false)
+    /** The order paid for; null for a reservation deposit (see {@link #reservationId}). Exactly one is set. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "order_id")
     private OrderEntity order;
+
+    /** Set for a reservation deposit, which has no order. */
+    @Column(name = "reservation_id")
+    private UUID reservationId;
 
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal amount;
@@ -270,4 +275,10 @@ public class PaymentEntity {
     public void setShiftId(java.util.UUID shiftId) {
         this.shiftId = shiftId;
     }
+
+    public UUID getReservationId() { return reservationId; }
+    public void setReservationId(UUID reservationId) { this.reservationId = reservationId; }
+
+    /** A reservation deposit (not yet tied to any bill). */
+    public boolean isReservationDeposit() { return reservationId != null; }
 }

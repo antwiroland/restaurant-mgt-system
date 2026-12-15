@@ -47,6 +47,9 @@ services:
       CACHE_REDIS_ENABLED: "true"
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      # Payment, messaging, venue and payroll values below are read ONCE, on the first start while the Settings
+      # tables are still empty (new install or upgrade). After that they are managed in the app and are ignored.
+      # PAYSTACK_BASE_URL is the exception: it stays a deployment value.
       PAYSTACK_MODE: ${PAYSTACK_MODE:-stub}
       PAYSTACK_SECRET_KEY: ${PAYSTACK_SECRET_KEY:-test_paystack_secret}
       PAYSTACK_BASE_URL: https://api.paystack.co
@@ -67,16 +70,39 @@ services:
       ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
       WEBSOCKET_ALLOWED_ORIGIN_PATTERNS: http://localhost:3000,http://localhost:19006,http://localhost:8080
       HR_DOCUMENTS_DIR: /app/hr-documents
+      # Encryption key for payout account numbers. Empty: generated once into the app_secrets volume (back it up).
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
+      DATA_ENCRYPTION_KEY_FILE: /app/secrets/data-encryption.key
+      # none | paystack (real Paystack Transfers with PAYSTACK_SECRET_KEY)
+      PAYROLL_DISBURSEMENT_PROVIDER: ${PAYROLL_DISBURSEMENT_PROVIDER:-none}
     ports:
       - "8080:8080"
     volumes:
       # Confidential HR files: private volume, never served directly.
       - hr_documents:/app/hr-documents
+      # Generated data encryption key (when DATA_ENCRYPTION_KEY is not set).
+      - app_secrets:/app/secrets
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_BACKEND_WS_URL: ${NEXT_PUBLIC_BACKEND_WS_URL:-ws://localhost:8080/ws}
+    container_name: restaurant_web
+    environment:
+      RESTAURANT_MANAGER_BACKEND_URL: http://backend:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_started
     restart: unless-stopped
 
   zipkin:
@@ -149,6 +175,7 @@ services:
 
 volumes:
   hr_documents:
+  app_secrets:
   postgres_data:
   redis_data:
   pgadmin_data:

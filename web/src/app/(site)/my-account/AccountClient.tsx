@@ -442,12 +442,15 @@ function BookingsTab() {
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-cream text-brand"><Icon name="calendar" size={20} /></span>
           <div className="min-w-0 flex-1">
             <p className="font-semibold">{new Date(r.reservedAt).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })}</p>
-            <p className="text-sm text-ink-soft">Party of {r.partySize}{r.tableNumber ? ` · Table ${r.tableNumber}` : ""}</p>
+            <p className="text-sm text-ink-soft">Party of {r.partySize}{r.tableNumber ? ` · Table ${r.tableNumber}` : ""}{r.reference ? ` · Ref ${r.reference}` : ""}</p>
+            {r.manageCode && (r.status === "PENDING" || r.status === "CONFIRMED") ? (
+              <p className="mt-1 text-xs text-ink-muted">Reservation code <span className="select-all font-mono font-semibold text-ink">{r.manageCode}</span></p>
+            ) : null}
           </div>
-          <span className="badge badge-neutral">{r.status.charAt(0) + r.status.slice(1).toLowerCase()}</span>
+          <span className="badge badge-neutral">{(r.status.charAt(0) + r.status.slice(1).toLowerCase()).replace("_", " ")}</span>
         </li>
       ))}
-      <li><Link href="/reserve" className="text-sm font-semibold text-brand hover:underline">Manage or cancel a booking →</Link></li>
+      <li><Link href="/reserve/manage" className="text-sm font-semibold text-brand hover:underline">Manage or cancel a booking →</Link></li>
     </ul>
   );
 }

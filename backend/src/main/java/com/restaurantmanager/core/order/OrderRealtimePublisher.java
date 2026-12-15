@@ -9,4 +9,7 @@ public interface OrderRealtimePublisher {
     void publishOrderStatusChanged(UUID orderId, OrderStatus previous, OrderStatus current, String tableToken);
 
     void publishGroupCartUpdated(String sessionCode, UUID participantId, BigDecimal groupTotal);
+
+    /** The items or totals of an order changed (an edit); screens showing it should reload it. */
+    void publishOrderUpdated(UUID orderId, OrderStatus status, int editVersion, String tableToken);
 }

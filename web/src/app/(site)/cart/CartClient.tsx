@@ -8,6 +8,7 @@ import { useT } from "@/components/I18nProvider";
 import { useStaffSession } from "@/components/SessionProvider";
 import { Spinner } from "@/components/Spinner";
 import { FoodImage } from "@/components/site/FoodImage";
+import { GuestVerify } from "@/components/site/GuestVerify";
 import {
   addMyAddress,
   createOrder,
@@ -22,7 +23,7 @@ import {
   type OrderQuoteRecord,
 } from "@/lib/apiClient";
 import { formatMoney } from "@/lib/brand";
-import { cart, cartSubtotal, useCart } from "@/lib/cart";
+import { cart, cartSubtotal, checkout, useCart, useCheckoutDraft } from "@/lib/cart";
 
 type Fulfilment = "PICKUP" | "DELIVERY";
 
@@ -33,18 +34,24 @@ export function CartClient() {
   const { session, authenticatedFetch } = useStaffSession();
   const isCustomer = session?.user.role === "CUSTOMER";
 
-  const [type, setType] = useState<Fulfilment>("PICKUP");
+  // Checkout choices are kept with the cart (and on the server for signed-in customers), so they survive navigation.
+  const draft = useCheckoutDraft();
+  const { type, zoneId, address, notes, tip, method } = draft;
+  const appliedPromo = draft.promoCode;
+  const setType = (value: Fulfilment) => checkout.patch({ type: value });
+  const setZoneId = (value: string) => checkout.patch({ zoneId: value });
+  const setAddressId = (value: string) => checkout.patch({ addressId: value });
+  const setAddress = (value: string) => checkout.patch({ address: value });
+  const setNotes = (value: string) => checkout.patch({ notes: value });
+  const setAppliedPromo = (value: string) => checkout.patch({ promoCode: value });
+  const setTip = (value: number) => checkout.patch({ tip: value });
+  const setMethod = (value: "MOBILE_MONEY" | "CARD") => checkout.patch({ method: value });
   const [zones, setZones] = useState<DeliveryZoneRecord[]>([]);
-  const [zoneId, setZoneId] = useState("");
   const [addresses, setAddresses] = useState<CustomerAddressRecord[]>([]);
-  const [addressId, setAddressId] = useState<string>("new");
-  const [address, setAddress] = useState("");
+  // A saved address choice only counts while it is one of the signed-in customer's addresses.
+  const addressId = addresses.some((a) => a.id === draft.addressId) ? draft.addressId : "new";
   const [saveAddress, setSaveAddress] = useState(true);
-  const [notes, setNotes] = useState("");
   const [promo, setPromo] = useState("");
-  const [appliedPromo, setAppliedPromo] = useState("");
-  const [tip, setTip] = useState(0);
-  const [method, setMethod] = useState<"MOBILE_MONEY" | "CARD">("MOBILE_MONEY");
   const [momoPhone, setMomoPhone] = useState("");
   const [quote, setQuote] = useState<OrderQuoteRecord | null>(null);
   const [quoteError, setQuoteError] = useState("");
@@ -61,8 +68,10 @@ export function CartClient() {
     authenticatedFetch((s) => getMyAddresses(s))
       .then((list) => {
         setAddresses(list);
+        // Keep a saved choice if it is still one of this customer's addresses; otherwise use their default.
+        const current = list.find((a) => a.id === checkout.read().addressId);
         const preferred = list.find((a) => a.isDefault) ?? list[0];
-        if (preferred) setAddressId(preferred.id);
+        if (!current && preferred) checkout.patch({ addressId: preferred.id });
       })
       .catch(() => {});
   }, [authenticatedFetch, isCustomer]);
@@ -128,6 +137,7 @@ export function CartClient() {
       }
       const order = await authenticatedFetch((s) => createOrder(s, payload));
       cart.clear();
+      checkout.patch({ notes: "", promoCode: "", tip: 0 });
       try {
         const payment = await authenticatedFetch((s) =>
           initiatePayment(s, { orderId: order.id, method, momoPhone: method === "MOBILE_MONEY" ? momoPhone.trim() : undefined, idempotencyKey: `web-${order.id}-${Date.now()}` }),
@@ -279,7 +289,11 @@ export function CartClient() {
             {quote && Number(quote.discountTotal) - Number(quote.offerDiscount ?? 0) > 0 ? (
               <Row label="Other discounts" value={-(Number(quote.discountTotal) - Number(quote.offerDiscount ?? 0))} />
             ) : null}
-            {type === "DELIVERY" ? <Row label="Delivery" value={quote ? quote.deliveryFee : zone?.fee ?? 0} /> : null}
+            {type === "DELIVERY" ? (
+              quote && Number(quote.deliveryFeeWaived ?? 0) > 0
+                ? <Row label={`Delivery (free with ${quote.promoCode ?? "promo"}, was ${formatMoney(quote.deliveryFeeWaived ?? 0)})`} value={quote.deliveryFee} />
+                : <Row label="Delivery" value={quote ? quote.deliveryFee : zone?.fee ?? 0} />
+            ) : null}
             {quote && Number(quote.serviceCharge ?? 0) > 0 ? <Row label="Service charge" value={quote.serviceCharge ?? 0} /> : null}
             {quote?.taxLines?.map((tax) => <Row key={tax.code} label={`${tax.name}${quote.taxInclusive ? " (incl.)" : ""}`} value={tax.amount} />)}
             {tip > 0 ? <Row label={t("checkout.tip")} value={tip} /> : null}
@@ -320,6 +334,11 @@ export function CartClient() {
             </ul>
           ) : null}
           {quoteError ? <p className="mt-2 text-sm text-danger-on" role="alert">{quoteError}</p> : null}
+          {quote && Math.abs(Number(quote.subtotal) - subtotal) >= 0.01 ? (
+            <p className="mt-2 text-sm text-ink-soft" role="status">
+              Some prices have changed since these items were added. The total shown is today&apos;s price.
+            </p>
+          ) : null}
           {!quote && !quoteError ? <p className="mt-2 text-xs text-ink-muted">Final total is confirmed by the restaurant when you place the order.</p> : null}
         </section>
 
@@ -343,12 +362,17 @@ export function CartClient() {
               {placing ? <><Spinner /> {t("checkout.placing")}</> : t("checkout.placeOrder", { amount: formatMoney(total) })}
             </button>
           </section>
-        ) : (
+        ) : session ? (
           <section className="rounded-card border border-line bg-cream/60 p-5 text-center">
-            <p className="font-display font-bold">{session ? "Staff accounts can't order here" : t("checkout.signInToOrder")}</p>
+            <p className="font-display font-bold">Staff accounts can&apos;t order here</p>
             <p className="mt-1 text-sm text-ink-soft">{t("checkout.signInHint")}</p>
-            {!session ? <Link href="/my-account?next=/cart" className="btn btn-primary btn-block mt-4">{t("common.signIn")} / {t("common.createAccount")}</Link> : null}
           </section>
+        ) : (
+          <GuestVerify
+            title="Your details"
+            hint="Order as a guest: confirm your phone and pay. Track it here or in our app with the same number."
+            next="/cart"
+          />
         )}
       </aside>
     </div>

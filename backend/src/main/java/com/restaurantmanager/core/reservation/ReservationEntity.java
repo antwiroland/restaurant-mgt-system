@@ -50,6 +50,28 @@ public class ReservationEntity {
     @Column(length = 1000)
     private String notes;
 
+    /** Short, non-secret label customers quote to staff, e.g. "R-7KQ4M2". */
+    @Column(nullable = false, unique = true, length = 12)
+    private String reference;
+
+    /** Keyed HMAC of the management code; the code itself is never stored in clear. */
+    @Column(name = "manage_code_hash", length = 64)
+    private String manageCodeHash;
+
+    /** AES-GCM sealed copy of the code so the signed-in owner can see it again. */
+    @Column(name = "manage_code_sealed", length = 200)
+    private String manageCodeSealed;
+
+    @Column(name = "cancelled_at")
+    private Instant cancelledAt;
+
+    @Column(name = "cancel_reason", length = 500)
+    private String cancelReason;
+
+    /** CUSTOMER_CODE, CUSTOMER_ACCOUNT or STAFF. */
+    @Column(name = "cancelled_via", length = 20)
+    private String cancelledVia;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -63,6 +85,19 @@ public class ReservationEntity {
     /** When the party arrived and ordered at the held table. A seated reservation never holds the table again. */
     @Column(name = "seated_at")
     private Instant seatedAt;
+
+    /** Deposit this booking needs (0 = none). */
+    @Column(name = "deposit_required", nullable = false, precision = 12, scale = 2)
+    private java.math.BigDecimal depositRequired = java.math.BigDecimal.ZERO;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "deposit_status", nullable = false, length = 20)
+    private com.restaurantmanager.core.reservation.deposit.DepositStatus depositStatus =
+            com.restaurantmanager.core.reservation.deposit.DepositStatus.NONE;
+
+    /** An unpaid PENDING_PAYMENT booking is released after this. */
+    @Column(name = "payment_due_by")
+    private Instant paymentDueBy;
 
     @PrePersist
     public void prePersist() {
@@ -173,6 +208,54 @@ public class ReservationEntity {
         this.updatedAt = updatedAt;
     }
 
+    public String getReference() {
+        return reference;
+    }
+
+    public void setReference(String reference) {
+        this.reference = reference;
+    }
+
+    public String getManageCodeHash() {
+        return manageCodeHash;
+    }
+
+    public void setManageCodeHash(String manageCodeHash) {
+        this.manageCodeHash = manageCodeHash;
+    }
+
+    public String getManageCodeSealed() {
+        return manageCodeSealed;
+    }
+
+    public void setManageCodeSealed(String manageCodeSealed) {
+        this.manageCodeSealed = manageCodeSealed;
+    }
+
+    public Instant getCancelledAt() {
+        return cancelledAt;
+    }
+
+    public void setCancelledAt(Instant cancelledAt) {
+        this.cancelledAt = cancelledAt;
+    }
+
+    public String getCancelReason() {
+        return cancelReason;
+    }
+
+    public void setCancelReason(String cancelReason) {
+        this.cancelReason = cancelReason;
+    }
+
+    public String getCancelledVia() {
+        return cancelledVia;
+    }
+
+    public void setCancelledVia(String cancelledVia) {
+        this.cancelledVia = cancelledVia;
+    }
+
     public Instant getTableHeldAt() {
         return tableHeldAt;
     }
@@ -188,4 +271,11 @@ public class ReservationEntity {
     public void setSeatedAt(Instant seatedAt) {
         this.seatedAt = seatedAt;
     }
+
+    public java.math.BigDecimal getDepositRequired() { return depositRequired; }
+    public void setDepositRequired(java.math.BigDecimal depositRequired) { this.depositRequired = depositRequired; }
+    public com.restaurantmanager.core.reservation.deposit.DepositStatus getDepositStatus() { return depositStatus; }
+    public void setDepositStatus(com.restaurantmanager.core.reservation.deposit.DepositStatus depositStatus) { this.depositStatus = depositStatus; }
+    public Instant getPaymentDueBy() { return paymentDueBy; }
+    public void setPaymentDueBy(Instant paymentDueBy) { this.paymentDueBy = paymentDueBy; }
 }

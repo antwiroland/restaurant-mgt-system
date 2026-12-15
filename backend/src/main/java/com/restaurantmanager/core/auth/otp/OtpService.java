@@ -32,13 +32,16 @@ public class OtpService {
     private final UserRepository userRepository;
     private final SmsGateway smsGateway;
     private final OtpProps props;
+    private final com.restaurantmanager.core.profile.RestaurantProfileService profile;
     private final String pepper;
 
     public OtpService(OtpChallengeRepository repository,
                       UserRepository userRepository,
                       SmsGateway smsGateway,
                       OtpProps props,
-                      SecurityProps securityProps) {
+                      SecurityProps securityProps,
+                      com.restaurantmanager.core.profile.RestaurantProfileService profile) {
+        this.profile = profile;
         this.repository = repository;
         this.userRepository = userRepository;
         this.smsGateway = smsGateway;
@@ -65,7 +68,7 @@ public class OtpService {
             throw new ApiException(429, "Too many codes requested. Try again later");
         }
 
-        boolean userExists = userRepository.existsByPhone(phone);
+        boolean userExists = userRepository.existsByPhoneAnyFormat(phone);
         if (purpose == OtpPurpose.REGISTER && userExists) {
             throw new ApiException(409, "Phone already registered. Log in instead");
         }
@@ -81,10 +84,11 @@ public class OtpService {
         repository.save(challenge);
 
         // For LOGIN we never reveal whether the phone is registered; only real customers get an SMS.
-        if (purpose == OtpPurpose.REGISTER || userExists) {
+        // REGISTER and CHECKOUT always text the number being proven; LOGIN only texts existing customers.
+        if (purpose != OtpPurpose.LOGIN || userExists) {
             try {
                 smsGateway.send(phone, "%s: your verification code is %s. It expires in %d minutes. Do not share it."
-                        .formatted(props.getAppName(), code, Math.max(1, props.getTtlSeconds() / 60)));
+                        .formatted(profile.displayName(), code, Math.max(1, props.getTtlSeconds() / 60)));
             } catch (RuntimeException ex) {
                 log.warn("OTP SMS delivery failed: {}", ex.getMessage());
                 throw new ApiException(502, "Could not send verification SMS. Try again shortly");
@@ -128,11 +132,7 @@ public class OtpService {
         if (phone == null || phone.isBlank()) {
             throw new ApiException(400, "Phone number is required");
         }
-        String trimmed = phone.trim().replaceAll("[\\s-]", "");
-        if (!trimmed.matches("\\+?[0-9]{9,15}")) {
-            throw new ApiException(400, "Invalid phone number");
-        }
-        return trimmed;
+        return com.restaurantmanager.core.common.PhoneNormalizer.toE164(phone);
     }
 
     private String generateCode() {

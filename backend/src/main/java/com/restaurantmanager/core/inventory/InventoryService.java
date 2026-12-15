@@ -15,7 +15,6 @@ import com.restaurantmanager.core.order.OrderRepository;
 import com.restaurantmanager.core.order.OrderStatus;
 import com.restaurantmanager.core.store.catalog.StoreItemEntity;
 import com.restaurantmanager.core.store.catalog.StoreItemRepository;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.CacheManager;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -64,7 +63,7 @@ public class InventoryService {
     private final SimpMessagingTemplate messagingTemplate;
     private final ApplicationEventPublisher eventPublisher;
     private final StoreItemRepository storeItemRepository;
-    private final boolean blockWhenInsufficient;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
     public InventoryService(IngredientRepository ingredientRepository,
                             IngredientStockRepository stockRepository,
@@ -81,7 +80,7 @@ public class InventoryService {
                             SimpMessagingTemplate messagingTemplate,
                             ApplicationEventPublisher eventPublisher,
                             StoreItemRepository storeItemRepository,
-                            @Value("${inventory.block-when-insufficient:true}") boolean blockWhenInsufficient) {
+                            com.restaurantmanager.core.settings.SettingsService settings) {
         this.ingredientRepository = ingredientRepository;
         this.stockRepository = stockRepository;
         this.recipeRepository = recipeRepository;
@@ -97,7 +96,7 @@ public class InventoryService {
         this.messagingTemplate = messagingTemplate;
         this.eventPublisher = eventPublisher;
         this.storeItemRepository = storeItemRepository;
-        this.blockWhenInsufficient = blockWhenInsufficient;
+        this.settings = settings;
     }
 
     /** Which stock a request is about: one location (branchId may be null), or every location. */
@@ -117,11 +116,9 @@ public class InventoryService {
 
     // ------------------------------------------------------------ order hooks
 
-    @Transactional
-    public void deductForOrder(OrderEntity order, List<OrderItemEntity> items) {
-        UUID location = order.getBranch() == null ? null : order.getBranch().getId();
+    /** Ingredients these lines use (recipes and chosen options), with the dish each is first needed for. */
+    private Map<UUID, BigDecimal> requiredFor(List<OrderItemEntity> items, Map<UUID, String> neededFor) {
         Map<UUID, BigDecimal> required = new LinkedHashMap<>();
-        Map<UUID, String> neededFor = new HashMap<>();
 
         Map<UUID, Integer> quantityByMenuItem = new HashMap<>();
         Map<UUID, String> nameByMenuItem = new HashMap<>();
@@ -158,6 +155,68 @@ public class InventoryService {
                 }
             }
         }
+        return required;
+    }
+
+    /**
+     * After an order's items were edited: takes or returns only the difference between what the order has used so
+     * far (its stock movements) and what the edited items need. Insufficient stock blocks the edit like a new order.
+     */
+    @Transactional
+    public void adjustForEdit(OrderEntity order, List<OrderItemEntity> items) {
+        UUID location = order.getBranch() == null ? null : order.getBranch().getId();
+        Map<UUID, String> neededFor = new HashMap<>();
+        Map<UUID, BigDecimal> required = requiredFor(items, neededFor);
+        Map<UUID, BigDecimal> used = new HashMap<>();
+        Map<UUID, BigDecimal> costByIngredient = new HashMap<>();
+        for (StockMovementEntity movement : movementRepository.findByOrderId(order.getId())) {
+            if (!java.util.Objects.equals(movement.getBranchId(), location)) continue;
+            used.merge(movement.getIngredientId(), movement.getChangeQuantity().negate(), BigDecimal::add);
+            if (movement.getUnitCost() != null) costByIngredient.put(movement.getIngredientId(), movement.getUnitCost());
+        }
+        java.util.Set<UUID> ingredients = new java.util.HashSet<>(required.keySet());
+        ingredients.addAll(used.keySet());
+        if (ingredients.isEmpty()) {
+            return;
+        }
+        List<IngredientStockEntity> rows = stockRepository.findByIngredient_IdInAndBranchIdOrderByIngredient_IdAsc(ingredients, location);
+        if (rows.isEmpty()) {
+            return;
+        }
+        if (settings.inventory().blockWhenInsufficient()) {
+            for (IngredientStockEntity row : rows) {
+                UUID id = row.getIngredient().getId();
+                BigDecimal extra = required.getOrDefault(id, BigDecimal.ZERO).subtract(used.getOrDefault(id, BigDecimal.ZERO));
+                if (extra.signum() > 0 && row.getStockQuantity().compareTo(extra) < 0) {
+                    throw new ApiException(409, neededFor.get(id) + " is out of stock (not enough " + row.getIngredient().getName() + ")");
+                }
+            }
+        }
+        boolean moved = false;
+        for (IngredientStockEntity row : rows) {
+            IngredientEntity ingredient = row.getIngredient();
+            UUID id = ingredient.getId();
+            BigDecimal delta = required.getOrDefault(id, BigDecimal.ZERO).subtract(used.getOrDefault(id, BigDecimal.ZERO));
+            if (delta.signum() > 0) {
+                move(row, delta.negate(), StockMovementEntity.Reason.ORDER, order.getId(), null, null, ingredient.getCostPerUnit(), null);
+                moved = true;
+            } else if (delta.signum() < 0) {
+                move(row, delta.negate(), StockMovementEntity.Reason.ORDER_CANCELLED, order.getId(), null, null,
+                        costByIngredient.getOrDefault(id, ingredient.getCostPerUnit()), null);
+                moved = true;
+            }
+        }
+        if (moved) {
+            order.setStockDeducted(true);
+            afterStockChange(rows, location);
+        }
+    }
+
+    @Transactional
+    public void deductForOrder(OrderEntity order, List<OrderItemEntity> items) {
+        UUID location = order.getBranch() == null ? null : order.getBranch().getId();
+        Map<UUID, String> neededFor = new HashMap<>();
+        Map<UUID, BigDecimal> required = requiredFor(items, neededFor);
         if (required.isEmpty()) {
             return;
         }
@@ -167,7 +226,7 @@ public class InventoryService {
         if (rows.isEmpty()) {
             return;
         }
-        if (blockWhenInsufficient) {
+        if (settings.inventory().blockWhenInsufficient()) {
             for (IngredientStockEntity row : rows) {
                 if (row.getStockQuantity().compareTo(required.get(row.getIngredient().getId())) < 0) {
                     throw new ApiException(409, neededFor.get(row.getIngredient().getId()) + " is out of stock (not enough "
@@ -419,6 +478,25 @@ public class InventoryService {
                 .toList();
     }
 
+    /** Stock received into the kitchen in a period: restocks and supplies signed for on store waybills. */
+    @Transactional(readOnly = true)
+    public List<ReceiptView> receipts(Instant from, Instant to, Scope scope) {
+        Map<UUID, String> branchNames = branchNames();
+        List<StockMovementEntity> rows = movementRepository.findByReasonInAndCreatedAtBetweenOrderByCreatedAtDesc(
+                        java.util.EnumSet.of(StockMovementEntity.Reason.RESTOCK, StockMovementEntity.Reason.FROM_STORE), from, to)
+                .stream().filter(m -> scope.includes(m.getBranchId())).limit(500).toList();
+        Map<UUID, IngredientEntity> ingredients = ingredientRepository.findAllById(
+                        rows.stream().map(StockMovementEntity::getIngredientId).collect(java.util.stream.Collectors.toSet()))
+                .stream().collect(java.util.stream.Collectors.toMap(IngredientEntity::getId, i -> i));
+        return rows.stream().map(m -> {
+            IngredientEntity ingredient = ingredients.get(m.getIngredientId());
+            return new ReceiptView(MovementView.from(m, branchNames.get(m.getBranchId())), m.getIngredientId(),
+                    ingredient == null ? "Removed ingredient" : ingredient.getName(), ingredient == null ? null : ingredient.getUnit());
+        }).toList();
+    }
+
+    public record ReceiptView(MovementView movement, UUID ingredientId, String ingredientName, String unit) {}
+
     @Transactional(readOnly = true)
     public List<MovementView> movements(UUID ingredientId, Scope scope) {
         Map<UUID, String> branchNames = branchNames();
@@ -533,7 +611,9 @@ public class InventoryService {
                 stockRepository.save(row);
                 LowStockEvent event = new LowStockEvent(ingredient.getId(), ingredient.getName(), ingredient.getUnit(),
                         row.getStockQuantity(), ingredient.getLowStockThreshold(), location, where);
-                messagingTemplate.convertAndSend("/topic/inventory.alerts", event);
+                if (settings.notifications().push(com.restaurantmanager.core.settings.NotificationCategory.INVENTORY)) {
+                    messagingTemplate.convertAndSend("/topic/inventory.alerts", event);
+                }
                 eventPublisher.publishEvent(event);
             } else if (!low && row.isLowStockAlerted()) {
                 row.setLowStockAlerted(false);

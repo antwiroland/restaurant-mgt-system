@@ -36,9 +36,13 @@ public class PrintService {
     private final RestaurantProfileService profileService;
     private final ZoneId zone;
 
+    private final com.restaurantmanager.core.order.edit.OrderEditService orderEdits;
+
     public PrintService(PrinterRepository repository, PrinterTransport transport, OrderService orderService,
                         PaymentService paymentService, RestaurantProfileService profileService,
+                        com.restaurantmanager.core.order.edit.OrderEditService orderEdits,
                         @Value("${app.timezone:Africa/Accra}") String timezone) {
+        this.orderEdits = orderEdits;
         this.repository = repository;
         this.transport = transport;
         this.orderService = orderService;
@@ -95,7 +99,9 @@ public class PrintService {
     public PrintResult printKitchenTicket(UUID orderId, UUID printerId, UserPrincipal principal) {
         OrderResponse order = orderService.getOrder(orderId, principal);
         PrinterEntity printer = choose(PrinterEntity.Kind.KITCHEN, printerId, order.branchId());
-        return send(printer, EscPosRenderer.kitchenTicket(order, printer.getPaperWidthMm(), zone));
+        String change = order.editVersion() == 0 ? null
+                : orderEdits.latestChange(orderId).map(com.restaurantmanager.core.order.edit.OrderEditService.LatestChange::summary).orElse(null);
+        return send(printer, EscPosRenderer.kitchenTicket(order, change, printer.getPaperWidthMm(), zone));
     }
 
     private ReceiptResponse findReceipt(UUID orderId, UserPrincipal principal) {

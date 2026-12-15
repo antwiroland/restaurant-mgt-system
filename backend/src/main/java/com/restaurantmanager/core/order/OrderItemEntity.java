@@ -124,4 +124,8 @@ public class OrderItemEntity {
     public void setNotes(String notes) {
         this.notes = notes;
     }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
 }

@@ -57,7 +57,10 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.FORWARD).permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/auth/register", "/auth/login", "/auth/refresh", "/actuator/health").permitAll()
-                        .requestMatchers("/auth/otp/request", "/auth/otp/verify", "/auth/otp/login").permitAll()
+                        // First-administrator setup: open only while no active admin exists, and needs the setup token
+                        .requestMatchers(HttpMethod.GET, "/setup/status").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/setup/admin").permitAll()
+                        .requestMatchers("/auth/otp/request", "/auth/otp/verify", "/auth/otp/login", "/auth/otp/checkout").permitAll()
                         .requestMatchers("/auth/password/forgot", "/auth/password/reset", "/auth/email/verify").permitAll()
                         .requestMatchers("/actuator/prometheus", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
@@ -77,6 +80,9 @@ public class SecurityConfig {
                         .requestMatchers("/dining/public/**").permitAll()
                         .requestMatchers("/reservations").permitAll()
                         .requestMatchers("/reservations/guest/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/reservations/lookup", "/reservations/lookup/cancel",
+                                "/reservations/lookup/deposit/pay", "/reservations/lookup/deposit/verify").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/reservations/deposit-policy").permitAll()
                         .requestMatchers("/reservations/*/guest-cancel").permitAll()
                         .requestMatchers("/payments/webhook").permitAll()
                         // Local attendance gateways sign each request with their own revocable key (checked in GatewayService)

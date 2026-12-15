@@ -1,6 +1,5 @@
 package com.restaurantmanager.core.order;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -8,16 +7,15 @@ import org.springframework.stereotype.Component;
 @Component
 public class UnpaidPickupExpiryJob {
     private final OrderService orderService;
-    private final int expireAfterMinutes;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
-    public UnpaidPickupExpiryJob(OrderService orderService,
-                                 @Value("${orders.unpaid-pickup.expire-after-minutes:30}") int expireAfterMinutes) {
+    public UnpaidPickupExpiryJob(OrderService orderService, com.restaurantmanager.core.settings.SettingsService settings) {
         this.orderService = orderService;
-        this.expireAfterMinutes = expireAfterMinutes;
+        this.settings = settings;
     }
 
     @Scheduled(fixedDelayString = "${orders.unpaid-pickup.check-every-ms:60000}")
     public void run() {
-        orderService.expireUnpaidPickups(expireAfterMinutes);
+        orderService.expireUnpaidPickups(settings.orders(null).unpaidPickupExpiryMinutes()); // Settings > Orders
     }
 }

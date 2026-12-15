@@ -2,6 +2,8 @@
 
 import { LoansPanel } from "@/features/hr/payroll/LoansPanel";
 import { PayoutPanel } from "@/features/hr/payroll/PayoutPanel";
+import { PerformanceHistoryPanel } from "@/features/hr/performance/PerformanceHistoryPanel";
+import { TrainingRecordPanel } from "@/features/hr/training/TrainingRecordPanel";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -45,7 +47,7 @@ import {
   type Position,
 } from "@/lib/hrApi";
 
-type Tab = "overview" | "branches" | "contracts" | "documents" | "leave" | "payout" | "history";
+type Tab = "overview" | "branches" | "contracts" | "documents" | "leave" | "payout" | "performance" | "training" | "history";
 
 export default function EmployeeProfilePage() {
   return (
@@ -162,6 +164,8 @@ function EmployeeProfile() {
     { key: "documents", label: "Documents", show: employee.manageable && can("hr.document.view") },
     { key: "leave", label: "Leave", show: can("hr.leave.approve", "hr.leave.manage") },
     { key: "payout", label: "Payout", show: can("hr.payroll.view", "hr.payroll.process", "hr.payroll.pay", "hr.payroll.approve", "hr.payroll.finalize") },
+    { key: "performance", label: "Performance", show: can("hr.performance.manage") },
+    { key: "training", label: "Training", show: can("hr.training.manage") },
     { key: "history", label: "History", show: employee.manageable },
   ];
 
@@ -235,6 +239,8 @@ function EmployeeProfile() {
           </div>
         ) : null}
         {tab === "leave" ? <EmployeeLeavePanel employeeId={id} employeeName={s.fullName} manageable={employee.manageable} /> : null}
+        {tab === "performance" ? <PerformanceHistoryPanel employeeId={id} /> : null}
+        {tab === "training" ? <TrainingRecordPanel employeeId={id} /> : null}
         {tab === "history" ? <History entries={audit} /> : null}
         {tab === "branches" ? <BranchesPanel employee={employee} onEmployeeChanged={(updated) => { setEmployee(updated); setNotice("Transfer recorded."); }} /> : null}
       </div>
@@ -421,6 +427,7 @@ function StatusModal({ employee, canArchive, onClose, onDone }: {
 
 const LOGIN_ROLES: { value: string; label: string; adminOnly: boolean }[] = [
   { value: "CASHIER", label: "Cashier / floor staff", adminOnly: false },
+  { value: "CHEF", label: "Chef / kitchen staff", adminOnly: false },
   { value: "RIDER", label: "Delivery rider", adminOnly: false },
   { value: "MANAGER", label: "Branch manager", adminOnly: true },
   { value: "HR", label: "HR officer", adminOnly: true },

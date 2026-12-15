@@ -29,6 +29,24 @@ public class OrderEntity {
     @Column(name = "created_by_user_id")
     private UUID createdByUserId;
 
+    /** Snapshot of who the order is for (E.164 phone); kept even when there is no customer account. */
+    @Column(name = "customer_name", length = 120)
+    private String customerName;
+
+    @Column(name = "customer_phone", length = 20)
+    private String customerPhone;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 10)
+    private OrderChannel channel;
+
+    /** Keyed HMAC of the tracking code (pickup/delivery); the code itself is never stored in clear. */
+    @Column(name = "tracking_code_hash", length = 64)
+    private String trackingCodeHash;
+
+    @Column(name = "tracking_code_sealed", length = 200)
+    private String trackingCodeSealed;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private OrderType type;
@@ -120,6 +138,10 @@ public class OrderEntity {
     @Column(name = "delivery_fee", nullable = false, precision = 12, scale = 2)
     private BigDecimal deliveryFee = BigDecimal.ZERO;
 
+    /** Delivery fee removed by a free-delivery promo code; {@link #deliveryFee} is what the customer pays. */
+    @Column(name = "delivery_fee_waived", nullable = false, precision = 12, scale = 2)
+    private BigDecimal deliveryFeeWaived = BigDecimal.ZERO;
+
     @Column(name = "voided_at")
     private Instant voidedAt;
 
@@ -161,6 +183,10 @@ public class OrderEntity {
 
     @Column(name = "stock_deducted", nullable = false)
     private boolean stockDeducted;
+
+    /** Bumped by each item edit (see OrderEditService); an edit must name the version it was made against. */
+    @Column(name = "edit_version", nullable = false)
+    private int editVersion;
 
     /** Course dining: the meal (one party's sitting) this order is part of. */
     @Column(name = "dining_order_id")
@@ -233,6 +259,30 @@ public class OrderEntity {
 
     public void setCustomerUserId(UUID customerUserId) {
         this.customerUserId = customerUserId;
+    }
+
+    public String getCustomerName() {
+        return customerName;
+    }
+
+    public void setCustomerName(String customerName) {
+        this.customerName = customerName;
+    }
+
+    public String getCustomerPhone() {
+        return customerPhone;
+    }
+
+    public void setCustomerPhone(String customerPhone) {
+        this.customerPhone = customerPhone;
+    }
+
+    public OrderChannel getChannel() {
+        return channel;
+    }
+
+    public void setChannel(OrderChannel channel) {
+        this.channel = channel;
     }
 
     public UUID getCreatedByUserId() {
@@ -587,6 +637,22 @@ public class OrderEntity {
         this.stockDeducted = stockDeducted;
     }
 
+    public String getTrackingCodeHash() {
+        return trackingCodeHash;
+    }
+
+    public void setTrackingCodeHash(String trackingCodeHash) {
+        this.trackingCodeHash = trackingCodeHash;
+    }
+
+    public String getTrackingCodeSealed() {
+        return trackingCodeSealed;
+    }
+
+    public void setTrackingCodeSealed(String trackingCodeSealed) {
+        this.trackingCodeSealed = trackingCodeSealed;
+    }
+
     public UUID getDiningOrderId() { return diningOrderId; }
     public void setDiningOrderId(UUID diningOrderId) { this.diningOrderId = diningOrderId; }
     public UUID getDiningOrderCourseId() { return diningOrderCourseId; }
@@ -597,4 +663,10 @@ public class OrderEntity {
     public void setReleasedAt(Instant releasedAt) { this.releasedAt = releasedAt; }
     public UUID getReleasedBy() { return releasedBy; }
     public void setReleasedBy(UUID releasedBy) { this.releasedBy = releasedBy; }
+
+    public BigDecimal getDeliveryFeeWaived() { return deliveryFeeWaived; }
+    public void setDeliveryFeeWaived(BigDecimal deliveryFeeWaived) { this.deliveryFeeWaived = deliveryFeeWaived; }
+
+    public int getEditVersion() { return editVersion; }
+    public void setEditVersion(int editVersion) { this.editVersion = editVersion; }
 }

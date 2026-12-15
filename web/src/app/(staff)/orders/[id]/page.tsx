@@ -7,7 +7,10 @@ import { Skeleton } from "@/components/Skeleton";
 import { useStaffSession } from "@/components/SessionProvider";
 import { BillBreakdown } from "@/components/BillBreakdown";
 import { SplitBillPanel } from "@/components/SplitBillPanel";
-import { cancelOrder, getOrderById, sendOrderToPrinter, getOrderFeedback, type FeedbackRecord, type OrderRecord } from "@/lib/apiClient";
+import { cancelOrder, getOrderById, getOrderModifications, sendOrderToPrinter, getOrderFeedback, type FeedbackRecord, type OrderModificationRecord, type OrderRecord } from "@/lib/apiClient";
+import { EditOrderModal } from "@/features/orders/EditOrderModal";
+import { editBlockedReason } from "@/features/orders/editOrder";
+import { formatMoney } from "@/lib/brand";
 
 export default function OrderDetailPage() {
   const params = useParams<{ id: string }>();
@@ -21,6 +24,10 @@ export default function OrderDetailPage() {
   const [cancelFieldError, setCancelFieldError] = useState("");
   const [busyCancel, setBusyCancel] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [editing, setEditing] = useState(false);
+  /** After an edit of an order the kitchen already has: offer the updated kitchen ticket. */
+  const [kitchenChanged, setKitchenChanged] = useState(false);
+  const [changes, setChanges] = useState<OrderModificationRecord[]>([]);
 
   const subtotal = useMemo(() => {
     if (!order) return 0;
@@ -35,6 +42,8 @@ export default function OrderDetailPage() {
       setOrder(next);
       const rating = await authenticatedFetch((activeSession) => getOrderFeedback(activeSession, next.id)).catch(() => undefined);
       setFeedback(rating ?? null);
+      const history = await authenticatedFetch((activeSession) => getOrderModifications(activeSession, next.id)).catch(() => []);
+      setChanges(history);
     } finally {
       setRefreshing(false);
     }
@@ -99,6 +108,9 @@ export default function OrderDetailPage() {
                 <a className="btn btn-secondary" href={`/print/receipt/${order.id}`} target="_blank" rel="noreferrer">Print receipt</a>
                 <a className="btn btn-secondary" href={`/print/kitchen/${order.id}`} target="_blank" rel="noreferrer">Print kitchen ticket</a>
                 <button type="button" className="btn btn-secondary" onClick={() => void sendToPrinter("receipt")}>Send receipt to printer</button>
+                {editBlockedReason(order, session.user.role) === null ? (
+                  <button type="button" className="btn btn-primary" onClick={() => setEditing(true)}>Edit order</button>
+                ) : null}
               </>
             ) : null}
             <button
@@ -115,6 +127,15 @@ export default function OrderDetailPage() {
 
         {error ? <p className="mt-3 alert alert-danger">{error}</p> : null}
         {message ? <p className="mt-3 alert alert-success">{message}</p> : null}
+        {kitchenChanged && order ? (
+          <div className="mt-3 alert alert-info flex flex-wrap items-center justify-between gap-2" role="status">
+            <span>The kitchen screen shows the change. If the kitchen works from printed tickets, send the updated one.</span>
+            <span className="flex gap-2">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { void sendToPrinter("kitchen"); setKitchenChanged(false); }}>Send to kitchen printer</button>
+              <a className="btn btn-secondary btn-sm" href={`/print/kitchen/${order.id}`} target="_blank" rel="noreferrer" onClick={() => setKitchenChanged(false)}>Print here</a>
+            </span>
+          </div>
+        ) : null}
       </section>
 
       {order ? (
@@ -170,6 +191,58 @@ export default function OrderDetailPage() {
           </section>
 
           <SplitBillPanel order={order} onPaid={() => void loadOrder()} />
+
+          {changes.length > 0 ? (
+            <section className="panel">
+              <h2 className="text-lg font-semibold">Changes</h2>
+              <ul className="mt-3 grid gap-2 text-sm">
+                {changes.map((change) => (
+                  <li key={change.id} className="rounded-xl border border-line bg-surface p-3">
+                    <p className="font-medium">
+                      {new Date(change.at).toLocaleString()} · {change.actorName ?? "Staff"}
+                      {change.approvedBy ? " · manager approved" : ""}
+                    </p>
+                    <p className="text-ink-soft">
+                      {formatMoney(change.totalBefore)} → {formatMoney(change.totalAfter)}
+                      {Number(change.refunded) > 0 ? ` · refunded ${formatMoney(change.refunded)}` : ""}
+                    </p>
+                    {change.summary ? <p className="font-medium text-ink">{change.summary}</p> : null}
+                    {change.reason ? <p className="text-ink-soft">“{change.reason}”</p> : null}
+                    <p className="mt-1 text-xs text-ink-soft">
+                      Before: {change.before.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
+                      <br />
+                      After: {change.after.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          <EditOrderModal
+            open={editing}
+            order={order}
+            onClose={() => setEditing(false)}
+            onStale={() => {
+              setEditing(false);
+              void loadOrder();
+            }}
+            onSaved={(result) => {
+              setEditing(false);
+              setOrder(result.order);
+              setKitchenChanged(result.order.status === "CONFIRMED" || result.order.status === "PREPARING");
+              const refund = Number(result.refund);
+              const due = Number(result.balanceDue);
+              setMessage(
+                refund > 0
+                  ? `Order updated. ${formatMoney(refund)} refunded.`
+                  : due > 0
+                    ? `Order updated. ${formatMoney(due)} still to pay.`
+                    : "Order updated.",
+              );
+              void loadOrder();
+            }}
+          />
 
           {feedback ? (
             <section className="panel">

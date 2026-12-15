@@ -11,5 +11,11 @@ public enum Role {
      * HR officer: works only in the HR module (every HR permission by default) and is refused everything else, such as
      * POS, orders and payments. Without a branch they cover every branch; with one, that branch plus any extra HR scope.
      */
-    HR
+    HR,
+    /**
+     * Chef: works the kitchen (kitchen display, ticket status, kitchen stock and receiving kitchen supplies) plus the
+     * staff self-service every employee has (own schedule, leave, payslips, store requests). No admin, HR, cashier or
+     * store-management access unless an administrator grants it.
+     */
+    CHEF
 }

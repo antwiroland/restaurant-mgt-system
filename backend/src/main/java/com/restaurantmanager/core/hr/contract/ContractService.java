@@ -55,12 +55,12 @@ public class ContractService {
     private final HrSequenceService sequenceService;
     private final HrAuditService audit;
     private final ZoneId zone;
-    private final String defaultCurrency;
+    private final com.restaurantmanager.core.profile.RestaurantProfileService profile;
 
     public ContractService(ContractRepository contractRepository, EmployeeRepository employeeRepository, EmployeeService employeeService,
                            HrDocumentService documentService, HrAccessService accessService, HrSequenceService sequenceService,
                            HrAuditService audit, @Value("${app.timezone:Africa/Accra}") String timeZone,
-                           @Value("${payments.default-currency:GHS}") String defaultCurrency) {
+                           com.restaurantmanager.core.profile.RestaurantProfileService profile) {
         this.contractRepository = contractRepository;
         this.employeeRepository = employeeRepository;
         this.employeeService = employeeService;
@@ -69,7 +69,7 @@ public class ContractService {
         this.sequenceService = sequenceService;
         this.audit = audit;
         this.zone = ZoneId.of(timeZone);
-        this.defaultCurrency = defaultCurrency;
+        this.profile = profile;
     }
 
     @Transactional(readOnly = true)
@@ -269,7 +269,7 @@ public class ContractService {
             contract.setSalaryType(request.salaryType());
             contract.setSalaryAmount(request.salaryAmount() == null ? null : request.salaryAmount().setScale(2, RoundingMode.HALF_UP));
             contract.setCurrency(request.salaryAmount() == null ? null
-                    : (request.currency() == null || request.currency().isBlank() ? defaultCurrency : request.currency().toUpperCase(Locale.ROOT)));
+                    : (request.currency() == null || request.currency().isBlank() ? profile.currency() : request.currency().toUpperCase(Locale.ROOT)));
         }
         contract.setWeeklyHours(request.weeklyHours());
         contract.setTerms(request.terms() == null || request.terms().isBlank() ? null : request.terms().trim());

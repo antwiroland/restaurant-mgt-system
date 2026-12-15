@@ -8,6 +8,7 @@ import type { StaffRole } from "@/lib/apiClient";
 import { isActivePath, navForRole, navItemForPath, roleLabel } from "@/lib/navigation";
 import { useHrAccess } from "@/features/hr/HrAccessContext";
 import { useStoreAccess } from "@/features/store/StoreAccessContext";
+import { useKitchenAccess } from "@/features/kitchen/KitchenAccessContext";
 
 type NavSidebarProps = {
   role?: StaffRole;
@@ -36,7 +37,8 @@ export function NavSidebar({ role, userName, collapsed = false, onNavigate, onSi
   const pathname = usePathname();
   const { can } = useHrAccess();
   const { can: canStore } = useStoreAccess();
-  const groups = navForRole(role, can, canStore);
+  const { can: canKitchen } = useKitchenAccess();
+  const groups = navForRole(role, can, canStore, canKitchen);
   const current = navItemForPath(pathname);
 
   return (

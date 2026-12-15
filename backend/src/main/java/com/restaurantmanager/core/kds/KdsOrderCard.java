@@ -23,6 +23,10 @@ public record KdsOrderCard(
         UUID diningOrderId,
         UUID diningOrderCourseId,
         String releasedByName,
-        java.time.Instant releasedAt
+        java.time.Instant releasedAt,
+        /** Items changed after the order was placed: how many times (0 = never), when last, and what changed. */
+        int editVersion,
+        java.time.Instant changedAt,
+        String changeSummary
 ) {
 }

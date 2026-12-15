@@ -108,9 +108,11 @@ export default function CartScreen() {
       setPromoInput('');
       Alert.alert(
         'Promo applied',
-        res.discountType === 'PERCENTAGE'
-          ? `${res.discountValue}% off your order`
-          : `GHS ${res.discountValue} off your order`
+        res.discountType === 'FREE_DELIVERY'
+          ? 'Free delivery on delivery orders'
+          : res.discountType === 'PERCENTAGE'
+            ? `${res.discountValue}% off ${res.itemScoped ? 'selected items' : 'your order'}`
+            : `GHS ${res.discountValue} off ${res.itemScoped ? 'selected items' : 'your order'}`
       );
     } catch (error: any) {
       const message = error?.response?.data?.message ?? (error instanceof Error ? error.message : 'Code not valid or expired');
@@ -205,7 +207,7 @@ export default function CartScreen() {
           <TouchableOpacity onPress={clearPromo}>
             <Text style={styles.promoApplied}>
               Promo "{promoCode}" applied
-              {promoType === 'PERCENTAGE' ? ` (${promoValue}%)` : promoValue ? ` (GHS ${promoValue})` : ''}
+              {promoType === 'FREE_DELIVERY' ? ' (free delivery)' : promoType === 'PERCENTAGE' ? ` (${promoValue}%)` : promoValue ? ` (GHS ${promoValue})` : ''}
               {' '}remove
             </Text>
           </TouchableOpacity>

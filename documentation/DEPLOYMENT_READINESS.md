@@ -48,6 +48,13 @@ Defined in [application.yml](../backend/src/main/resources/application.yml):
 - `REDIS_PASSWORD`
 - `CACHE_REDIS_ENABLED`
 - `CORS_ALLOWED_ORIGINS`
+
+Recommended:
+
+- `CODES_SECRET` — key for reservation and tracking codes (defaults to `JWT_SECRET`). Set it to the current
+  `JWT_SECRET` value before ever rotating `JWT_SECRET`, otherwise issued codes stop working.
+- `CODES_PREVIOUS_SECRETS` — comma-separated old `CODES_SECRET` values, kept while codes issued under them may still
+  be used (they are re-stored under the current secret when used).
 - `WEBSOCKET_ALLOWED_ORIGIN_PATTERNS`
 - `ZIPKIN_ENDPOINT`
 - `TRACING_SAMPLING_PROBABILITY`

@@ -26,11 +26,11 @@ class HttpPaystackClientTest {
     @BeforeEach
     void setUp() {
         PaymentProps.Paystack props = new PaymentProps.Paystack();
-        props.setSecretKey("sk_test_x");
         props.setBaseUrl("https://api.paystack.test");
         RestClient.Builder builder = RestClient.builder().baseUrl(props.getBaseUrl());
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new HttpPaystackClient(props, builder.build());
+        // Callback URL and channels come from Settings > Payments.
+        client = new HttpPaystackClient(props, "https://shop.test/payments/return", java.util.List.of("mobile_money"), builder.build());
     }
 
     @Test
@@ -40,6 +40,9 @@ class HttpPaystackClientTest {
                 .andExpect(jsonPath("$.amount").value(2550))
                 .andExpect(jsonPath("$.currency").value("GHS"))
                 .andExpect(jsonPath("$.email").value("momo-0244123456@customers.restaurant.local"))
+                .andExpect(jsonPath("$.channels.length()").value(1))
+                .andExpect(jsonPath("$.channels[0]").value("mobile_money"))
+                .andExpect(jsonPath("$.callback_url").value("https://shop.test/payments/return"))
                 .andRespond(withSuccess("""
                         {"status":true,"message":"ok","data":{"authorization_url":"https://checkout.paystack.com/abc","reference":"PAY-REF1"}}
                         """, MediaType.APPLICATION_JSON));

@@ -19,30 +19,36 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Live Paystack client (payments.paystack.mode=live).
- * Uses the Transaction Initialize / Verify and Refund APIs.
+ * Live Paystack client (Settings > Payments, gateway Paystack). Uses the Transaction Initialize / Verify and Refund
+ * APIs. Built by {@link SettingsPaystackClient} from the saved key; the key is sent only in the Authorization header.
  */
 public class HttpPaystackClient implements PaystackClient {
     private static final Logger log = LoggerFactory.getLogger(HttpPaystackClient.class);
 
     private final RestClient restClient;
     private final PaymentProps.Paystack props;
+    private final String callbackUrl;
+    private final List<String> channels;
 
-    public HttpPaystackClient(PaymentProps.Paystack props) {
+    public HttpPaystackClient(PaymentProps.Paystack props, String secretKey, String callbackUrl, List<String> channels) {
         this.props = props;
+        this.callbackUrl = callbackUrl;
+        this.channels = channels == null || channels.isEmpty() ? List.of("mobile_money", "card") : List.copyOf(channels);
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(props.getConnectTimeoutMs());
         requestFactory.setReadTimeout(props.getReadTimeoutMs());
         this.restClient = RestClient.builder()
                 .baseUrl(props.getBaseUrl())
                 .requestFactory(requestFactory)
-                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + props.getSecretKey())
+                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + secretKey)
                 .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .build();
     }
 
-    HttpPaystackClient(PaymentProps.Paystack props, RestClient restClient) {
+    HttpPaystackClient(PaymentProps.Paystack props, String callbackUrl, List<String> channels, RestClient restClient) {
         this.props = props;
+        this.callbackUrl = callbackUrl;
+        this.channels = channels == null || channels.isEmpty() ? List.of("mobile_money", "card") : List.copyOf(channels);
         this.restClient = restClient;
     }
 
@@ -54,10 +60,10 @@ public class HttpPaystackClient implements PaystackClient {
         body.put("amount", toMinorUnits(amount));
         body.put("currency", currency);
         body.put("reference", reference);
-        body.put("channels", List.of("mobile_money", "card"));
+        body.put("channels", channels);
         body.put("metadata", Map.of("idempotency_key", idempotencyKey, "momo_phone", momoPhone == null ? "" : momoPhone));
-        if (props.getCallbackUrl() != null && !props.getCallbackUrl().isBlank()) {
-            body.put("callback_url", props.getCallbackUrl());
+        if (callbackUrl != null && !callbackUrl.isBlank()) {
+            body.put("callback_url", callbackUrl);
         }
 
         JsonNode data = post("/transaction/initialize", body).path("data");

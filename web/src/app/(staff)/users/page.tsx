@@ -6,11 +6,12 @@ import { Skeleton } from "@/components/Skeleton";
 import { Icon } from "@/components/Icon";
 import { Spinner } from "@/components/Spinner";
 import { PageHeader } from "@/components/ui";
+import { KitchenGrantsPanel } from "@/features/kitchen/KitchenGrantsPanel";
 import { roleLabel } from "@/lib/navigation";
 import { hasStaffRole, useStaffSession } from "@/components/SessionProvider";
 import { assignUserRole, getBranches, getUsers, registerUser, adminResetUserPassword, setUserPin, type BranchRecord, type StaffRole, type UserRecord } from "@/lib/apiClient";
 
-const STAFF_ROLES: StaffRole[] = ["ADMIN", "MANAGER", "CASHIER", "RIDER", "HR", "CUSTOMER"];
+const STAFF_ROLES: StaffRole[] = ["ADMIN", "MANAGER", "CASHIER", "CHEF", "RIDER", "HR", "CUSTOMER"];
 
 export default function UsersPage() {
   const { session, loading, authenticatedFetch } = useStaffSession();
@@ -240,6 +241,7 @@ export default function UsersPage() {
           {filteredUsers.length === 0 ? <li className="rounded-xl border border-dashed border-line p-3 text-sm text-ink-soft">No users match the current filters.</li> : null}
         </ul>
       </section>
+      {canManage ? <KitchenGrantsPanel /> : null}
     </main>
   );
 }

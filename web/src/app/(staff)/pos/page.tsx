@@ -47,6 +47,23 @@ import {
 import { formatMoney } from "@/lib/brand";
 import { SEND_NOW, effectiveCourseId, hasCourseLines, orderedCourses } from "@/features/dining/dining";
 import { StaffClockPanel } from "@/features/hr/attendance/StaffClockPanel";
+import { ParkedTickets } from "@/features/pos/ParkedTickets";
+import {
+  defaultDraftLabel,
+  readLocalTicket,
+  sanitizeTicket,
+  writeLocalTicket,
+  type ActiveDraft,
+  type PosTicket,
+} from "@/features/pos/ticket";
+import {
+  createPosDraft,
+  deletePosDraft,
+  errorStatus,
+  getPosDraft,
+  updatePosDraft,
+  type PosDraftSummary,
+} from "@/lib/apiClient";
 
 const ORDER_TYPES = [
   { value: "DINE_IN", label: "Dine in", icon: "table" as IconName },
@@ -115,6 +132,11 @@ export default function PosPage() {
   const [submittingPayment, setSubmittingPayment] = useState(false);
   const [paymentRecord, setPaymentRecord] = useState<PaymentRecord | null>(null);
   const [paymentFieldErrors, setPaymentFieldErrors] = useState<{ createdOrderId?: string; momoPhone?: string }>({});
+  // Parked tickets (server drafts) and this tab's autosave.
+  const [activeDraft, setActiveDraft] = useState<ActiveDraft | null>(null);
+  const [parkedOpen, setParkedOpen] = useState(false);
+  const [parking, setParking] = useState(false);
+  const restoredTicket = useRef(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -299,6 +321,7 @@ export default function PosPage() {
           courseId: effectiveCourseId(line.courseId, beverageIds.has(line.item.id)),
         })),
       }));
+      finishActiveDraft();
       setCart([]);
       setOrderNotes("");
       setShowExtras(false);
@@ -343,6 +366,7 @@ export default function PosPage() {
 
     try {
       const created = await authenticatedFetch((activeSession) => createOrder(activeSession, payload));
+      finishActiveDraft();
       setCreatedOrder(created);
       setCreatedOrderId(created.id);
       setPaymentId("");
@@ -450,6 +474,98 @@ export default function PosPage() {
       setMessage({ tone: "danger", text: err instanceof Error ? err.message : "Could not verify payment" });
     } finally {
       setSubmittingPayment(false);
+    }
+  }
+
+  /* ---------------------------- Ticket persistence ---------------------------- */
+  const ticket = useMemo<PosTicket>(
+    () => ({ v: 1, lines: cart, orderType, tableId, promoCode, orderNotes, tipAmount, deliveryAddress, deliveryZoneId }),
+    [cart, deliveryAddress, deliveryZoneId, orderNotes, orderType, promoCode, tableId, tipAmount],
+  );
+
+  function applyTicket(next: PosTicket) {
+    setCart(next.lines);
+    setOrderType(next.orderType);
+    setTableId(next.tableId);
+    setPromoCode(next.promoCode);
+    setOrderNotes(next.orderNotes);
+    setTipAmount(next.tipAmount);
+    setDeliveryAddress(next.deliveryAddress);
+    setDeliveryZoneId(next.deliveryZoneId);
+    setShowExtras(Boolean(next.promoCode || next.orderNotes || next.tipAmount));
+    setOrderFieldErrors({});
+  }
+
+  // Bring back the ticket this tab was working on (reload, or coming back from another page).
+  useEffect(() => {
+    if (restoredTicket.current) return;
+    restoredTicket.current = true;
+    const frame = window.requestAnimationFrame(() => {
+      const saved = readLocalTicket();
+      if (saved.ticket.lines.length > 0 || saved.draft) {
+        applyTicket(saved.ticket);
+        setActiveDraft(saved.draft);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  // Autosave on every change (this tab only; parking shares it with other tills).
+  useEffect(() => {
+    if (!restoredTicket.current) return;
+    writeLocalTicket(ticket, activeDraft);
+  }, [activeDraft, ticket]);
+
+  /** Removes the parked copy once the ticket has become an order. */
+  function finishActiveDraft() {
+    if (!activeDraft) return;
+    const id = activeDraft.id;
+    setActiveDraft(null);
+    void authenticatedFetch((s) => deletePosDraft(s, id)).catch(() => undefined);
+  }
+
+  function clearTicket() {
+    applyTicket({ ...ticket, lines: [], promoCode: "", orderNotes: "", tipAmount: "", deliveryAddress: "", deliveryZoneId: "", tableId: "" });
+    setActiveDraft(null);
+  }
+
+  /** Parks the ticket on the server (shared with the other tills of the branch) and starts a fresh one. */
+  async function parkTicket() {
+    if (cart.length === 0) return;
+    const suggested = activeDraft?.label ?? defaultDraftLabel(ticket, selectedTable?.number);
+    const label = window.prompt("Name this ticket (table, guest…)", suggested);
+    if (label === null) return;
+    setParking(true);
+    try {
+      const saved = activeDraft
+        ? await authenticatedFetch((s) => updatePosDraft(s, activeDraft.id, ticket, activeDraft.version, label.trim() || suggested))
+        : await authenticatedFetch((s) => createPosDraft(s, label.trim() || suggested, ticket));
+      clearTicket();
+      setMessage({ tone: "success", text: `Parked "${saved.label}". Resume it from Parked on any till.` });
+    } catch (err) {
+      const conflict = errorStatus(err) === 409 && activeDraft;
+      setMessage({
+        tone: "danger",
+        text: conflict
+          ? "This ticket was changed on another till since you opened it. Open Parked to see the latest, or clear this one."
+          : err instanceof Error ? err.message : "Could not park the ticket",
+      });
+    } finally {
+      setParking(false);
+    }
+  }
+
+  async function resumeDraft(summary: PosDraftSummary) {
+    if (cart.length > 0 && !window.confirm("Replace the ticket you have open? Park it first if you want to keep it.")) return;
+    try {
+      const draft = await authenticatedFetch((s) => getPosDraft<PosTicket>(s, summary.id));
+      applyTicket(sanitizeTicket(draft.payload));
+      setActiveDraft({ id: draft.id, version: draft.version, label: draft.label });
+      setParkedOpen(false);
+      setStage("ticket");
+      setMessage({ tone: "info", text: `Resumed "${draft.label}". Prices are checked again when you place the order.` });
+    } catch (err) {
+      setMessage({ tone: "danger", text: err instanceof Error ? err.message : "Could not open the parked ticket" });
     }
   }
 
@@ -595,6 +711,13 @@ export default function PosPage() {
         </div>
       </section>
 
+      <ParkedTickets
+        open={parkedOpen}
+        activeDraftId={activeDraft?.id}
+        onClose={() => setParkedOpen(false)}
+        onResume={(draft) => void resumeDraft(draft)}
+      />
+
       {/* ================= TICKET / PAYMENT ================= */}
       <aside className="flex min-h-[70dvh] flex-col overflow-hidden rounded-panel border border-line bg-surface shadow-card lg:min-h-0" aria-label={stage === "ticket" ? "Current ticket" : "Payment"}>
         {/* Panel header */}
@@ -604,7 +727,7 @@ export default function PosPage() {
               <Icon name={stage === "ticket" ? "receipt" : "card"} size={18} />
             </span>
             <div>
-              <p className="font-display text-base font-bold leading-tight">{stage === "ticket" ? "New ticket" : "Take payment"}</p>
+              <p className="font-display text-base font-bold leading-tight">{stage === "ticket" ? activeDraft?.label ?? "New ticket" : "Take payment"}</p>
               <p className="text-xs text-ink-muted">
                 {stage === "ticket" ? `${cartCount} item${cartCount === 1 ? "" : "s"}` : createdOrderId ? `Order #${createdOrderId.slice(0, 8).toUpperCase()}` : "Existing order"}
               </p>
@@ -612,9 +735,15 @@ export default function PosPage() {
           </div>
           {stage === "ticket" ? (
             <div className="flex items-center gap-1">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setParkedOpen(true)}>Parked</button>
+              {cart.length > 0 ? (
+                <button type="button" className="btn btn-ghost btn-sm" disabled={parking} onClick={() => void parkTicket()} title="Save this ticket so it can be finished later or on another till">
+                  {parking ? <Spinner /> : null} Park
+                </button>
+              ) : null}
               <button type="button" className="btn btn-ghost btn-sm" onClick={payExistingOrder}>Pay existing</button>
               {cart.length > 0 ? (
-                <button type="button" className="btn btn-ghost btn-sm text-danger-on" onClick={() => setCart([])}>Clear</button>
+                <button type="button" className="btn btn-ghost btn-sm text-danger-on" onClick={clearTicket}>Clear</button>
               ) : null}
             </div>
           ) : (

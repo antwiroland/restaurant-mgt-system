@@ -1,5 +1,6 @@
 package com.restaurantmanager.core.order.dto;
 
+import com.restaurantmanager.core.order.OrderChannel;
 import com.restaurantmanager.core.order.OrderStatus;
 import com.restaurantmanager.core.order.OrderType;
 
@@ -50,6 +51,15 @@ public record OrderResponse(
         /** Course dining: the meal and course this order belongs to (null for ordinary orders). */
         UUID diningOrderId,
         UUID diningOrderCourseId,
-        String kitchenStation
+        String kitchenStation,
+        String customerName,
+        String customerPhone,
+        OrderChannel channel,
+        /** "TRK-XXXX-XXXX" for pickup/delivery orders; shown to the owner and staff. */
+        String trackingCode,
+        /** Delivery fee removed by a free-delivery promo code; {@code deliveryFee} is after it. */
+        BigDecimal deliveryFeeWaived,
+        /** Send back when editing the items, so an edit made on an out-of-date copy is refused. */
+        int editVersion
 ) {
 }

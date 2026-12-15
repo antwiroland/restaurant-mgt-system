@@ -3,7 +3,6 @@ package com.restaurantmanager.core.table;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.restaurantmanager.core.BaseIntegrationTest;
 import com.restaurantmanager.core.common.Role;
-import com.restaurantmanager.core.config.PaymentProps;
 import com.restaurantmanager.core.menu.CategoryEntity;
 import com.restaurantmanager.core.menu.MenuItemEntity;
 import com.restaurantmanager.core.user.UserEntity;
@@ -29,16 +28,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** The next party at a table never sees the previous party's orders, running bill or waiter calls. */
 class TableSittingIntegrationTest extends BaseIntegrationTest {
     @Autowired
-    private PaymentProps paymentProps;
+    private com.restaurantmanager.core.settings.SettingsService settingsService;
 
     private MenuItemEntity jollof;
     private UserEntity cashier;
+    private UserEntity chef;
     private UserEntity manager;
 
     @BeforeEach
     void setUpData() {
         jollof = menuItem("Jollof", "40.00");
         cashier = createUser("Cashier", "+233300000201", "cashier-sitting@x.com", "secret123", Role.CASHIER);
+        chef = createUser("Chef", "+233300000291", null, "secret123", Role.CHEF);
         manager = createUser("Manager", "+233300000202", "manager-sitting@x.com", "secret123", Role.MANAGER);
     }
 
@@ -116,7 +117,7 @@ class TableSittingIntegrationTest extends BaseIntegrationTest {
             if (next.equals("CONFIRMED") && !orderRepository.findById(orderId).orElseThrow().getStatus().name().equals("PENDING")) {
                 continue;
             }
-            mockMvc.perform(patch("/orders/" + orderId + "/status").header("Authorization", "Bearer " + accessToken(cashier))
+            mockMvc.perform(patch("/orders/" + orderId + "/status").header("Authorization", "Bearer " + accessToken(next.equals("PREPARING") || next.equals("READY") ? chef : cashier))
                             .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"" + next + "\"}"))
                     .andExpect(status().isOk());
         }
@@ -155,7 +156,7 @@ class TableSittingIntegrationTest extends BaseIntegrationTest {
     private void succeed(String reference) throws Exception {
         String payload = "{\"event\":\"charge.success\",\"data\":{\"id\":\"evt-" + reference + "\",\"status\":\"success\",\"reference\":\"" + reference + "\"}}";
         Mac mac = Mac.getInstance("HmacSHA512");
-        mac.init(new SecretKeySpec(paymentProps.getPaystack().getSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
+        mac.init(new SecretKeySpec(settingsService.payments().paystackSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
         String signature = HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
         mockMvc.perform(post("/payments/webhook").header("X-Paystack-Signature", signature)
                         .contentType(MediaType.APPLICATION_JSON).content(payload))

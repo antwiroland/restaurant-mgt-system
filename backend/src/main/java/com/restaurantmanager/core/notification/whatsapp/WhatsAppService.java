@@ -23,6 +23,11 @@ public class WhatsAppService {
         return safeSend(phone, "Order status: " + status);
     }
 
+    /** Free-form message (reservation confirmations etc.). */
+    public boolean sendMessage(String phone, String message) {
+        return safeSend(phone, message);
+    }
+
     private boolean safeSend(String phone, String message) {
         try {
             gateway.send(phone, message);

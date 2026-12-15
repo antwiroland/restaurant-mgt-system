@@ -31,6 +31,12 @@ export function ServerTotals({ quote, rowStyle, labelStyle, valueStyle, discount
           <Text style={discountValue}>-GHS {quote.loyaltyDiscount.toFixed(2)}</Text>
         </View>
       ) : null}
+      {quote.deliveryFeeWaived > 0 ? (
+        <View style={rowStyle}>
+          <Text style={labelStyle}>Delivery fee (free with {quote.promoCode ?? 'promo'})</Text>
+          <Text style={valueStyle}>GHS 0.00</Text>
+        </View>
+      ) : null}
       {quote.deliveryFee > 0 ? (
         <View style={rowStyle}>
           <Text style={labelStyle}>Delivery fee</Text>

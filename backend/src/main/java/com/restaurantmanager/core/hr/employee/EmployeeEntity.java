@@ -79,14 +79,22 @@ public class EmployeeEntity {
     @Column(name = "bank_account_name", length = 160)
     private String bankAccountName;
 
-    @Column(name = "bank_account_number", length = 40)
+    /** Encrypted at rest (V64). */
+    @jakarta.persistence.Convert(converter = com.restaurantmanager.core.common.crypto.EncryptedStringConverter.class)
+    @Column(name = "bank_account_number", length = 255)
     private String bankAccountNumber;
 
     @Column(name = "momo_network", length = 30)
     private String momoNetwork;
 
-    @Column(name = "momo_number", length = 20)
+    /** Encrypted at rest (V64). */
+    @jakarta.persistence.Convert(converter = com.restaurantmanager.core.common.crypto.EncryptedStringConverter.class)
+    @Column(name = "momo_number", length = 255)
     private String momoNumber;
+
+    /** The payout provider's code for the bank (transfers); see V64. */
+    @Column(name = "bank_code", length = 20)
+    private String bankCode;
 
     @Column(name = "payout_updated_at")
     private java.time.Instant payoutUpdatedAt;
@@ -255,6 +263,8 @@ public class EmployeeEntity {
     public void setMomoNetwork(String momoNetwork) { this.momoNetwork = momoNetwork; }
     public String getMomoNumber() { return momoNumber; }
     public void setMomoNumber(String momoNumber) { this.momoNumber = momoNumber; }
+    public String getBankCode() { return bankCode; }
+    public void setBankCode(String bankCode) { this.bankCode = bankCode; }
     public java.time.Instant getPayoutUpdatedAt() { return payoutUpdatedAt; }
     public void setPayoutUpdatedAt(java.time.Instant payoutUpdatedAt) { this.payoutUpdatedAt = payoutUpdatedAt; }
 

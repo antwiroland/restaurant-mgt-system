@@ -25,7 +25,7 @@ import java.util.UUID;
 /** Goods received notes: deliveries from suppliers into a store. */
 @RestController
 @RequestMapping("/store/receipts")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')")
 public class StoreReceivingController {
     private final StoreAccessService accessService;
     private final GoodsReceiptService receipts;

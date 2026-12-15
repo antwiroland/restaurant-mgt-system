@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { routeByRole } from "@/features/auth/auth";
 import { useStaffSession } from "@/components/SessionProvider";
@@ -10,6 +10,7 @@ import { Icon } from "@/components/Icon";
 import { BrandMark } from "@/components/NavSidebar";
 import { useBrand } from "@/components/BrandProvider";
 import { canAccessPath } from "@/lib/navigation";
+import { getSetupStatus } from "@/lib/apiClient";
 
 /** Only allow same-origin, absolute-path redirects (no `//evil.com`). */
 function safeNext(): string | null {
@@ -29,6 +30,15 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{ phone?: string; password?: string }>({});
   const [submitting, setSubmitting] = useState(false);
+  const [setupRequired, setSetupRequired] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getSetupStatus()
+      .then((status) => { if (!cancelled) setSetupRequired(status.setupRequired); })
+      .catch(() => undefined); // older servers have no setup endpoint: nothing to show
+    return () => { cancelled = true; };
+  }, []);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -110,6 +120,15 @@ export default function LoginPage() {
             <p className="font-serif text-xl font-semibold">{brand.name}</p>
           </div>
 
+          {setupRequired ? (
+            <p className="alert alert-info mb-6">
+              <Icon name="info" size={18} className="mt-0.5 shrink-0" />
+              <span>
+                This installation has no administrator yet.{" "}
+                <Link className="font-semibold underline underline-offset-2" href="/setup">Run initial setup</Link>
+              </span>
+            </p>
+          ) : null}
           <p className="kicker">Staff sign-in</p>
           <h2 className="heading-lg mt-2">Welcome back</h2>
           <p className="mt-2 text-sm text-ink-soft">

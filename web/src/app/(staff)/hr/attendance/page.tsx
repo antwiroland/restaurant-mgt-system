@@ -8,7 +8,7 @@ import { EmptyState, ErrorState, PageHeader, StatCard, humanize } from "@/compon
 import { useStaffSession } from "@/components/SessionProvider";
 import { useHrAccess } from "@/features/hr/HrAccessContext";
 import { HrGuard, errorMessage } from "@/features/hr/ui";
-import { AttendanceRulesPanel, CorrectionDialog, CorrectionsPanel, metricsLine, statusTone, timeRange } from "@/features/hr/attendance/AttendancePanels";
+import { CorrectionDialog, CorrectionsPanel, metricsLine, statusTone, timeRange } from "@/features/hr/attendance/AttendancePanels";
 import { addDays, isoDate } from "@/features/workforce/time";
 import { getBranches, type BranchRecord } from "@/lib/apiClient";
 import { clockForEmployee, getAttendanceDay, newRequestKey, type AttendanceDay, type AttendanceEntry, type ClockAction, type DayRow } from "@/lib/hrApi";
@@ -85,7 +85,6 @@ function Attendance() {
 
   const canManage = can("hr.attendance.manage");
   const canCorrect = can("hr.attendance.correct");
-  const branchName = branches.find((b) => b.id === branchId)?.name ?? "";
   const count = (key: string) => day?.counts[key] ?? 0;
 
   return (
@@ -110,7 +109,7 @@ function Attendance() {
       <div className="segmented max-w-full overflow-x-auto" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "day"} onClick={() => setTab("day")}>Day board</button>
         <button type="button" role="tab" aria-selected={tab === "corrections"} onClick={() => setTab("corrections")}>Corrections</button>
-        <button type="button" role="tab" aria-selected={tab === "rules"} onClick={() => setTab("rules")}>Rules</button>
+        <Link role="tab" aria-selected={false} href="/settings/hr" title="Moved to Settings">Rules (Settings)</Link>
       </div>
 
       {notice ? <p className="alert alert-success" role="status">{notice}</p> : null}
@@ -197,7 +196,6 @@ function Attendance() {
       ) : null}
 
       {tab === "corrections" ? <section className="panel"><CorrectionsPanel onChanged={() => void load()} /></section> : null}
-      {tab === "rules" && branchId ? <section className="panel"><AttendanceRulesPanel branchId={branchId} branchName={branchName} /></section> : null}
 
       {correcting ? (
         <CorrectionDialog

@@ -5,6 +5,7 @@ import { SectionHeader } from "@/components/ui";
 import { useStaffSession } from "@/components/SessionProvider";
 import { Field, errorMessage, formatDateTime } from "@/features/hr/ui";
 import { getMyPayout, getPayout, updateMyPayout, updatePayout, type PaymentMethod, type PayoutDetails, type PayoutRequest } from "@/lib/hrApi";
+import { getProviderBanks, type ProviderBank } from "@/lib/payoutsApi";
 
 const METHODS: Array<{ value: Exclude<PaymentMethod, "OTHER">; label: string }> = [
   { value: "BANK", label: "Bank transfer" },
@@ -12,7 +13,7 @@ const METHODS: Array<{ value: Exclude<PaymentMethod, "OTHER">; label: string }> 
   { value: "CASH", label: "Cash" },
 ];
 
-const EMPTY: PayoutRequest = { method: "BANK", bankName: "", bankBranch: "", bankAccountName: "", bankAccountNumber: "", momoNetwork: "", momoNumber: "" };
+const EMPTY: PayoutRequest = { method: "BANK", bankName: "", bankBranch: "", bankAccountName: "", bankAccountNumber: "", momoNetwork: "", momoNumber: "", bankCode: "" };
 
 /**
  * How an employee is paid. Payroll uses these details for the bank and Mobile Money payment files. On an employee's
@@ -26,6 +27,7 @@ export function PayoutPanel({ employeeId, self = false, canEdit }: { employeeId?
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [banks, setBanks] = useState<ProviderBank[]>([]);
 
   useEffect(() => {
     authenticatedFetch((s) => (self ? getMyPayout(s) : getPayout(s, employeeId ?? "")))
@@ -33,6 +35,13 @@ export function PayoutPanel({ employeeId, self = false, canEdit }: { employeeId?
       .catch((err) => setError(errorMessage(err, "Could not load payout details")));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employeeId, self]);
+
+  // The payout provider's bank list (empty when no provider is set up, or for employees editing their own details).
+  useEffect(() => {
+    if (!editing || self || banks.length) return;
+    authenticatedFetch((s) => getProviderBanks(s)).then((list) => setBanks(list.filter((b) => b.type !== "mobile_money"))).catch(() => setBanks([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, self]);
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -70,6 +79,7 @@ export function PayoutPanel({ employeeId, self = false, canEdit }: { employeeId?
               {details.method === "BANK" ? (
                 <>
                   <dt className="text-ink-soft">Bank</dt><dd>{details.bankName}{details.bankBranch ? ` · ${details.bankBranch}` : ""}</dd>
+                  {!self && !details.bankCode ? <dd className="col-span-2 text-xs text-ink-muted">Choose the bank from the provider&apos;s list to pay this account through the payout provider.</dd> : null}
                   <dt className="text-ink-soft">Account name</dt><dd>{details.bankAccountName}</dd>
                   <dt className="text-ink-soft">Account number</dt><dd className="font-mono">{details.bankAccountNumber}</dd>
                 </>
@@ -104,7 +114,18 @@ export function PayoutPanel({ employeeId, self = false, canEdit }: { employeeId?
           </fieldset>
           {form.method === "BANK" ? (
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Bank"><input className="input" required maxLength={120} value={form.bankName ?? ""} onChange={set("bankName")} /></Field>
+              {banks.length ? (
+                <Field label="Bank">
+                  <select className="select" required value={form.bankCode ?? ""}
+                    onChange={(e) => { const b = banks.find((x) => x.code === e.target.value); setForm((f) => ({ ...f, bankCode: b?.code ?? "", bankName: b?.name ?? "" })); }}>
+                    <option value="">Choose…</option>
+                    {banks.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
+                  </select>
+                </Field>
+              ) : (
+                <Field label="Bank"><input className="input" required maxLength={120} value={form.bankName ?? ""}
+                  onChange={(e) => setForm((f) => ({ ...f, bankName: e.target.value, bankCode: e.target.value === details.bankName ? f.bankCode : "" }))} /></Field>
+              )}
               <Field label="Branch (optional)"><input className="input" maxLength={120} value={form.bankBranch ?? ""} onChange={set("bankBranch")} /></Field>
               <Field label="Account name"><input className="input" required maxLength={160} value={form.bankAccountName ?? ""} onChange={set("bankAccountName")} /></Field>
               <Field label="Account number"><input className="input font-mono" required maxLength={40} inputMode="numeric" value={form.bankAccountNumber ?? ""} onChange={set("bankAccountNumber")} /></Field>
@@ -139,12 +160,13 @@ function toForm(d: PayoutDetails): PayoutRequest {
     method: d.method && d.method !== "OTHER" ? d.method : "BANK",
     bankName: d.bankName ?? "", bankBranch: d.bankBranch ?? "", bankAccountName: d.bankAccountName ?? "",
     bankAccountNumber: d.masked ? "" : d.bankAccountNumber ?? "", momoNetwork: d.momoNetwork ?? "", momoNumber: d.masked ? "" : d.momoNumber ?? "",
+    bankCode: d.bankCode ?? "",
   };
 }
 
 /** Sends only the fields for the chosen method. */
 function clean(f: PayoutRequest): PayoutRequest {
-  if (f.method === "BANK") return { method: "BANK", bankName: f.bankName, bankBranch: f.bankBranch || undefined, bankAccountName: f.bankAccountName, bankAccountNumber: f.bankAccountNumber };
+  if (f.method === "BANK") return { method: "BANK", bankName: f.bankName, bankBranch: f.bankBranch || undefined, bankAccountName: f.bankAccountName, bankAccountNumber: f.bankAccountNumber, bankCode: f.bankCode || undefined };
   if (f.method === "MOBILE_MONEY") return { method: "MOBILE_MONEY", momoNetwork: f.momoNetwork, momoNumber: f.momoNumber };
   return { method: f.method };
 }

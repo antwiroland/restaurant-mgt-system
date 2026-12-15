@@ -14,16 +14,20 @@ import com.restaurantmanager.core.security.UserPrincipal;
 @RequestMapping("/kds")
 public class KdsController {
     private final KdsService kdsService;
+    private final com.restaurantmanager.core.kitchen.KitchenAccessService kitchenAccess;
 
-    public KdsController(KdsService kdsService) {
+    public KdsController(KdsService kdsService, com.restaurantmanager.core.kitchen.KitchenAccessService kitchenAccess) {
         this.kdsService = kdsService;
+        this.kitchenAccess = kitchenAccess;
     }
 
+    /** The kitchen display: kitchen staff (kitchen.orders.view), not the till. */
     @GetMapping("/board")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    @PreAuthorize("isAuthenticated()")
     public KdsBoardResponse board(@RequestParam(required = false) UUID branchId,
                                   @RequestParam(required = false) String station,
                                   @AuthenticationPrincipal UserPrincipal principal) {
+        kitchenAccess.require(principal, com.restaurantmanager.core.kitchen.KitchenPermission.VIEW_ORDERS);
         return kdsService.board(branchId, station, principal);
     }
 }

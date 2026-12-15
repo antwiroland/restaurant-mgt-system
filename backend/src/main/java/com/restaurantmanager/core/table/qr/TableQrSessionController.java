@@ -31,16 +31,16 @@ public class TableQrSessionController {
     private final RestaurantTableRepository tableRepository;
     private final TableQrPdfService pdfService = new TableQrPdfService();
     private final String publicWebUrl;
-    private final String venueName;
+    private final com.restaurantmanager.core.profile.RestaurantProfileService profile;
 
     public TableQrSessionController(TableSessionService sessionService,
                                     RestaurantTableRepository tableRepository,
                                     @Value("${app.public-web-url:http://localhost:3000}") String publicWebUrl,
-                                    @Value("${app.venue-name:Restaurant}") String venueName) {
+                                    com.restaurantmanager.core.profile.RestaurantProfileService profile) {
         this.sessionService = sessionService;
         this.tableRepository = tableRepository;
         this.publicWebUrl = publicWebUrl.replaceAll("/+$", "");
-        this.venueName = venueName;
+        this.profile = profile;
     }
 
     /** Public: guests scanning a table QR (web or app) link their session to the table. */
@@ -75,7 +75,7 @@ public class TableQrSessionController {
     public ResponseEntity<byte[]> exportQrPdf(@PathVariable String tableNumber) {
         RestaurantTableEntity table = tableRepository.findByNumber(tableNumber)
                 .orElseThrow(() -> new ApiException(404, "Table not found"));
-        byte[] pdf = pdfService.exportTableQrPdf(table.getNumber(), publicWebUrl + "/scan/" + table.getQrToken(), venueName);
+        byte[] pdf = pdfService.exportTableQrPdf(table.getNumber(), publicWebUrl + "/scan/" + table.getQrToken(), profile.displayName());
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()

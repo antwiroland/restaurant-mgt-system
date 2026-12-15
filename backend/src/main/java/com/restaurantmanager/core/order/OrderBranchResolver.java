@@ -4,7 +4,6 @@ import com.restaurantmanager.core.branch.BranchEntity;
 import com.restaurantmanager.core.branch.BranchRepository;
 import com.restaurantmanager.core.common.ApiException;
 import com.restaurantmanager.core.delivery.DeliveryZoneRepository;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -21,7 +20,7 @@ import java.util.UUID;
  * <ol>
  *   <li>the branch the client asked for ({@code branchId} on the request), if it exists and is active;</li>
  *   <li>the branch of the chosen delivery zone;</li>
- *   <li>the configured default branch ({@code app.orders.default-branch-code});</li>
+ *   <li>the default branch for online orders (Settings > Orders);</li>
  *   <li>the only active branch, when exactly one exists.</li>
  * </ol>
  * If none of these applies (several branches and no default) the order stays
@@ -31,14 +30,14 @@ import java.util.UUID;
 public class OrderBranchResolver {
     private final BranchRepository branchRepository;
     private final DeliveryZoneRepository zoneRepository;
-    private final String defaultBranchCode;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
     public OrderBranchResolver(BranchRepository branchRepository,
                                DeliveryZoneRepository zoneRepository,
-                               @Value("${app.orders.default-branch-code:}") String defaultBranchCode) {
+                               com.restaurantmanager.core.settings.SettingsService settings) {
         this.branchRepository = branchRepository;
         this.zoneRepository = zoneRepository;
-        this.defaultBranchCode = defaultBranchCode == null ? "" : defaultBranchCode.trim();
+        this.settings = settings;
     }
 
     public Optional<BranchEntity> resolve(UUID requestedBranchId, UUID deliveryZoneId) {
@@ -57,8 +56,9 @@ public class OrderBranchResolver {
                 return zoneBranch;
             }
         }
-        if (!defaultBranchCode.isEmpty()) {
-            Optional<BranchEntity> configured = branchRepository.findByCodeIgnoreCase(defaultBranchCode)
+        UUID defaultBranchId = settings.orders(null).defaultBranchId();
+        if (defaultBranchId != null) {
+            Optional<BranchEntity> configured = branchRepository.findById(defaultBranchId)
                     .filter(BranchEntity::isActive);
             if (configured.isPresent()) {
                 return configured;

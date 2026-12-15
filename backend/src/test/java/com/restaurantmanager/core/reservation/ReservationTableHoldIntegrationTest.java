@@ -182,6 +182,7 @@ class ReservationTableHoldIntegrationTest extends BaseIntegrationTest {
         reservation.setReservedAt(reservedAt);
         reservation.setDurationMins(90);
         reservation.setStatus(ReservationStatus.CONFIRMED);
+        reservation.setReference("R-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
         return reservationRepository.save(reservation);
     }
 }

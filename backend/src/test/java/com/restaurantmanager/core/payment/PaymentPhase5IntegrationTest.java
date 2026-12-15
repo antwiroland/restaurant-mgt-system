@@ -2,7 +2,6 @@ package com.restaurantmanager.core.payment;
 
 import com.restaurantmanager.core.BaseIntegrationTest;
 import com.restaurantmanager.core.common.Role;
-import com.restaurantmanager.core.config.PaymentProps;
 import com.restaurantmanager.core.menu.CategoryEntity;
 import com.restaurantmanager.core.menu.MenuItemEntity;
 import com.restaurantmanager.core.order.OrderEntity;
@@ -40,7 +39,9 @@ class PaymentPhase5IntegrationTest extends BaseIntegrationTest {
     @SpyBean
     private PaymentRealtimePublisher realtimePublisher;
     @Autowired
-    private PaymentProps paymentProps;
+    private com.restaurantmanager.core.settings.SettingsService settingsService;
+    @Autowired
+    private com.restaurantmanager.core.settings.PaymentSettingsRepository paymentSettings;
     @Autowired
     private PaymentService paymentService;
 
@@ -108,8 +109,14 @@ class PaymentPhase5IntegrationTest extends BaseIntegrationTest {
     void givenNoPaystackKey_whenInitiatePayment_thenConfigurationErrorNotExposedToClient() throws Exception {
         UserEntity customer = createUser("P4", "+233270010004", "p4@x.com", "secret123", Role.CUSTOMER);
         UUID orderId = createPickupOrder(customer, createMenuItem("P4Dish", "28.00"));
-        String prev = paymentProps.getPaystack().getSecretKey();
-        paymentProps.getPaystack().setSecretKey(" ");
+        // Paystack chosen in Settings > Payments but no secret key saved.
+        var saved = paymentSettings.findById(1).orElseThrow();
+        String prevGateway = saved.getGateway();
+        String prevSecret = saved.getPaystackSecretKey();
+        saved.setGateway("PAYSTACK");
+        saved.setPaystackSecretKey(null);
+        paymentSettings.save(saved);
+        settingsService.evict();
         try {
             mockMvc.perform(post("/payments/initiate")
                             .header("Authorization", "Bearer " + accessToken(customer))
@@ -118,7 +125,11 @@ class PaymentPhase5IntegrationTest extends BaseIntegrationTest {
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.message").value(not(containsString("paystack"))));
         } finally {
-            paymentProps.getPaystack().setSecretKey(prev);
+            var restore = paymentSettings.findById(1).orElseThrow();
+            restore.setGateway(prevGateway);
+            restore.setPaystackSecretKey(prevSecret);
+            paymentSettings.save(restore);
+            settingsService.evict();
         }
     }
 
@@ -379,7 +390,7 @@ class PaymentPhase5IntegrationTest extends BaseIntegrationTest {
 
     private String signature(String payload) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA512");
-        mac.init(new SecretKeySpec(paymentProps.getPaystack().getSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
+        mac.init(new SecretKeySpec(settingsService.payments().paystackSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
         return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
     }
 

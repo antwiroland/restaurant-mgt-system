@@ -8,10 +8,13 @@ import org.springframework.stereotype.Component;
 public class PendingPaymentReconciliationJob {
     private final PaymentService paymentService;
     private final PaymentProps paymentProps;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
-    public PendingPaymentReconciliationJob(PaymentService paymentService, PaymentProps paymentProps) {
+    public PendingPaymentReconciliationJob(PaymentService paymentService, PaymentProps paymentProps,
+                                           com.restaurantmanager.core.settings.SettingsService settings) {
         this.paymentService = paymentService;
         this.paymentProps = paymentProps;
+        this.settings = settings;
     }
 
     @Scheduled(fixedDelayString = "${payments.reconciliation.fixed-delay-ms:60000}")
@@ -20,6 +23,6 @@ public class PendingPaymentReconciliationJob {
         if (!cfg.isEnabled()) {
             return;
         }
-        paymentService.reconcilePendingPayments(cfg.getPendingOlderThanMinutes(), cfg.getBatchSize());
+        paymentService.reconcilePendingPayments(settings.payments().pendingCheckAfterMinutes(), cfg.getBatchSize());
     }
 }

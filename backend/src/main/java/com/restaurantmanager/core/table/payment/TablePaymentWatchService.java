@@ -11,7 +11,6 @@ import com.restaurantmanager.core.security.UserPrincipal;
 import com.restaurantmanager.core.servicerequest.ServiceRequestEntity;
 import com.restaurantmanager.core.servicerequest.ServiceRequestRepository;
 import com.restaurantmanager.core.table.RestaurantTableEntity;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,19 +46,16 @@ public class TablePaymentWatchService {
     private final OrderRepository orderRepository;
     private final PaymentRepository paymentRepository;
     private final ServiceRequestRepository serviceRequestRepository;
-    private final int servedUnpaidMinutes;
-    private final int billWaitingMinutes;
+    private final com.restaurantmanager.core.settings.SettingsService settings;
 
     public TablePaymentWatchService(OrderRepository orderRepository,
                                     PaymentRepository paymentRepository,
                                     ServiceRequestRepository serviceRequestRepository,
-                                    @Value("${tables.payment-watch.served-unpaid-minutes:20}") int servedUnpaidMinutes,
-                                    @Value("${tables.payment-watch.bill-waiting-minutes:10}") int billWaitingMinutes) {
+                                    com.restaurantmanager.core.settings.SettingsService settings) {
         this.orderRepository = orderRepository;
         this.paymentRepository = paymentRepository;
         this.serviceRequestRepository = serviceRequestRepository;
-        this.servedUnpaidMinutes = servedUnpaidMinutes;
-        this.billWaitingMinutes = billWaitingMinutes;
+        this.settings = settings;
     }
 
     /** Tables with money owed in the viewer's branch (or the requested one), at-risk tables first. */
@@ -114,6 +110,10 @@ public class TablePaymentWatchService {
                       Instant lastServedAt, Instant billAt, Instant firstOrderAt, Instant now) {
         long billMinutes = billAt == null ? -1 : Duration.between(billAt, now).toMinutes();
         long servedMinutes = lastServedAt == null ? -1 : Duration.between(lastServedAt, now).toMinutes();
+        // Settings > Tables for the table's branch (a branch override wins over the organisation value).
+        var rules = settings.tables(table.getBranch() == null ? null : table.getBranch().getId());
+        int billWaitingMinutes = rules.billWaitingAlertMinutes();
+        int servedUnpaidMinutes = rules.servedUnpaidAlertMinutes();
         Risk risk = Risk.NONE;
         long waiting = Math.max(Math.max(billMinutes, servedMinutes), 0);
         if (billAt != null && billMinutes >= billWaitingMinutes) {

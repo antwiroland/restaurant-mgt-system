@@ -33,7 +33,7 @@ import java.util.UUID;
 /** Returnable items out on loan, returns received, and write-offs of missing or damaged stock. */
 @RestController
 @RequestMapping("/store")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')")
 public class StoreReturnController {
     private final StoreAccessService accessService;
     private final ReturnService returns;

@@ -1,8 +1,8 @@
 package com.restaurantmanager.core.reservation;
 
 import com.restaurantmanager.core.reservation.dto.ReservationCreateRequest;
-import com.restaurantmanager.core.reservation.dto.GuestReservationCancelRequest;
-import com.restaurantmanager.core.reservation.dto.GuestReservationLookupRequest;
+import com.restaurantmanager.core.reservation.dto.PublicReservationView;
+import com.restaurantmanager.core.reservation.dto.ReservationCodeRequest;
 import com.restaurantmanager.core.reservation.dto.ReservationResponse;
 import com.restaurantmanager.core.reservation.dto.ReservationStatusUpdateRequest;
 import com.restaurantmanager.core.common.Pagination;
@@ -31,6 +31,9 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/reservations")
 public class ReservationController {
+    private static final java.util.Map<String, String> RETIRED = java.util.Map.of(
+            "message", "Phone lookup has been retired. Use the reservation code from your confirmation message, or update the app.");
+
     private final ReservationService reservationService;
 
     public ReservationController(ReservationService reservationService) {
@@ -65,16 +68,46 @@ public class ReservationController {
         return reservationService.listMine(principal);
     }
 
+    /** Public: view a reservation with its management code (rate limited; unknown codes get a uniform 404). */
+    @PostMapping("/lookup")
+    public PublicReservationView lookupByCode(@Valid @RequestBody ReservationCodeRequest request) {
+        return reservationService.lookupByCode(request.code());
+    }
+
+    /** Public: cancel with the management code. */
+    @PostMapping("/lookup/cancel")
+    public PublicReservationView cancelByCode(@Valid @RequestBody ReservationCodeRequest request,
+                                              jakarta.servlet.http.HttpServletRequest servletRequest) {
+        return reservationService.cancelByCode(request.code(), request.reason(), servletRequest.getRemoteAddr());
+    }
+
+    /** Retired: phone-only lookup let anyone list another person's bookings. Use the reservation code. */
     @PostMapping("/guest/lookup")
-    public List<ReservationResponse> guestLookup(@Valid @RequestBody GuestReservationLookupRequest request) {
-        return reservationService.listGuestReservations(request);
+    @ResponseStatus(HttpStatus.GONE)
+    public java.util.Map<String, String> retiredGuestLookup() {
+        return RETIRED;
+    }
+
+    /** Retired: see {@link #retiredGuestLookup()}. */
+    @PostMapping("/{id}/guest-cancel")
+    @ResponseStatus(HttpStatus.GONE)
+    public java.util.Map<String, String> retiredGuestCancel(@PathVariable String id) {
+        return RETIRED;
+    }
+
+    /** Staff: send the guest a fresh management code (the old one stops working). */
+    @PostMapping("/{id}/code/reissue")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
+    public ReservationResponse reissueCode(@PathVariable UUID id, @AuthenticationPrincipal UserPrincipal principal) {
+        return reservationService.reissueCode(id, principal);
     }
 
     @PatchMapping("/{id}/status")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER')")
     public ReservationResponse updateStatus(@PathVariable UUID id,
-                                            @Valid @RequestBody ReservationStatusUpdateRequest request) {
-        return reservationService.updateStatus(id, request);
+                                            @Valid @RequestBody ReservationStatusUpdateRequest request,
+                                            @AuthenticationPrincipal UserPrincipal principal) {
+        return reservationService.updateStatus(id, request, principal);
     }
 
     @DeleteMapping("/{id}")
@@ -83,12 +116,5 @@ public class ReservationController {
     public void cancel(@PathVariable UUID id,
                        @AuthenticationPrincipal UserPrincipal principal) {
         reservationService.cancel(id, principal);
-    }
-
-    @PostMapping("/{id}/guest-cancel")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void guestCancel(@PathVariable UUID id,
-                            @Valid @RequestBody GuestReservationCancelRequest request) {
-        reservationService.cancelGuest(id, request);
     }
 }

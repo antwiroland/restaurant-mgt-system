@@ -3,6 +3,7 @@ package com.restaurantmanager.core.order;
 import com.restaurantmanager.core.common.ApiException;
 import com.restaurantmanager.core.common.OverrideActionType;
 import com.restaurantmanager.core.common.Pagination;
+import com.restaurantmanager.core.common.PhoneNormalizer;
 import com.restaurantmanager.core.common.Role;
 import com.restaurantmanager.core.common.TokenType;
 import com.restaurantmanager.core.config.CacheConfig;
@@ -95,11 +96,25 @@ public class OrderService {
     private final PaymentRepository paymentRepository;
     private final WhatsAppService whatsAppService;
     private final OrderPricingService pricingService;
+    private OrderTrackingService trackingService;
     private final TableSessionService tableSessionService;
     private final com.restaurantmanager.core.table.TableSittingService tableSitting;
     private final DeliveryService deliveryService;
     private final com.restaurantmanager.core.inventory.InventoryService inventoryService;
     private final OrderBranchResolver branchResolver;
+    private com.restaurantmanager.core.settings.SettingsService settings;
+    private com.restaurantmanager.core.settings.TemplatedEmailService emails;
+    private com.restaurantmanager.core.profile.RestaurantProfileService profile;
+    private String publicWebUrl;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSettings(com.restaurantmanager.core.settings.SettingsService settings, com.restaurantmanager.core.settings.TemplatedEmailService emails, com.restaurantmanager.core.profile.RestaurantProfileService profile,
+                     @org.springframework.beans.factory.annotation.Value("${app.public-web-url:http://localhost:3000}") String publicWebUrl) {
+        this.settings = settings;
+        this.emails = emails;
+        this.profile = profile;
+        this.publicWebUrl = publicWebUrl.replaceAll("/+$", "");
+    }
     private final CacheManager cacheManager;
     private final TableRealtimePublisher tableRealtimePublisher;
     private final com.restaurantmanager.core.notification.push.PushNotificationService pushNotifications;
@@ -159,11 +174,22 @@ public class OrderService {
         this.inventoryService = inventoryService;
     }
 
-    @Transactional
-    public OrderResponse createOrder(OrderCreateRequest request, UserPrincipal principal) {
-        return createOrderInternal(request, principal, null, null, null, null);
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTrackingService(OrderTrackingService trackingService) {
+        this.trackingService = trackingService;
     }
 
+    @Transactional
+    public OrderResponse createOrder(OrderCreateRequest request, UserPrincipal principal) {
+        return createOrder(request, principal, null);
+    }
+
+    /** {@code clientChannel} is the customer app's {@link OrderChannel#HEADER} value; see {@link OrderChannel#resolve}. */
+    @Transactional
+    public OrderResponse createOrder(OrderCreateRequest request, UserPrincipal principal, String clientChannel) {
+        return createOrderInternal(request, principal, null, null, null, null, OrderChannel.resolve(principal, clientChannel));
+    }
+        
     /**
      * Course dining: places one batch of a meal (one course at one station, or dishes sent straight away) through the
      * normal order path, so pricing, stock, taxes, the table's bill and the kitchen work exactly as for any order.
@@ -172,7 +198,8 @@ public class OrderService {
     @Transactional
     public OrderResponse createDiningOrder(OrderCreateRequest request, UserPrincipal principal, String guestName,
                                            String guestPhone, DiningPlacement placement) {
-        return createOrderInternal(request, principal, null, blankToNull(guestName), normalizePhone(guestPhone), placement);
+        return createOrderInternal(request, principal, null, blankToNull(guestName), normalizePhone(guestPhone), placement,
+                OrderChannel.resolve(principal, null));
     }
 
     @Transactional
@@ -190,7 +217,36 @@ public class OrderService {
                 request.promoCode(),
                 null
         );
-        return createOrderInternal(internalRequest, null, null, blankToNull(request.guestName()), normalizePhone(request.guestPhone()), null);
+        return createOrderInternal(internalRequest, null, null, blankToNull(request.guestName()), normalizePhone(request.guestPhone()), null,
+                OrderChannel.QR);
+    }
+
+    /**
+     * Rules for orders customers place themselves (app, web, table QR), from Settings > Orders and Settings > Tables
+     * for the order's branch (a branch override wins over the organisation value). Staff orders at the POS are exempt.
+     */
+    private void enforceCustomerOrderRules(OrderEntity order) {
+        UUID branchId = order.getBranch() == null ? null : order.getBranch().getId();
+        if (order.getType() == OrderType.DINE_IN) {
+            if (!settings.tables(branchId).qrOrderingEnabled()) {
+                throw new ApiException(403, "Ordering from the table is switched off. Please order with a member of staff.");
+            }
+            return;
+        }
+        var rules = settings.orders(branchId);
+        if (!rules.acceptingOnlineOrders()) {
+            throw new ApiException(503, rules.pausedMessage() != null ? rules.pausedMessage()
+                    : "We are not taking online orders right now. Please try again later.");
+        }
+        if (order.getType() == OrderType.PICKUP && !rules.pickupEnabled()) {
+            throw new ApiException(400, "Pickup orders are not available right now");
+        }
+        if (order.getType() == OrderType.DELIVERY && !rules.deliveryEnabled()) {
+            throw new ApiException(400, "Delivery is not available right now");
+        }
+        if (rules.minimumOrderAmount() != null && order.getSubtotal().compareTo(rules.minimumOrderAmount()) < 0) {
+            throw new ApiException(400, "The minimum order is " + profile.currency() + " " + rules.minimumOrderAmount().toPlainString());
+        }
     }
 
     /** Digits with an optional leading +, so staff can dial it and MoMo accepts it. */
@@ -255,6 +311,7 @@ public class OrderService {
      */
     @Transactional
     public OrderResponse setItemReady(UUID orderId, UUID itemId, boolean ready, UserPrincipal principal) {
+        kitchenAccess.require(principal, com.restaurantmanager.core.kitchen.KitchenPermission.MANAGE_DISPLAY);
         OrderEntity order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ApiException(404, "Order not found"));
         assertOrderAccess(order, principal);
@@ -271,17 +328,22 @@ public class OrderService {
         List<OrderItemEntity> items = orderItemRepository.findByOrderIdIn(List.of(orderId));
         OrderItemEntity item = items.stream().filter(candidate -> candidate.getId().equals(itemId)).findFirst()
                 .orElseThrow(() -> new ApiException(404, "Item not found on this order"));
+        boolean wasReady = item.getReadyAt() != null;
         item.setReadyAt(ready ? (item.getReadyAt() == null ? Instant.now() : item.getReadyAt()) : null);
         orderItemRepository.save(item);
+        if (wasReady != ready) {
+            auditKitchen(principal, order, "item " + item.getId(), wasReady ? "ready" : "not ready", ready ? "ready" : "not ready");
+        }
 
+        // The order follows its items: marking items on the display is enough to move it, without kitchen.orders.update.
         OrderStatus status = order.getStatus();
         if (ready && status == OrderStatus.CONFIRMED) {
-            updateStatus(orderId, new OrderStatusUpdateRequest(OrderStatus.PREPARING), principal);
+            moveStatus(orderId, new OrderStatusUpdateRequest(OrderStatus.PREPARING), principal);
             status = OrderStatus.PREPARING;
         }
         boolean allReady = items.stream().allMatch(candidate -> candidate.getReadyAt() != null);
         if (allReady && status == OrderStatus.PREPARING) {
-            return updateStatus(orderId, new OrderStatusUpdateRequest(OrderStatus.READY), principal);
+            return moveStatus(orderId, new OrderStatusUpdateRequest(OrderStatus.READY), principal);
         }
         if (status == order.getStatus()) {
             // No status change: still tell kitchen screens to refresh.
@@ -292,6 +354,12 @@ public class OrderService {
 
     @Transactional
     public OrderResponse updateStatus(UUID id, OrderStatusUpdateRequest request, UserPrincipal principal) {
+        assertMayMoveTo(request.status(), principal);
+        return moveStatus(id, request, principal);
+    }
+
+    /** The status change itself; callers have already checked the caller may make it. */
+    private OrderResponse moveStatus(UUID id, OrderStatusUpdateRequest request, UserPrincipal principal) {
         OrderEntity order = orderRepository.findById(id)
                 .orElseThrow(() -> new ApiException(404, "Order not found"));
         assertOrderAccess(order, principal);
@@ -317,6 +385,9 @@ public class OrderService {
         events.publishEvent(new OrderStatusChangedEvent(saved.getId(), previous, saved.getStatus()));
         notifyReadyForPickup(saved, previous);
         pushNotifications.orderStatusChanged(saved, saved.getStatus());
+        if (KITCHEN_STATUSES.contains(saved.getStatus())) {
+            auditKitchen(principal, saved, "status", previous, saved.getStatus());
+        }
         return toResponse(saved);
     }
 
@@ -328,6 +399,10 @@ public class OrderService {
         if (principal.role() == Role.CUSTOMER) {
             if (order.getCustomerUserId() == null || !order.getCustomerUserId().equals(principal.userId())) {
                 throw new ApiException(403, "You can only cancel your own order");
+            }
+            if (order.getStatus() != OrderStatus.CANCELLED
+                    && !settings.orders(order.getBranch() == null ? null : order.getBranch().getId()).customerCanCancelPending()) {
+                throw new ApiException(403, "Orders can't be cancelled in the app. Please call the restaurant.");
             }
         }
 
@@ -409,10 +484,20 @@ public class OrderService {
     /** Price estimate for a cart without creating an order or consuming promo uses / points. */
     @Transactional(readOnly = true)
     public OrderQuoteResponse quote(OrderCreateRequest request, UserPrincipal principal) {
+        return quote(request, principal, OrderChannel.resolve(principal, null));
+    }
+
+    @Transactional(readOnly = true)
+    public OrderQuoteResponse quote(OrderCreateRequest request, UserPrincipal principal, OrderChannel channel) {
         OrderEntity draft = new OrderEntity();
         draft.setType(request.type());
+        draft.setChannel(channel);
         if (principal != null && principal.role() == Role.CUSTOMER) {
             draft.setCustomerUserId(principal.userId());
+            userRepository.findById(principal.userId())
+                    .ifPresent(user -> draft.setCustomerPhone(com.restaurantmanager.core.common.PhoneNormalizer.canonical(user.getPhone())));
+        } else if (request.customerPhone() != null) {
+            com.restaurantmanager.core.common.PhoneNormalizer.tryNormalize(request.customerPhone()).ifPresent(draft::setCustomerPhone);
         }
         BigDecimal subtotal = BigDecimal.ZERO;
         List<OrderItemEntity> items = new ArrayList<>();
@@ -441,7 +526,7 @@ public class OrderService {
         return new OrderQuoteResponse(draft.getSubtotal(), draft.getOfferDiscount(), draft.getPromoCode(), draft.getPromoDiscount(),
                 draft.getLoyaltyPointsRedeemed(), draft.getLoyaltyDiscount(), draft.getDeliveryFee(), draft.getServiceCharge(),
                 draft.getTaxTotal(), draft.isTaxInclusive(), quote.breakdown().taxLines(), draft.getTipAmount(), draft.totalDiscount(),
-                draft.getTotal(), quote.appliedOffers(), quote.offerHints());
+                draft.getTotal(), quote.appliedOffers(), quote.offerHints(), draft.getDeliveryFeeWaived());
     }
 
     /** The branch the order would get (as at order creation), so branch-only offers are quoted correctly. */
@@ -470,7 +555,9 @@ public class OrderService {
                                      List<com.restaurantmanager.core.billing.BillingService.TaxLine> taxLines,
                                      BigDecimal tipAmount, BigDecimal discountTotal, BigDecimal total,
                                      List<com.restaurantmanager.core.promotion.OfferEngine.AppliedOffer> appliedOffers,
-                                     List<com.restaurantmanager.core.promotion.OfferEngine.Hint> offerHints) {
+                                     List<com.restaurantmanager.core.promotion.OfferEngine.Hint> offerHints,
+                                     /** Delivery fee removed by a free-delivery code ({@code deliveryFee} is after it). */
+                                     BigDecimal deliveryFeeWaived) {
     }
 
     /**
@@ -857,14 +944,16 @@ public class OrderService {
             participantByIndex.put(i, sessionItems.get(i).getParticipant().getId());
         }
 
-        OrderResponse response = createOrderInternal(createRequest, principal, participantByIndex, null, null, null);
+        OrderResponse response = createOrderInternal(createRequest, principal, participantByIndex, null, null, null,
+                OrderChannel.resolve(principal, null));
         session.setStatus(GroupSessionStatus.COMPLETED);
         groupOrderSessionRepository.save(session);
         return response;
     }
 
     private OrderResponse createOrderInternal(OrderCreateRequest request, UserPrincipal principal, Map<Integer, UUID> participantByIndex,
-                                              String guestName, String guestPhone, DiningPlacement placement) {
+                                              String guestName, String guestPhone, DiningPlacement placement,
+                                              OrderChannel channel) {
         OrderEntity order = new OrderEntity();
         order.setType(request.type());
         order.setStatus(placement != null && placement.held() ? OrderStatus.HELD : OrderStatus.PENDING);
@@ -878,13 +967,24 @@ public class OrderService {
             }
         }
         order.setNotes(blankToNull(request.notes()));
+        order.setChannel(channel);
         order.setGuestName(guestName);
         order.setGuestPhone(guestPhone);
 
         if (principal != null) {
             if (principal.role() == Role.CUSTOMER) {
                 order.setCustomerUserId(principal.userId());
+                userRepository.findById(principal.userId()).ifPresent(customer -> {
+                    order.setCustomerName(customer.getName());
+                    order.setCustomerPhone(PhoneNormalizer.canonical(customer.getPhone()));
+                });
             } else {
+                // POS: the cashier may record who the order is for. The phone is not proven, so the order stays
+                // unlinked until the phone's owner verifies it by SMS (CustomerLinkService).
+                order.setCustomerName(blankToNull(request.customerName()));
+                if (request.customerPhone() != null && !request.customerPhone().isBlank()) {
+                    order.setCustomerPhone(PhoneNormalizer.toE164(request.customerPhone()));
+                }
                 order.setCreatedByUserId(principal.userId());
                 if (request.groupSessionId() == null && request.type() != OrderType.DINE_IN) {
                     order.setCustomerUserId(null);
@@ -969,7 +1069,13 @@ public class OrderService {
             // Customer app / guest orders: pick a branch so branch-scoped staff can handle them.
             branchResolver.resolve(request.branchId(), order.getDeliveryZoneId()).ifPresent(order::setBranch);
         }
+        if (principal == null || principal.role() == Role.CUSTOMER) {
+            enforceCustomerOrderRules(order);
+        }
         order.recalculateTotal();
+        if (OrderTrackingService.isTrackable(order.getType())) {
+            trackingService.assignCode(order);
+        }
         OrderEntity saved = orderRepository.save(order);
 
         for (OrderItemEntity item : items) {
@@ -1003,7 +1109,23 @@ public class OrderService {
         saved = orderRepository.save(saved);
 
         realtimePublisher.publishOrderCreated(saved.getId(), saved.getType(), saved.getStatus(), saved.getTotal(), tableToken(saved));
+        if (principal != null && principal.role() == Role.CUSTOMER) {
+            sendOrderConfirmation(saved);
+        }
         return toResponse(saved);
+    }
+
+    /** "Order placed" email (Settings > Email) to a signed-in customer with an email address. */
+    private void sendOrderConfirmation(OrderEntity order) {
+        String email = userRepository.findById(order.getCustomerUserId()).map(UserEntity::getEmail).orElse(null);
+        if (email == null || email.isBlank()) return;
+        emails.send(com.restaurantmanager.core.settings.EmailTemplateType.ORDER_CONFIRMATION, email, Map.of(
+                "venue", profile.displayName(),
+                "customerName", order.getCustomerName() == null ? "there" : order.getCustomerName(),
+                "orderNumber", "#" + order.getId().toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT),
+                "orderType", order.getType().name().replace('_', ' ').toLowerCase(java.util.Locale.ROOT),
+                "total", profile.currency() + " " + order.getTotal().toPlainString(),
+                "trackingUrl", publicWebUrl + "/my-orders"));
     }
 
     private void evictTableCaches() {
@@ -1015,7 +1137,7 @@ public class OrderService {
         }
     }
 
-    private String tableToken(OrderEntity order) {
+    String tableToken(OrderEntity order) {
         return order.getTable() == null ? null : order.getTable().getQrToken();
     }
 
@@ -1035,7 +1157,7 @@ public class OrderService {
         throw new ApiException(400, "tableId or tableToken is required for dine-in order");
     }
 
-    private List<MenuModifierOptionEntity> validateAndResolveModifiers(MenuItemEntity menuItem, List<UUID> modifierOptionIds) {
+    public List<MenuModifierOptionEntity> validateAndResolveModifiers(MenuItemEntity menuItem, List<UUID> modifierOptionIds) {
         List<MenuModifierGroupEntity> groups = modifierGroupRepository.findByMenuItem_IdAndActiveTrueOrderByDisplayOrderAsc(menuItem.getId());
         if (groups.isEmpty()) {
             return List.of();
@@ -1190,7 +1312,21 @@ public class OrderService {
         };
     }
 
-    private OrderResponse toResponse(OrderEntity order) {
+    /** For {@code OrderEditService}: the same response every order endpoint returns. */
+    public OrderResponse toResponseForEdit(OrderEntity order) {
+        return toResponse(order);
+    }
+
+    /** For {@code OrderEditService}: staff see orders of their branch (and branchless ones); customers their own. */
+    public void assertOrderAccessForEdit(OrderEntity order, UserPrincipal principal) {
+        assertOrderAccess(order, principal);
+    }
+
+    public String tableTokenOf(OrderEntity order) {
+        return tableToken(order);
+    }
+
+    OrderResponse toResponse(OrderEntity order) {
         return toResponses(List.of(order)).get(0);
     }
 
@@ -1277,7 +1413,13 @@ public class OrderService {
                     order.getGuestPhone(),
                     order.getDiningOrderId(),
                     order.getDiningOrderCourseId(),
-                    order.getKitchenStation()
+                    order.getKitchenStation(),
+                    order.getCustomerName(),
+                    order.getCustomerPhone(),
+                    order.getChannel(),
+                    trackingService == null ? null : trackingService.codeOf(order),
+                    order.getDeliveryFeeWaived(),
+                    order.getEditVersion()
             );
         }).toList();
     }
@@ -1362,7 +1504,50 @@ public class OrderService {
                         .isPresent();
     }
 
-    private void assertOrderAccess(OrderEntity order, UserPrincipal principal) {
+    /** The kitchen's steps of an order. Everything else (accepting, completing, delivering) stays front of house. */
+    static final java.util.Set<OrderStatus> KITCHEN_STATUSES = java.util.EnumSet.of(OrderStatus.PREPARING, OrderStatus.READY);
+
+    /**
+     * Starting preparation and marking an order ready are kitchen work (kitchen.orders.update): a cashier cannot do them
+     * unless an administrator grants it. Anyone else (chefs, or staff granted kitchen work) only moves orders through the kitchen's steps.
+     */
+    private void assertMayMoveTo(OrderStatus target, UserPrincipal principal) {
+        if (principal == null || principal.role() == Role.CUSTOMER) {
+            return;
+        }
+        boolean frontOfHouse = principal.role() == Role.ADMIN || principal.role() == Role.MANAGER || principal.role() == Role.CASHIER;
+        if (KITCHEN_STATUSES.contains(target) || (!frontOfHouse && target == OrderStatus.CONFIRMED)) {
+            // the kitchen may also accept a new ticket from its display
+            kitchenAccess.require(principal, com.restaurantmanager.core.kitchen.KitchenPermission.UPDATE_ORDERS);
+        } else if (!frontOfHouse) {
+            throw new ApiException(403, "The kitchen accepts, starts and readies orders; serving and handing over is the front of house's job");
+        }
+    }
+
+    private com.restaurantmanager.core.kitchen.KitchenAccessService kitchenAccess;
+    private com.restaurantmanager.core.store.common.StoreAuditService kitchenAudit;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setKitchenAccess(com.restaurantmanager.core.kitchen.KitchenAccessService kitchenAccess,
+                          com.restaurantmanager.core.store.common.StoreAuditService kitchenAudit) {
+        this.kitchenAccess = kitchenAccess;
+        this.kitchenAudit = kitchenAudit;
+    }
+
+    /** Audit trail of the kitchen's work on an order (status steps and single items). */
+    private void auditKitchen(UserPrincipal principal, OrderEntity order, String change, Object before, Object after) {
+        if (principal == null || kitchenAudit == null) {
+            return;
+        }
+        java.util.Map<String, Object> meta = new java.util.LinkedHashMap<>();
+        meta.put("change", change);
+        meta.put("before", before == null ? null : before.toString());
+        meta.put("after", after == null ? null : after.toString());
+        meta.put("role", principal.role().name());
+        kitchenAudit.log(principal.userId(), com.restaurantmanager.core.common.AuditAction.KITCHEN_ORDER_UPDATED, "Order", order.getId(), meta);
+    }
+
+    void assertOrderAccess(OrderEntity order, UserPrincipal principal) {
         if (principal.role() == Role.CUSTOMER) {
             if (order.getCustomerUserId() == null || !order.getCustomerUserId().equals(principal.userId())) {
                 throw new ApiException(403, "Forbidden");
@@ -1388,7 +1573,7 @@ public class OrderService {
 
     private boolean isBranchScopedStaff(UserPrincipal principal) {
         return principal != null
-                && (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER)
+                && (principal.role() == Role.MANAGER || principal.role() == Role.CASHIER || principal.role() == Role.CHEF)
                 && principal.branchId() != null;
     }
 

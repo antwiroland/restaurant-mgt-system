@@ -37,6 +37,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
@@ -66,6 +67,49 @@ public class PaymentService {
     private final com.restaurantmanager.core.shift.CashDrawer cashDrawer;
     private final com.restaurantmanager.core.notification.push.PushNotificationService pushNotifications;
     private final com.restaurantmanager.core.order.OrderRealtimePublisher orderRealtimePublisher;
+
+    private org.springframework.beans.factory.ObjectProvider<ReservationDepositPayments> depositPayments;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDepositPayments(org.springframework.beans.factory.ObjectProvider<ReservationDepositPayments> depositPayments) {
+        this.depositPayments = depositPayments;
+    }
+
+    /** Handlers for webhook events that are not customer payments (payroll payouts: {@code transfer.*}). */
+    private java.util.List<TransferEventHandler> transferHandlers = java.util.List.of();
+
+    private com.restaurantmanager.core.settings.SettingsService settings;
+    private com.restaurantmanager.core.profile.RestaurantProfileService profile;
+    private com.restaurantmanager.core.settings.TemplatedEmailService emails;
+    private com.restaurantmanager.core.user.UserRepository users;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSettings(com.restaurantmanager.core.settings.SettingsService settings,
+                     com.restaurantmanager.core.profile.RestaurantProfileService profile,
+                     com.restaurantmanager.core.settings.TemplatedEmailService emails, com.restaurantmanager.core.user.UserRepository users) {
+        this.settings = settings;
+        this.profile = profile;
+        this.emails = emails;
+        this.users = users;
+    }
+
+    /** Customer emails (Settings > Email) for a payment on an order placed by a signed-in customer. */
+    private void emailCustomer(OrderEntity order, com.restaurantmanager.core.settings.EmailTemplateType type, java.util.function.Function<String, Map<String, String>> values) {
+        if (order == null || order.getCustomerUserId() == null) return;
+        String email = users.findById(order.getCustomerUserId()).map(u -> u.getEmail()).orElse(null);
+        if (email == null || email.isBlank()) return;
+        String name = order.getCustomerName() == null ? "there" : order.getCustomerName();
+        Map<String, String> v = new java.util.HashMap<>(values.apply(name));
+        v.put("venue", profile.displayName());
+        v.put("customerName", name);
+        v.put("orderNumber", "#" + order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT));
+        emails.send(type, email, v);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTransferHandlers(java.util.List<TransferEventHandler> transferHandlers) {
+        this.transferHandlers = transferHandlers;
+    }
 
     public PaymentService(PaymentRepository paymentRepository,
                           PaymentWebhookEventRepository paymentWebhookEventRepository,
@@ -119,6 +163,7 @@ public class PaymentService {
         if (request.method() == PaymentMethod.MOBILE_MONEY && (request.momoPhone() == null || request.momoPhone().isBlank())) {
             throw new ApiException(400, "momoPhone is required for MOBILE_MONEY");
         }
+        ensureMethodEnabled(request.method());
         if (!cash) {
             ensureProviderConfigured();
         }
@@ -126,7 +171,7 @@ public class PaymentService {
         PaymentEntity existing = paymentRepository.findByIdempotencyKey(key).orElse(null);
         if (existing != null) {
             assertPaymentAccess(existing, principal);
-            if (!existing.getOrder().getId().equals(request.orderId())) {
+            if (existing.getOrder() == null || !existing.getOrder().getId().equals(request.orderId())) {
                 throw new ApiException(409, "Idempotency key already used for a different order");
             }
             return toInitiateResponse(existing);
@@ -237,7 +282,7 @@ public class PaymentService {
         payment.setOrder(order);
         payment.setSplitId(splitId);
         payment.setAmount(amount);
-        payment.setCurrency(paymentProps.getDefaultCurrency());
+        payment.setCurrency(currency());
         payment.setMethod(PaymentMethod.CASH);
         payment.setStatus(PaymentStatus.INITIATED);
         payment.setPaystackReference("CASH-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
@@ -267,6 +312,7 @@ public class PaymentService {
     @Transactional
     public PaymentInitiateResponse initiateGuestShare(String tableToken, UUID orderId, UUID splitId,
                                                       String momoPhone, String idempotencyKey) {
+        ensureMethodEnabled(PaymentMethod.MOBILE_MONEY);
         ensureProviderConfigured();
         OrderEntity order = splitService.requireTableOrder(tableToken, orderId);
         String key = idempotencyKey.trim();
@@ -298,6 +344,7 @@ public class PaymentService {
      */
     @Transactional
     public PaymentInitiateResponse initiateGuestFull(String tableToken, UUID orderId, String momoPhone, String idempotencyKey) {
+        ensureMethodEnabled(PaymentMethod.MOBILE_MONEY);
         ensureProviderConfigured();
         OrderEntity order = splitService.requireTableOrder(tableToken, orderId);
         String key = idempotencyKey.trim();
@@ -344,14 +391,14 @@ public class PaymentService {
     private PaymentInitiateResponse start(OrderEntity order, BigDecimal amount, UUID splitId, PaymentMethod method,
                                           String momoPhone, String key) {
         PaystackClient.InitiateResult result = paystackClient.initiate(
-                key, amount, paymentProps.getDefaultCurrency(), momoPhone
+                key, amount, currency(), momoPhone
         );
 
         PaymentEntity payment = new PaymentEntity();
         payment.setOrder(order);
         payment.setSplitId(splitId);
         payment.setAmount(amount);
-        payment.setCurrency(paymentProps.getDefaultCurrency());
+        payment.setCurrency(currency());
         payment.setMethod(method);
         payment.setStatus(PaymentStatus.INITIATED);
         payment.setPaystackReference(result.reference());
@@ -380,8 +427,11 @@ public class PaymentService {
 
         PaystackClient.VerifyResult verifyResult = paystackClient.verify(payment.getPaystackReference());
         PaymentStatus mapped = mapProviderStatus(verifyResult.providerStatus());
+        PaymentStatus previous = payment.getStatus();
         applyStatusChange(payment, mapped, verifyResult.message());
-        return toResponse(paymentRepository.save(payment));
+        PaymentEntity saved = paymentRepository.save(payment);
+        afterDepositStatusChange(saved, previous);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -405,6 +455,7 @@ public class PaymentService {
 
         PaymentEntity retry = new PaymentEntity();
         retry.setOrder(existing.getOrder());
+        retry.setReservationId(existing.getReservationId());
         retry.setSplitId(existing.getSplitId());
         retry.setAmount(existing.getAmount());
         retry.setCurrency(existing.getCurrency());
@@ -420,7 +471,9 @@ public class PaymentService {
 
     @Transactional
     public void processWebhook(String signatureHeader, String payload) {
-        ensureProviderConfigured();
+        if (settings.payments().paystackSecretKey() == null) {
+            throw new ApiException(503, "Payment webhooks are not set up (no Paystack secret key in Settings > Payments)");
+        }
         if (signatureHeader == null || signatureHeader.isBlank()) {
             throw new ApiException(400, "Missing webhook signature");
         }
@@ -429,6 +482,13 @@ public class PaymentService {
         }
 
         JsonNode root = parseJson(payload);
+        String webhookEvent = root.path("event").asText("");
+        for (TransferEventHandler handler : transferHandlers) {
+            if (handler.handles(webhookEvent)) {
+                handler.onTransferEvent(root);
+                return;
+            }
+        }
         String providerStatus = root.path("data").path("status").asText("");
         String reference = root.path("data").path("reference").asText("");
         if (reference.isBlank()) {
@@ -467,7 +527,9 @@ public class PaymentService {
         event.setProcessedAt(Instant.now());
         paymentWebhookEventRepository.save(event);
 
-        if (previous != payment.getStatus()) {
+        if (payment.isReservationDeposit()) {
+            afterDepositStatusChange(payment, previous);
+        } else if (previous != payment.getStatus()) {
             realtimePublisher.publishPaymentStatusChanged(
                     payment.getId(), payment.getOrder().getId(), previous, payment.getStatus(),
                     payment.getAmount(), payment.getMethod()
@@ -485,7 +547,7 @@ public class PaymentService {
         PaymentEntity payment = paymentRepository.findById(paymentId)
                 .orElseThrow(() -> new ApiException(404, "Payment not found"));
         assertPaymentAccess(payment, principal);
-        if (payment.getStatus() != PaymentStatus.SUCCESS) {
+        if (payment.getStatus() != PaymentStatus.SUCCESS || payment.getOrder() == null) {
             throw new ApiException(404, "Receipt not found");
         }
         return toReceipt(payment);
@@ -558,6 +620,9 @@ public class PaymentService {
                 splitService.markPaid(payment.getSplitId(), payment.getId());
             }
             OrderEntity order = payment.getOrder();
+            if (order == null) {
+                return; // a reservation deposit: the reservation module reacts once the payment is saved
+            }
             if (order.getStatus() == OrderStatus.PENDING && paidTotal(order, payment).compareTo(order.getTotal()) >= 0) {
                 order.setStatus(OrderStatus.CONFIRMED);
                 orderRepository.save(order);
@@ -568,6 +633,10 @@ public class PaymentService {
             }
             refreshTableOccupancy(order);
             awardLoyaltyIfFullyPaid(order, payment);
+            emailCustomer(order, com.restaurantmanager.core.settings.EmailTemplateType.PAYMENT_RECEIPT, name -> Map.of(
+                    "amount", payment.getCurrency() + " " + payment.getAmount().toPlainString(),
+                    "method", payment.getMethod().name().replace('_', ' ').toLowerCase(Locale.ROOT),
+                    "reference", payment.getPaystackReference() == null ? payment.getId().toString() : payment.getPaystackReference()));
         } else if (mapped == PaymentStatus.FAILED) {
             payment.setFailureReason(providerMessage == null || providerMessage.isBlank() ? "Payment failed" : providerMessage.trim());
         }
@@ -581,7 +650,7 @@ public class PaymentService {
      * Refunds a successful payment (fully or partially) through the payment provider and records the refund.
      * Loyalty points awarded for the order are clawed back proportionally.
      */
-    @Transactional
+    @Transactional(noRollbackFor = ProviderRefundException.class)
     public RefundOutcome refund(UUID paymentId, BigDecimal requestedAmount, String reason, UUID requestedBy, UUID approvedBy) {
         PaymentEntity payment = paymentRepository.findById(paymentId)
                 .orElseThrow(() -> new ApiException(404, "Payment not found"));
@@ -590,6 +659,9 @@ public class PaymentService {
         }
         if (payment.getStatus() != PaymentStatus.SUCCESS) {
             throw new ApiException(409, "Only successful payments can be refunded");
+        }
+        if (payment.getMethod() == PaymentMethod.RESERVATION_DEPOSIT) {
+            throw new ApiException(409, "This part of the bill was paid from a reservation deposit and cannot be refunded here");
         }
         BigDecimal refundable = payment.refundableAmount();
         BigDecimal amount = requestedAmount == null ? refundable : requestedAmount.setScale(2, RoundingMode.HALF_UP);
@@ -604,11 +676,22 @@ public class PaymentService {
         UUID refundShiftId = payment.getMethod() == PaymentMethod.CASH && requestedBy != null
                 ? cashDrawer.shiftForCash(requestedBy)
                 : null;
-        PaystackClient.RefundResult result = payment.getMethod() == PaymentMethod.CASH
-                ? new PaystackClient.RefundResult(null, "processed", "Cash refund recorded")
-                : paystackClient.refund(payment.getPaystackReference(), amount, payment.getCurrency());
+        // Nothing is written before this point, so a provider failure leaves no trace (see ProviderRefundException).
+        PaystackClient.RefundResult result;
+        try {
+            result = payment.getMethod() == PaymentMethod.CASH
+                    ? new PaystackClient.RefundResult(null, "processed", "Cash refund recorded")
+                    : paystackClient.refund(payment.getPaystackReference(), amount, payment.getCurrency());
+        } catch (ProviderRefundException ex) {
+            throw ex;
+        } catch (ApiException ex) {
+            if (ex.getStatus() >= 500) {
+                throw new ProviderRefundException(ex.getMessage());
+            }
+            throw ex;
+        }
         if (result.failed()) {
-            throw new ApiException(502, "Payment provider rejected refund: " + result.message());
+            throw new ProviderRefundException("Payment provider rejected refund: " + result.message());
         }
 
         PaymentRefundEntity refund = new PaymentRefundEntity();
@@ -630,13 +713,18 @@ public class PaymentService {
         }
         paymentRepository.save(payment);
 
-        clawBackLoyalty(payment.getOrder(), amount);
-
-        if (previous != payment.getStatus()) {
-            realtimePublisher.publishPaymentStatusChanged(payment.getId(), payment.getOrder().getId(), previous,
-                    payment.getStatus(), payment.getAmount(), payment.getMethod());
+        UUID orderId = payment.getOrder() == null ? null : payment.getOrder().getId();
+        if (orderId != null) {
+            clawBackLoyalty(payment.getOrder(), amount);
+            emailCustomer(payment.getOrder(), com.restaurantmanager.core.settings.EmailTemplateType.REFUND_ISSUED, name -> Map.of(
+                    "amount", payment.getCurrency() + " " + amount.toPlainString(),
+                    "reason", reason == null || reason.isBlank() ? "not given" : reason.trim()));
+            if (previous != payment.getStatus()) {
+                realtimePublisher.publishPaymentStatusChanged(payment.getId(), orderId, previous,
+                        payment.getStatus(), payment.getAmount(), payment.getMethod());
+            }
         }
-        return new RefundOutcome(refund.getId(), payment.getId(), payment.getOrder().getId(), amount,
+        return new RefundOutcome(refund.getId(), payment.getId(), orderId, amount,
                 payment.getRefundedAmount(), payment.refundableAmount(), payment.getStatus(), result.providerStatus());
     }
 
@@ -667,7 +755,7 @@ public class PaymentService {
         if (paid.compareTo(order.getTotal()) < 0) {
             return;
         }
-        int awarded = loyaltyAccountService.accrueForOrder(order.getCustomerUserId(), order.getTotal(), order.getId().toString());
+        int awarded = loyaltyAccountService.accrueForOrder(order.getCustomerUserId(), order.getTotal(), order.getId().toString(), order.getType());
         if (awarded > 0) {
             order.setLoyaltyPointsAwarded(awarded);
             orderRepository.save(order);
@@ -753,7 +841,7 @@ public class PaymentService {
     private boolean isValidSignature(String signatureHeader, String payload) {
         try {
             Mac mac = Mac.getInstance("HmacSHA512");
-            mac.init(new SecretKeySpec(paymentProps.getPaystack().getSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
+            mac.init(new SecretKeySpec(settings.payments().paystackSecretKey().getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
             byte[] digest = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
             String expected = HexFormat.of().formatHex(digest);
             return expected.equalsIgnoreCase(signatureHeader.trim());
@@ -762,15 +850,42 @@ public class PaymentService {
         }
     }
 
+    /** Paystack chosen but no key saved (Settings > Payments): online payments cannot start or be checked. */
     private void ensureProviderConfigured() {
-        String secret = paymentProps.getPaystack().getSecretKey();
-        if (secret == null || secret.isBlank()) {
+        var payments = settings.payments();
+        if (payments.paystack() && payments.paystackSecretKey() == null) {
             throw new ApiException(503, "Payment service unavailable");
         }
     }
 
+    /** Refuses a payment method switched off in Settings > Payments. */
+    private void ensureMethodEnabled(PaymentMethod method) {
+        var payments = settings.payments();
+        boolean enabled = switch (method) {
+            case CASH -> payments.cashEnabled();
+            case MOBILE_MONEY -> payments.mobileMoneyEnabled();
+            case CARD -> payments.cardEnabled();
+            case RESERVATION_DEPOSIT -> true;
+        };
+        if (!enabled) {
+            throw new ApiException(400, switch (method) {
+                case CASH -> "Cash payments are switched off";
+                case MOBILE_MONEY -> "Mobile Money payments are switched off";
+                default -> "Card payments are switched off";
+            });
+        }
+    }
+
+    /** The restaurant's trading currency (Settings > General). */
+    private String currency() {
+        return profile.currency();
+    }
+
     private void assertPaymentAccess(PaymentEntity payment, UserPrincipal principal) {
         if (principal.role() == Role.CUSTOMER) {
+            if (payment.getOrder() == null) {
+                throw new ApiException(403, "Forbidden"); // deposits are managed from the reservation
+            }
             UUID customerId = payment.getOrder().getCustomerUserId();
             boolean owner = customerId != null && customerId.equals(principal.userId());
             boolean splitPayer = payment.getSplitId() != null
@@ -812,7 +927,7 @@ public class PaymentService {
     private PaymentResponse toResponse(PaymentEntity payment) {
         return new PaymentResponse(
                 payment.getId(),
-                payment.getOrder().getId(),
+                payment.getOrder() == null ? null : payment.getOrder().getId(),
                 payment.getAmount(),
                 payment.getCurrency(),
                 payment.getMethod(),
@@ -849,6 +964,136 @@ public class PaymentService {
                 payment.getAmount(),
                 payment.getRefundedAmount()
         );
+    }
+
+    // ---------------------------------------------------------------------------------------- reservation deposits
+
+    /**
+     * Takes a reservation deposit: online (Mobile Money/card through the provider, confirmed by webhook or verify) or
+     * cash at the counter by staff (recorded as received at once, into the staff member's drawer).
+     */
+    @Transactional
+    public PaymentInitiateResponse startReservationDeposit(UUID reservationId, BigDecimal amount, PaymentMethod method,
+                                                           String momoPhone, UserPrincipal staff) {
+        if (amount == null || amount.signum() <= 0) {
+            throw new ApiException(400, "No deposit is due");
+        }
+        if (method == PaymentMethod.RESERVATION_DEPOSIT) {
+            throw new ApiException(400, "Choose Mobile Money, card or cash");
+        }
+        String key = "rsvdep-" + reservationId + "-" + UUID.randomUUID().toString().substring(0, 8);
+        ensureMethodEnabled(method);
+        if (method == PaymentMethod.CASH) {
+            if (staff == null || staff.role() == Role.CUSTOMER) {
+                throw new ApiException(400, "Cash deposits are taken by staff at the counter");
+            }
+            PaymentEntity payment = new PaymentEntity();
+            payment.setId(UUID.randomUUID());
+            payment.setReservationId(reservationId);
+            payment.setAmount(amount);
+            payment.setCurrency(currency());
+            payment.setMethod(PaymentMethod.CASH);
+            payment.setStatus(PaymentStatus.INITIATED);
+            payment.setPaystackReference("CASH-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
+            payment.setIdempotencyKey(key);
+            payment.setReceivedBy(staff.userId());
+            payment.setShiftId(cashDrawer.shiftForCash(staff.userId()));
+            applyStatusChange(payment, PaymentStatus.SUCCESS, "Cash deposit received");
+            PaymentEntity saved = paymentRepository.saveAndFlush(payment);
+            afterDepositStatusChange(saved, PaymentStatus.INITIATED);
+            return toInitiateResponse(saved);
+        }
+        if (method == PaymentMethod.MOBILE_MONEY && (momoPhone == null || momoPhone.isBlank())) {
+            throw new ApiException(400, "Enter the Mobile Money number to charge");
+        }
+        ensureProviderConfigured();
+        PaystackClient.InitiateResult result = paystackClient.initiate(key, amount, currency(), trimToNull(momoPhone));
+        PaymentEntity payment = new PaymentEntity();
+        payment.setReservationId(reservationId);
+        payment.setAmount(amount);
+        payment.setCurrency(currency());
+        payment.setMethod(method);
+        payment.setStatus(PaymentStatus.INITIATED);
+        payment.setPaystackReference(result.reference());
+        payment.setIdempotencyKey(key);
+        payment.setAuthorizationUrl(result.authorizationUrl());
+        payment.setMomoPhone(trimToNull(momoPhone));
+        payment.setProviderMessage(result.message());
+        return toInitiateResponse(paymentRepository.save(payment));
+    }
+
+    /** Re-checks an online deposit with the provider (for the "I've paid" button). */
+    @Transactional
+    public PaymentStatus verifyReservationDeposit(UUID paymentId, UUID reservationId) {
+        PaymentEntity payment = paymentRepository.findById(paymentId)
+                .filter(p -> reservationId.equals(p.getReservationId()))
+                .orElseThrow(() -> new ApiException(404, "Payment not found"));
+        if (payment.getStatus() == PaymentStatus.INITIATED || payment.getStatus() == PaymentStatus.PENDING) {
+            ensureProviderConfigured();
+            PaystackClient.VerifyResult verifyResult = paystackClient.verify(payment.getPaystackReference());
+            PaymentStatus previous = payment.getStatus();
+            applyStatusChange(payment, mapProviderStatus(verifyResult.providerStatus()), verifyResult.message());
+            afterDepositStatusChange(paymentRepository.save(payment), previous);
+        }
+        return payment.getStatus();
+    }
+
+    /** Voids a reservation's unfinished online deposit payments (the booking was released or cancelled). */
+    @Transactional
+    public void voidOpenReservationDeposits(UUID reservationId) {
+        for (PaymentEntity payment : paymentRepository.findByReservationIdAndStatusIn(reservationId,
+                List.of(PaymentStatus.INITIATED, PaymentStatus.PENDING))) {
+            payment.setStatus(PaymentStatus.VOIDED);
+            paymentRepository.save(payment);
+        }
+    }
+
+    /**
+     * Settles part of a bill from a held reservation deposit. Records a {@link PaymentMethod#RESERVATION_DEPOSIT}
+     * payment on the order (no money moves; the deposit was the real payment), so every "is it paid" check, receipt
+     * and report works as for any payment. The idempotency key is per reservation, so it can only happen once.
+     */
+    @Transactional
+    public PaymentEntity recordDepositCredit(OrderEntity order, BigDecimal amount, UUID reservationId, UUID staffId) {
+        if (order.getStatus() == OrderStatus.CANCELLED || order.getVoidedAt() != null) {
+            throw new ApiException(409, "Order is " + order.getStatus().name().toLowerCase());
+        }
+        String key = "rsvapply-" + reservationId;
+        if (paymentRepository.findByIdempotencyKey(key).isPresent()) {
+            throw new ApiException(409, "This reservation deposit has already been used");
+        }
+        PaymentEntity payment = new PaymentEntity();
+        payment.setId(UUID.randomUUID());
+        payment.setOrder(order);
+        payment.setAmount(amount);
+        payment.setCurrency(currency());
+        payment.setMethod(PaymentMethod.RESERVATION_DEPOSIT);
+        payment.setStatus(PaymentStatus.INITIATED);
+        payment.setPaystackReference("DEP-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
+        payment.setIdempotencyKey(key);
+        payment.setReceivedBy(staffId);
+        payment.setProviderMessage("Reservation deposit");
+        applyStatusChange(payment, PaymentStatus.SUCCESS, "Reservation deposit");
+        PaymentEntity saved = paymentRepository.saveAndFlush(payment);
+        refreshTableOccupancy(order);
+        realtimePublisher.publishPaymentStatusChanged(saved.getId(), order.getId(), PaymentStatus.INITIATED,
+                PaymentStatus.SUCCESS, saved.getAmount(), saved.getMethod());
+        return saved;
+    }
+
+    /** What is still to pay on an order (0 when settled), for deciding how much of a deposit to use. */
+    @Transactional(readOnly = true)
+    public BigDecimal outstandingOn(OrderEntity order) {
+        BigDecimal paid = paymentRepository.findByOrderIdAndStatus(order.getId(), PaymentStatus.SUCCESS).stream()
+                .map(PaymentEntity::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return order.getTotal().subtract(paid).max(BigDecimal.ZERO);
+    }
+
+    private void afterDepositStatusChange(PaymentEntity payment, PaymentStatus previous) {
+        if (payment.isReservationDeposit() && previous != payment.getStatus() && depositPayments != null) {
+            depositPayments.ifAvailable(listener -> listener.onDepositStatusChanged(payment, previous));
+        }
     }
 
     public Map<String, String> webhookOkResponse() {
@@ -890,7 +1135,9 @@ public class PaymentService {
                 applyStatusChange(payment, mapped, verifyResult.message());
                 paymentRepository.save(payment);
 
-                if (previous != payment.getStatus()) {
+                if (payment.isReservationDeposit()) {
+                    afterDepositStatusChange(payment, previous);
+                } else if (previous != payment.getStatus()) {
                     realtimePublisher.publishPaymentStatusChanged(
                             payment.getId(), payment.getOrder().getId(), previous, payment.getStatus(),
                             payment.getAmount(), payment.getMethod()
@@ -921,7 +1168,7 @@ public class PaymentService {
         if (payment.getMomoPhone() != null && !payment.getMomoPhone().isBlank()) {
             return Optional.of(payment.getMomoPhone().trim());
         }
-        UUID customerId = payment.getOrder().getCustomerUserId();
+        UUID customerId = payment.getOrder() == null ? null : payment.getOrder().getCustomerUserId();
         if (customerId == null) {
             return Optional.empty();
         }
