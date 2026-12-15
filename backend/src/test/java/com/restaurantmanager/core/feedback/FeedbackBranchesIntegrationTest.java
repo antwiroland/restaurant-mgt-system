@@ -120,9 +120,10 @@ class FeedbackBranchesIntegrationTest extends BaseIntegrationTest {
     @Test
     void guestWhoLeavesAPhone_getsTheReply_andSeesItOnTheTablePage() throws Exception {
         RestaurantTableEntity table = table();
-        String body = mockMvc.perform(post("/orders/public/dine-in")
+        tableAccess(table.getQrToken());
+        String body = mockMvc.perform(post("/orders/public/dine-in").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + jollof.getId() + "\",\"quantity\":1}]}"))
+                        .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + jollof.getId() + "\",\"quantity\":1}],\"guestPhone\":\"" + TABLE_GUEST_PHONE + "\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         UUID orderId = UUID.fromString(objectMapper.readTree(body).get("id").asText());
         OrderEntity order = orderRepository.findById(orderId).orElseThrow();
@@ -130,7 +131,7 @@ class FeedbackBranchesIntegrationTest extends BaseIntegrationTest {
         order.setServedAt(Instant.now());
         orderRepository.save(order);
 
-        String feedback = mockMvc.perform(post("/orders/public/dine-in/tables/" + table.getQrToken() + "/orders/" + orderId + "/feedback")
+        String feedback = mockMvc.perform(post("/orders/public/dine-in/tables/" + table.getQrToken() + "/orders/" + orderId + "/feedback").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"rating\":2,\"comment\":\"Slow\",\"guestName\":\"Efua\",\"guestPhone\":\"+233 24 000 1234\"}"))
                 .andExpect(status().isCreated())
@@ -140,7 +141,7 @@ class FeedbackBranchesIntegrationTest extends BaseIntegrationTest {
 
         mockMvc.perform(respond(feedbackId, bearer(admin))).andExpect(status().isOk());
         verify(whatsAppService).sendStatusUpdate(eq("+233240001234"), contains("Sorry"));
-        mockMvc.perform(get("/orders/public/dine-in/tables/" + table.getQrToken() + "/orders/" + orderId + "/rating"))
+        mockMvc.perform(get("/orders/public/dine-in/tables/" + table.getQrToken() + "/orders/" + orderId + "/rating").with(tableGuest()))
                 .andExpect(jsonPath("$.response").value("Sorry about that, your next drink is on us."));
     }
 

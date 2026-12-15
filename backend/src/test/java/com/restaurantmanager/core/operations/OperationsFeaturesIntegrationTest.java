@@ -166,14 +166,15 @@ class OperationsFeaturesIntegrationTest extends BaseIntegrationTest {
     @Test
     void givenGuestCallsWaiter_whenStaffResolve_thenStatusFollowsAndDuplicatesAreMerged() throws Exception {
         String token = table.getQrToken();
-        String first = mockMvc.perform(post("/tables/public/" + token + "/requests")
+        tableAccess(token);
+        String first = mockMvc.perform(post("/tables/public/" + token + "/requests").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"type\":\"CALL_WAITER\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.tableNumber").value("OPS1"))
                 .andReturn().getResponse().getContentAsString();
         String id = objectMapper.readTree(first).get("id").asText();
         // Second tap within the window returns the same request
-        mockMvc.perform(post("/tables/public/" + token + "/requests")
+        mockMvc.perform(post("/tables/public/" + token + "/requests").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"type\":\"CALL_WAITER\"}"))
                 .andExpect(jsonPath("$.id").value(id));
 
@@ -184,7 +185,7 @@ class OperationsFeaturesIntegrationTest extends BaseIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"RESOLVED\"}"))
                 .andExpect(jsonPath("$.status").value("RESOLVED"))
                 .andExpect(jsonPath("$.acknowledgedAt").isNotEmpty());
-        mockMvc.perform(get("/tables/public/" + token + "/requests"))
+        mockMvc.perform(get("/tables/public/" + token + "/requests").with(tableGuest()))
                 .andExpect(jsonPath("$[0].status").value("RESOLVED"));
         mockMvc.perform(get("/service-requests").header("Authorization", bearer(cashier)))
                 .andExpect(jsonPath("$.length()").value(0));

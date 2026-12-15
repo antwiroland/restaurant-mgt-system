@@ -19,6 +19,8 @@ import { useBrand } from "@/components/BrandProvider";
 import { TableServiceButtons } from "@/components/TableServiceButtons";
 import { Spinner } from "@/components/Spinner";
 import { isValidGuestPhone, loadGuestContact, saveGuestContact, type GuestContact } from "@/features/orders/guestContact";
+import { clearTableAccess, loadTableAccess } from "@/features/tables/tableAccess";
+import { TableAccessGate } from "@/components/TableAccessGate";
 import {
   createPublicDineInOrder,
   getMenuItemModifiers,
@@ -31,6 +33,7 @@ import {
   type TableScanRecord,
   linkTableSession,
   submitPublicDining,
+  verifyTableAccess,
   type DiningCourseRecord,
   type PublicDiningRecord,
 } from "@/lib/apiClient";
@@ -102,6 +105,13 @@ export default function GuestScanMenuPage() {
   const [courses, setCourses] = useState<DiningCourseRecord[]>([]);
   const [diningRefresh, setDiningRefresh] = useState(0);
   const [sessionRef, setSessionRef] = useState<string | undefined>(undefined);
+  /**
+   * Whether this device may see the table: "checking" until known; "verify" when another party is at the table and
+   * the guest must enter the phone number on its orders; "denied" after a number that does not match; "open" once
+   * the server has issued an access token (or the table is free and the guest is about to enter their number).
+   */
+  const [gate, setGate] = useState<"checking" | "verify" | "denied" | "open">("checking");
+  const [gateCheck, setGateCheck] = useState(0);
 
   // A returning guest on this device skips the phone step.
   useEffect(() => {
@@ -114,17 +124,34 @@ export default function GuestScanMenuPage() {
     setGuestChecked(true);
   }, []);
 
-  function submitGuest(event: React.FormEvent) {
+  async function submitGuest(event: React.FormEvent) {
     event.preventDefault();
     if (!isValidGuestPhone(guestPhoneInput)) {
       setGuestPhoneError("Enter your phone number, e.g. 024 123 4567");
       return;
     }
     const contact = { name: guestNameInput.trim(), phone: guestPhoneInput.trim() };
+    if (contact.phone !== guest?.phone || !loadTableAccess(token)) {
+      // The server checks the number against the table (and starts a new session if the table is free).
+      try {
+        await verifyTableAccess(token, contact.phone);
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        if (status === 403 && guest && editingGuest) {
+          setGuestPhoneError("Order with the phone number you entered for this table.");
+        } else if (status === 403) {
+          setGate("denied");
+        } else {
+          setGuestPhoneError(err instanceof Error ? err.message : "Could not check the number. Please try again.");
+        }
+        return;
+      }
+    }
     saveGuestContact(contact);
     setGuest(contact);
     setGuestPhoneError("");
     setEditingGuest(false);
+    setGateCheck((value) => value + 1); // load the table now that this device has access
   }
 
   useEffect(() => {
@@ -179,15 +206,76 @@ export default function GuestScanMenuPage() {
       .finally(() => setLoading(false));
   }, [token]);
 
+  // Decide whether this device may see the table before anything about its orders is loaded.
   useEffect(() => {
+    if (!token || !table || !guestChecked || gate !== "checking") return;
+    let cancelled = false;
+    void (async () => {
+      if (loadTableAccess(token)) {
+        try {
+          await getPublicTableTracking(token); // the server still accepts this device's access
+          if (!cancelled) setGate("open");
+          return;
+        } catch (err) {
+          if ((err as { status?: number }).status !== 403) {
+            if (!cancelled) setGate("open");
+            return;
+          }
+          clearTableAccess(token); // ended or expired: check again
+        }
+      }
+      if (table.requiresVerification) {
+        if (!cancelled) setGate("verify");
+        return;
+      }
+      // A free table: the guest's phone number starts a new session (asked for below if not known yet).
+      if (guest) {
+        try {
+          await verifyTableAccess(token, guest.phone);
+        } catch (err) {
+          if (!cancelled && (err as { status?: number }).status === 403) {
+            setGate("verify"); // someone sat down in the meantime
+            return;
+          }
+        }
+      }
+      if (!cancelled) setGate("open");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, table, guestChecked, guest, gate]);
+
+  // Access lost while the page is open (the session ended and another party sat down): scan the table again.
+  const recheckAccess = useCallback(() => {
     if (!token) return;
-    getPublicTableTracking(token)
-      .then(setTrackedOrders)
+    clearTableAccess(token);
+    getTableScan(token)
+      .then((next) => {
+        setTrackedOrders([]);
+        setTable(next);
+        setGate("checking");
+        setGateCheck((value) => value + 1);
+      })
       .catch(() => {});
   }, [token]);
 
+  const refreshTracking = useCallback(() => {
+    if (!token || !loadTableAccess(token)) return; // nothing to show until the guest has entered their number
+    getPublicTableTracking(token)
+      .then(setTrackedOrders)
+      .catch((err) => {
+        if ((err as { status?: number }).status === 403) recheckAccess();
+      });
+  }, [token, recheckAccess]);
+
   useEffect(() => {
-    if (!token) return;
+    if (gate !== "open") return;
+    refreshTracking();
+  }, [gate, refreshTracking, gateCheck]);
+
+  useEffect(() => {
+    if (!token || gate !== "open") return;
     const wsUrl = process.env.NEXT_PUBLIC_BACKEND_WS_URL ?? "ws://localhost:8080/ws";
     const client = new Client({
       brokerURL: wsUrl,
@@ -195,7 +283,7 @@ export default function GuestScanMenuPage() {
       onConnect: () => {
         setRealtimeConnected(true);
         client.subscribe(`/topic/public.tables.${token}.orders`, () => {
-          getPublicTableTracking(token).then(setTrackedOrders).catch(() => {});
+          refreshTracking();
           setLiveTick((tick) => tick + 1);
         });
       },
@@ -207,7 +295,7 @@ export default function GuestScanMenuPage() {
       setRealtimeConnected(false);
       client.deactivate();
     };
-  }, [token]);
+  }, [token, gate, refreshTracking]);
 
   const categories = useMemo(() => {
     const names = Array.from(new Set(menu.map((item) => item.categoryName))).sort((a, b) => a.localeCompare(b));
@@ -389,7 +477,7 @@ export default function GuestScanMenuPage() {
         setCartOpen(false);
         setDiningRefresh((value) => value + 1);
         window.scrollTo({ top: 0, behavior: "smooth" });
-        getPublicTableTracking(token).then(setTrackedOrders).catch(() => {});
+        refreshTracking();
         return;
       }
       const order = await createPublicDineInOrder({
@@ -409,7 +497,7 @@ export default function GuestScanMenuPage() {
       setMessage(`Order #${order.id.slice(0, 8).toUpperCase()} is on its way to the kitchen.`);
       setCartOpen(false);
       window.scrollTo({ top: 0, behavior: "smooth" });
-      getPublicTableTracking(token).then(setTrackedOrders).catch(() => {});
+      refreshTracking();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not place order");
     } finally {
@@ -438,6 +526,29 @@ export default function GuestScanMenuPage() {
     addConfiguredItem(item);
   }
 
+  if (token && table && (gate === "verify" || gate === "denied")) {
+    return (
+      <TableAccessGate
+        tableToken={token}
+        tableNumber={table.tableNumber}
+        initiallyDenied={gate === "denied"}
+        initialPhone={gate === "denied" ? "" : guest?.phone ?? ""}
+        onVerified={(phone) => {
+          const contact = { name: guest?.name ?? "", phone };
+          saveGuestContact(contact);
+          setGuest(contact);
+          setGuestPhoneInput(phone);
+          setEditingGuest(false);
+          setGate("open");
+          setGateCheck((value) => value + 1);
+        }}
+      />
+    );
+  }
+  const opened = gate === "open";
+  // the table's live panels need the access token, which a free table issues once the guest gives their number
+  const tableShown = opened && !!guest;
+
   return (
     <main className="min-h-dvh bg-ivory pb-32">
       {/* Header */}
@@ -460,7 +571,7 @@ export default function GuestScanMenuPage() {
       <div className="mx-auto max-w-3xl px-4">
         {/* Status messages + live orders */}
         <div className="-mt-3 grid gap-3">
-          {token && table ? <TableServiceButtons token={token} /> : null}
+          {token && table && tableShown ? <TableServiceButtons token={token} /> : null}
           {error ? (
             <p className="alert alert-danger shadow-sm" role="alert"><Icon name="alert" size={18} className="mt-0.5 shrink-0" />{error}</p>
           ) : null}
@@ -468,8 +579,8 @@ export default function GuestScanMenuPage() {
             <p className="alert alert-success shadow-sm" role="status"><Icon name="checkCircle" size={18} className="mt-0.5 shrink-0" />{message}</p>
           ) : null}
 
-          {token && table ? <DiningCoursesPanel token={token} refreshKey={diningRefresh + liveTick} sessionRef={sessionRef} onLoaded={onDiningLoaded} /> : null}
-          {token ? <GuestRatePrompt tableToken={token} shownOrderIds={trackedOrders.map((o) => o.orderId)} refreshKey={liveTick} /> : null}
+          {token && table && tableShown ? <DiningCoursesPanel token={token} refreshKey={diningRefresh + liveTick} sessionRef={sessionRef} onLoaded={onDiningLoaded} /> : null}
+          {token && tableShown ? <GuestRatePrompt tableToken={token} shownOrderIds={trackedOrders.map((o) => o.orderId)} refreshKey={liveTick} /> : null}
 
           {recentOrders.length > 0 ? (
             <section className="rounded-2xl border border-line bg-surface p-4 shadow-sm" aria-labelledby="your-orders">
@@ -516,7 +627,14 @@ export default function GuestScanMenuPage() {
           ) : null}
         </div>
 
-        {guestChecked && (!guest || editingGuest) ? (
+        {!opened ? (
+          <div className="mt-6 grid gap-3" aria-busy="true">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-28 w-full" />
+          </div>
+        ) : null}
+
+        {opened && guestChecked && (!guest || editingGuest) ? (
           <form className="mt-5 grid gap-4 rounded-2xl border border-line bg-surface p-5 shadow-sm" onSubmit={submitGuest} aria-labelledby="guest-title">
             <div>
               <h1 id="guest-title" className="font-display text-xl font-extrabold">{guest ? "Your details" : `Welcome${table ? ` to table ${table.tableNumber}` : ""}`}</h1>
@@ -543,14 +661,14 @@ export default function GuestScanMenuPage() {
           </form>
         ) : null}
 
-        {guest && !editingGuest ? (
+        {opened && guest && !editingGuest ? (
           <p className="mt-4 flex items-center justify-between gap-2 text-sm text-ink-soft">
             <span>Ordering as <span className="font-semibold text-ink">{guest.name || guest.phone}</span>{guest.name ? ` · ${guest.phone}` : ""}</span>
             <button type="button" className="font-semibold text-brand underline-offset-2 hover:underline" onClick={() => setEditingGuest(true)}>Change</button>
           </p>
         ) : null}
 
-        {!guest || editingGuest ? null : loading ? (
+        {!opened || !guest || editingGuest ? null : loading ? (
           <div className="mt-6 grid gap-3">
             <Skeleton className="h-10 w-full" />
             {Array.from({ length: 6 }).map((_, index) => <Skeleton key={index} className="h-28 w-full" />)}

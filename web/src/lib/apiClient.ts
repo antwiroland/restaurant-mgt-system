@@ -1,3 +1,5 @@
+import { TABLE_ACCESS_HEADER, guardedTableToken, loadTableAccess, saveTableAccess } from "@/features/tables/tableAccess";
+
 export type TokenPair = { accessToken: string; refreshToken: string; expiresAtEpochMs: number };
 
 export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "CUSTOMER" | "RIDER" | "HR" | "CHEF" | "STORE";
@@ -374,6 +376,8 @@ export type TableScanRecord = {
   tableId: string;
   tableNumber: string;
   status: "AVAILABLE" | "OCCUPIED" | "RESERVED" | "CLOSED";
+  /** Another party's orders are open at the table: the guest must enter the phone number on them first. */
+  requiresVerification?: boolean;
 };
 
 export type MenuItemRecord = {
@@ -704,6 +708,12 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   for (const [name, value] of Object.entries(options.headers ?? {})) {
     headers.set(name, value);
   }
+  // Guest table pages: the server only answers with the access token issued after the phone number was checked.
+  const tableToken = guardedTableToken(path, options.body);
+  if (tableToken && !headers.has(TABLE_ACCESS_HEADER)) {
+    const access = loadTableAccess(tableToken);
+    if (access) headers.set(TABLE_ACCESS_HEADER, access);
+  }
 
   const response = await fetch(`${API_PREFIX}${path}`, {
     method: options.method ?? "GET",
@@ -1012,6 +1022,26 @@ export async function getTableScan(tableToken: string): Promise<TableScanRecord>
     method: "POST",
     body: { qrToken: tableToken },
   });
+}
+
+export type TableAccessGrant = {
+  accessToken: string;
+  expiresAt: string;
+  tableNumber: string;
+  joinedExistingSession: boolean;
+};
+
+/**
+ * Enters the guest's phone number for a table. On success the access token is kept on this device for the table's
+ * pages. A number that does not match an occupied table fails with 403 and the generic "Table Occupied" message.
+ */
+export async function verifyTableAccess(tableToken: string, phone: string): Promise<TableAccessGrant> {
+  const grant = await apiRequest<TableAccessGrant>(`/tables/public/${encodeURIComponent(tableToken)}/access`, {
+    method: "POST",
+    body: { phone },
+  });
+  saveTableAccess(tableToken, grant.accessToken, grant.expiresAt);
+  return grant;
 }
 
 export async function getPublicMenuItems(): Promise<MenuItemRecord[]> {
@@ -2523,11 +2553,13 @@ export type GuestRatingPromptRecord = {
 };
 
 export async function getGuestRatingPrompt(tableToken: string, orderId: string): Promise<GuestRatingPromptRecord | null> {
+  const access = loadTableAccess(tableToken);
   const response = await fetch(
     `${API_PREFIX}/orders/public/dine-in/tables/${encodeURIComponent(tableToken)}/orders/${encodeURIComponent(orderId)}/rating`,
-    { cache: "no-store" },
+    { cache: "no-store", headers: access ? { [TABLE_ACCESS_HEADER]: access } : undefined },
   );
-  if (response.status === 404 || response.status === 410) return null;
+  // 403: this device no longer has access to the table (session over or token expired): nothing to rate here.
+  if (response.status === 403 || response.status === 404 || response.status === 410) return null;
   if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
   return (await response.json()) as GuestRatingPromptRecord;
 }

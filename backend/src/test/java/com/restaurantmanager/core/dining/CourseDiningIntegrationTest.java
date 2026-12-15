@@ -111,6 +111,7 @@ class CourseDiningIntegrationTest extends BaseIntegrationTest {
         table.setQrToken("t05-" + UUID.randomUUID());
         table.setBranch(osu);
         table = restaurantTableRepository.save(table);
+        tableAccess(table.getQrToken(), "0244123456");
 
         starter = createCourse(adminAuth, "Starter", 10);
         main = createCourse(adminAuth, "Main Course", 30);
@@ -191,8 +192,15 @@ class CourseDiningIntegrationTest extends BaseIntegrationTest {
         assertThat(meal.get("tableNumber").asText()).isEqualTo("05");
         assertThat(meal.get("courses")).hasSize(2);
 
-        // The guest then adds dessert from their phone: same meal.
-        guestOrder(List.of(line(cake, 1, dessert)));
+        // A guest scanning the QR code cannot open a table the waiter started: no phone number of theirs is on it.
+        mockMvc.perform(post("/tables/public/" + table.getQrToken() + "/access").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"0244123456\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("Table Occupied. Please scan a different table."));
+        guestOrder(List.of(line(cake, 1, dessert)), 403);
+        // The waiter adds dessert: same meal.
+        perform(post("/dining/tables/" + table.getId() + "/items")
+                .content(body(Map.of("items", List.of(line(cake, 1, dessert))))), waiterAuth).andExpect(status().isOk());
         JsonNode active = json(perform(get("/dining/tables/" + table.getId() + "/active-order"), waiterAuth).andExpect(status().isOk()));
         assertThat(active.get("id").asText()).isEqualTo(meal.get("id").asText());
         assertThat(active.get("courses")).hasSize(3);
@@ -469,7 +477,7 @@ class CourseDiningIntegrationTest extends BaseIntegrationTest {
         guestOrder(List.of(line(soup, 1, starter)));
         requestNext().andExpect(status().isOk());
         for (String type : List.of("CALL_WAITER", "BILL")) {
-            mockMvc.perform(post("/tables/public/" + table.getQrToken() + "/requests").contentType(MediaType.APPLICATION_JSON)
+            mockMvc.perform(post("/tables/public/" + table.getQrToken() + "/requests").with(tableGuest()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"type\":\"" + type + "\"}"))
                     .andExpect(status().isCreated()).andExpect(jsonPath("$.type").value(type));
         }
@@ -489,19 +497,19 @@ class CourseDiningIntegrationTest extends BaseIntegrationTest {
     }
 
     private JsonNode guestOrderTo(String token, List<Map<String, Object>> lines, int expected) throws Exception {
-        String response = mockMvc.perform(post("/dining/public/tables/" + token + "/items").contentType(MediaType.APPLICATION_JSON)
+        String response = mockMvc.perform(post("/dining/public/tables/" + token + "/items").with(tableGuest()).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("items", lines, "guestPhone", "0244123456", "guestName", "Abena"))))
                 .andExpect(status().is(expected)).andReturn().getResponse().getContentAsString();
         return expected == 200 ? readJson(response) : null;
     }
 
     private ResultActions requestNext() throws Exception {
-        return mockMvc.perform(post("/dining/public/tables/" + table.getQrToken() + "/request-next-course")
+        return mockMvc.perform(post("/dining/public/tables/" + table.getQrToken() + "/request-next-course").with(tableGuest())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"sessionRef\":\"phone-1\"}"));
     }
 
     private JsonNode publicView() throws Exception {
-        return readJson(mockMvc.perform(get("/dining/public/tables/" + table.getQrToken())).andExpect(status().isOk())
+        return readJson(mockMvc.perform(get("/dining/public/tables/" + table.getQrToken()).with(tableGuest())).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
     }
 

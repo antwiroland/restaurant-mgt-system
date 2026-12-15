@@ -50,7 +50,7 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
         mockMvc.perform(post("/orders")
                         .header("Authorization", "Bearer " + accessToken(customer))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"type\":\"DINE_IN\",\"tableId\":\"" + table.getId() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":2}]}"))
+                        .content("{\"type\":\"DINE_IN\",\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":2}]}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("PENDING"));
     }
@@ -371,7 +371,7 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
         mockMvc.perform(post("/orders")
                         .header("Authorization", "Bearer " + accessToken(customer))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"type\":\"DINE_IN\",\"tableId\":\"" + table.getId() + "\",\"items\":[{\"menuItemId\":\""
+                        .content("{\"type\":\"DINE_IN\",\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\""
                                 + item.getId() + "\",\"quantity\":1}]}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.tableId").value(table.getId().toString()));
@@ -379,7 +379,7 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
         mockMvc.perform(post("/orders")
                         .header("Authorization", "Bearer " + accessToken(customer))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"type\":\"DINE_IN\",\"tableId\":\"" + table.getId() + "\",\"items\":[{\"menuItemId\":\""
+                        .content("{\"type\":\"DINE_IN\",\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\""
                                 + item.getId() + "\",\"quantity\":2}]}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.tableId").value(table.getId().toString()));
@@ -394,7 +394,7 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
         mockMvc.perform(post("/orders")
                 .header("Authorization", "Bearer " + accessToken(customer))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"type\":\"DINE_IN\",\"tableId\":\"" + table.getId() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":1}]}"))
+                .content("{\"type\":\"DINE_IN\",\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":1}]}"))
                 .andExpect(status().isCreated());
         mockMvc.perform(post("/orders/dine-in/tables/" + table.getId() + "/close")
                         .header("Authorization", "Bearer " + accessToken(cashier)))
@@ -406,10 +406,11 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
         UserEntity manager = createUser("M8", "+2332700000088", "m8@x.com", "secret123", Role.MANAGER);
         RestaurantTableEntity table = createTable("P4T8R");
         MenuItemEntity item = createMenuItem("Dish8R", "22.00");
+        tableAccess(table.getQrToken());
 
-        mockMvc.perform(post("/orders/public/dine-in")
+        mockMvc.perform(post("/orders/public/dine-in").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":2}]}"))
+                        .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":2}],\"guestPhone\":\"" + TABLE_GUEST_PHONE + "\"}"))
                 .andExpect(status().isCreated());
 
         mockMvc.perform(post("/orders/dine-in/tables/" + table.getId() + "/reverse")
@@ -425,18 +426,19 @@ class OrderPhase4IntegrationTest extends BaseIntegrationTest {
     void givenPublicQrOrders_whenFetchingTableBill_thenOutstandingTotalAggregatesAcrossOrders() throws Exception {
         RestaurantTableEntity table = createTable("P4TBILL");
         MenuItemEntity item = createMenuItem("DishBill", "10.00");
+        tableAccess(table.getQrToken());
 
-        mockMvc.perform(post("/orders/public/dine-in")
+        mockMvc.perform(post("/orders/public/dine-in").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":1}]}"))
+                        .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":1}],\"guestPhone\":\"" + TABLE_GUEST_PHONE + "\"}"))
                 .andExpect(status().isCreated());
 
-        mockMvc.perform(post("/orders/public/dine-in")
+        mockMvc.perform(post("/orders/public/dine-in").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":2}]}"))
+                        .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + item.getId() + "\",\"quantity\":2}],\"guestPhone\":\"" + TABLE_GUEST_PHONE + "\"}"))
                 .andExpect(status().isCreated());
 
-        mockMvc.perform(get("/orders/public/dine-in/tables/" + table.getQrToken() + "/bill"))
+        mockMvc.perform(get("/orders/public/dine-in/tables/" + table.getQrToken() + "/bill").with(tableGuest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.activeOrderCount").value(2))
                 .andExpect(jsonPath("$.totalOrdered").value(30.0))

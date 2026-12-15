@@ -62,11 +62,12 @@ class GuestTableAndPickupBoardIntegrationTest extends BaseIntegrationTest {
         mockMvc.perform(get("/tables").header("Authorization", "Bearer " + accessToken(cashier)))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(post("/orders/public/dine-in").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/orders/public/dine-in").with(tableGuest()).contentType(MediaType.APPLICATION_JSON)
                         .content(guestOrderBody(table, "Ama", "not a phone")))
                 .andExpect(status().isBadRequest());
 
-        JsonNode order = json(mockMvc.perform(post("/orders/public/dine-in").contentType(MediaType.APPLICATION_JSON)
+        tableAccess(table.getQrToken(), "024 400 0001");
+        JsonNode order = json(mockMvc.perform(post("/orders/public/dine-in").with(tableGuest()).contentType(MediaType.APPLICATION_JSON)
                         .content(guestOrderBody(table, "Ama", "024 400 0001")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.guestName").value("Ama"))
@@ -75,7 +76,7 @@ class GuestTableAndPickupBoardIntegrationTest extends BaseIntegrationTest {
         assertThat(order.get("notes").asText()).isEqualTo("No pepper");
 
         // the guest's own tracking shows the order, its total and what is paid, but never the phone number
-        String tracking = mockMvc.perform(get("/orders/public/dine-in/tables/" + table.getQrToken() + "/tracking"))
+        String tracking = mockMvc.perform(get("/orders/public/dine-in/tables/" + table.getQrToken() + "/tracking").with(tableGuest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].total").value(40.0))
                 .andExpect(jsonPath("$[0].amountPaid").value(0))
@@ -99,30 +100,30 @@ class GuestTableAndPickupBoardIntegrationTest extends BaseIntegrationTest {
         UUID orderId = guestOrder(table);
         String base = "/orders/public/dine-in/tables/" + table.getQrToken() + "/orders/" + orderId;
 
-        mockMvc.perform(post("/orders/public/dine-in/tables/wrong/orders/" + orderId + "/pay")
+        mockMvc.perform(post("/orders/public/dine-in/tables/wrong/orders/" + orderId + "/pay").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON).content(payBody("k-wrong")))
                 .andExpect(status().isNotFound());
 
         String reference = payWhole(base, "k-1");
         assertThat(paymentRepository.findByPaystackReference(reference).orElseThrow().getAmount()).isEqualByComparingTo("40.00");
         assertThat(payWhole(base, "k-1")).isEqualTo(reference); // same key, same payment
-        mockMvc.perform(post(base + "/pay").contentType(MediaType.APPLICATION_JSON).content(payBody("k-2")))
+        mockMvc.perform(post(base + "/pay").with(tableGuest()).contentType(MediaType.APPLICATION_JSON).content(payBody("k-2")))
                 .andExpect(status().isConflict()); // one already waiting for approval
 
         succeed(reference);
         assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.CONFIRMED);
-        mockMvc.perform(get("/orders/public/dine-in/tables/" + table.getQrToken() + "/tracking"))
+        mockMvc.perform(get("/orders/public/dine-in/tables/" + table.getQrToken() + "/tracking").with(tableGuest()))
                 .andExpect(jsonPath("$[0].amountPaid").value(40.0));
-        mockMvc.perform(post(base + "/pay").contentType(MediaType.APPLICATION_JSON).content(payBody("k-3")))
+        mockMvc.perform(post(base + "/pay").with(tableGuest()).contentType(MediaType.APPLICATION_JSON).content(payBody("k-3")))
                 .andExpect(status().isConflict()); // already paid
 
         // a split bill is paid share by share
         RestaurantTableEntity other = table("G3");
         UUID splitOrder = guestOrder(other);
         String otherBase = "/orders/public/dine-in/tables/" + other.getQrToken() + "/orders/" + splitOrder;
-        mockMvc.perform(post(otherBase + "/splits").contentType(MediaType.APPLICATION_JSON).content("{\"parts\":2}"))
+        mockMvc.perform(post(otherBase + "/splits").with(tableGuest()).contentType(MediaType.APPLICATION_JSON).content("{\"parts\":2}"))
                 .andExpect(status().isOk());
-        mockMvc.perform(post(otherBase + "/pay").contentType(MediaType.APPLICATION_JSON).content(payBody("k-4")))
+        mockMvc.perform(post(otherBase + "/pay").with(tableGuest()).contentType(MediaType.APPLICATION_JSON).content(payBody("k-4")))
                 .andExpect(status().isConflict());
     }
 
@@ -303,7 +304,8 @@ class GuestTableAndPickupBoardIntegrationTest extends BaseIntegrationTest {
     }
 
     private UUID guestOrder(RestaurantTableEntity table) throws Exception {
-        String body = mockMvc.perform(post("/orders/public/dine-in").contentType(MediaType.APPLICATION_JSON)
+        tableAccess(table.getQrToken(), "+233 24 400 0002");
+        String body = mockMvc.perform(post("/orders/public/dine-in").with(tableGuest()).contentType(MediaType.APPLICATION_JSON)
                         .content(guestOrderBody(table, "Kofi", "+233 24 400 0002")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.guestPhone").value("+233244000002"))
@@ -312,7 +314,7 @@ class GuestTableAndPickupBoardIntegrationTest extends BaseIntegrationTest {
     }
 
     private String payWhole(String base, String key) throws Exception {
-        String body = mockMvc.perform(post(base + "/pay").contentType(MediaType.APPLICATION_JSON).content(payBody(key)))
+        String body = mockMvc.perform(post(base + "/pay").with(tableGuest()).contentType(MediaType.APPLICATION_JSON).content(payBody(key)))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         return json(body).get("paystackReference").asText();

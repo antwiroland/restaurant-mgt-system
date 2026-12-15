@@ -20,6 +20,10 @@ import com.restaurantmanager.core.security.SecurityGuardService;
 import com.restaurantmanager.core.reservation.ReservationRepository;
 import com.restaurantmanager.core.security.JwtService;
 import com.restaurantmanager.core.table.RestaurantTableRepository;
+import com.restaurantmanager.core.table.access.TableGuestAccessRepository;
+import com.restaurantmanager.core.table.access.TableGuestAccessService;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import com.restaurantmanager.core.user.UserEntity;
 import com.restaurantmanager.core.user.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +61,8 @@ public abstract class BaseIntegrationTest {
 
     @Autowired
     protected MockMvc mockMvc;
+    @Autowired
+    protected TableGuestAccessRepository tableGuestAccessRepository;
     @Autowired
     protected ObjectMapper objectMapper;
     @Autowired
@@ -200,6 +206,7 @@ public abstract class BaseIntegrationTest {
         storeTestCleanup.clean();
         hrTestCleanup.clean();
         serviceRequestRepository.deleteAll();
+        tableGuestAccessRepository.deleteAll();
         printerRepository.deleteAll();
         pushDeviceRepository.deleteAll();
         favouriteRepository.deleteAll();
@@ -269,6 +276,62 @@ public abstract class BaseIntegrationTest {
         user.setRole(role);
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
         return userRepository.save(user);
+    }
+
+    /** Default phone number guests use for a table's QR pages in tests. */
+    protected static final String TABLE_GUEST_PHONE = "0244000111";
+
+    /** Enters a phone number for the table behind a QR token and returns the access token the guest pages need. */
+    protected String tableAccess(String qrToken, String phone) throws Exception {
+        String body = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/tables/public/" + qrToken + "/access").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"" + phone + "\"}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String token = objectMapper.readTree(body).get("accessToken").asText();
+        lastTableAccess.put(qrToken, token);
+        return token;
+    }
+
+    /** The access token from the latest {@link #tableAccess} call per table QR token. */
+    private final java.util.Map<String, String> lastTableAccess = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Sends the latest access token verified for the table the request is about: the QR token in the path
+     * ({@code /tables/{token}/...}) or, for placing an order, the {@code tableToken} in the JSON body.
+     */
+    protected RequestPostProcessor tableGuest() {
+        return request -> {
+            String qrToken = null;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("/tables/(?:public/)?([^/]+)").matcher(request.getRequestURI());
+            if (m.find()) {
+                qrToken = m.group(1);
+            } else {
+                try {
+                    var tableToken = objectMapper.readTree(request.getContentAsByteArray()).get("tableToken");
+                    qrToken = tableToken == null ? null : tableToken.asText();
+                } catch (java.io.IOException ignored) {
+                    // not JSON
+                }
+            }
+            String token = qrToken == null ? null : lastTableAccess.get(qrToken);
+            if (token != null) {
+                request.addHeader(TableGuestAccessService.HEADER, token);
+            }
+            return request;
+        };
+    }
+
+    protected String tableAccess(String qrToken) throws Exception {
+        return tableAccess(qrToken, TABLE_GUEST_PHONE);
+    }
+
+    /** Sends the table access token, as the guest's QR page does. */
+    protected static RequestPostProcessor tableGuest(String accessToken) {
+        return request -> {
+            request.addHeader(TableGuestAccessService.HEADER, accessToken);
+            return request;
+        };
     }
 
     protected String accessToken(UserEntity user) {

@@ -52,7 +52,7 @@ class GuestRatingWindowIntegrationTest extends BaseIntegrationTest {
         UUID order = guestOrder(token);
 
         // Still cooking: the phone keeps it, nothing to rate yet
-        mockMvc.perform(get(rating(token, order)))
+        mockMvc.perform(get(rating(token, order)).with(tableGuest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rateable").value(false))
                 .andExpect(jsonPath("$.orderNumber").value(order.toString().substring(0, 8).toUpperCase()));
@@ -60,18 +60,18 @@ class GuestRatingWindowIntegrationTest extends BaseIntegrationTest {
         serve(order);
         payCash(order);
         // The table's pages no longer show it (the sitting is over)...
-        assertThat(json(mockMvc.perform(get("/orders/public/dine-in/tables/" + token + "/tracking"))
+        assertThat(json(mockMvc.perform(get("/orders/public/dine-in/tables/" + token + "/tracking").with(tableGuest()))
                 .andReturn().getResponse().getContentAsString())).isEmpty();
         // ...but the phone that placed it can still rate it
-        mockMvc.perform(get(rating(token, order)))
+        mockMvc.perform(get(rating(token, order)).with(tableGuest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rateable").value(true))
                 .andExpect(jsonPath("$.rated").value(false))
                 .andExpect(jsonPath("$.rateUntil").isNotEmpty());
-        mockMvc.perform(post("/orders/public/dine-in/tables/" + token + "/orders/" + order + "/feedback")
+        mockMvc.perform(post("/orders/public/dine-in/tables/" + token + "/orders/" + order + "/feedback").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"rating\":5,\"comment\":\"Lovely\"}"))
                 .andExpect(status().isCreated());
-        mockMvc.perform(get(rating(token, order))).andExpect(jsonPath("$.rated").value(true));
+        mockMvc.perform(get(rating(token, order)).with(tableGuest())).andExpect(jsonPath("$.rated").value(true));
     }
 
     @Test
@@ -83,8 +83,8 @@ class GuestRatingWindowIntegrationTest extends BaseIntegrationTest {
         payCash(order);
         jdbcTemplate.update("UPDATE orders SET served_at = ? WHERE id = ?", Timestamp.from(Instant.now().minusSeconds(2 * 3600 + 60)), order);
 
-        mockMvc.perform(get(rating(token, order))).andExpect(status().isGone());
-        mockMvc.perform(post("/orders/public/dine-in/tables/" + token + "/orders/" + order + "/feedback")
+        mockMvc.perform(get(rating(token, order)).with(tableGuest())).andExpect(status().isGone());
+        mockMvc.perform(post("/orders/public/dine-in/tables/" + token + "/orders/" + order + "/feedback").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"rating\":4}"))
                 .andExpect(status().isGone());
     }
@@ -94,13 +94,14 @@ class GuestRatingWindowIntegrationTest extends BaseIntegrationTest {
         RestaurantTableEntity table = table("R3");
         RestaurantTableEntity other = table("R4");
         UUID order = guestOrder(table.getQrToken());
-        mockMvc.perform(get(rating(other.getQrToken(), order))).andExpect(status().isNotFound());
+        tableAccess(other.getQrToken(), "0244000009"); // verified at the other table: still not that table's order
+        mockMvc.perform(get(rating(other.getQrToken(), order)).with(tableGuest())).andExpect(status().isNotFound());
 
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/orders/" + order)
                         .header("Authorization", "Bearer " + accessToken(cashier))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Changed mind\"}"))
                 .andExpect(status().is2xxSuccessful());
-        mockMvc.perform(get(rating(table.getQrToken(), order))).andExpect(status().isGone());
+        mockMvc.perform(get(rating(table.getQrToken(), order)).with(tableGuest())).andExpect(status().isGone());
     }
 
     private static String rating(String token, UUID order) {
@@ -123,7 +124,8 @@ class GuestRatingWindowIntegrationTest extends BaseIntegrationTest {
     }
 
     private UUID guestOrder(String token) throws Exception {
-        String body = mockMvc.perform(post("/orders/public/dine-in").contentType(MediaType.APPLICATION_JSON)
+        tableAccess(token, "0244000009");
+        String body = mockMvc.perform(post("/orders/public/dine-in").with(tableGuest()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"tableToken\":\"" + token + "\",\"guestPhone\":\"0244000009\","
                                 + "\"items\":[{\"menuItemId\":\"" + jollof.getId() + "\",\"quantity\":1}]}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();

@@ -2,7 +2,7 @@
 
 import { Client } from "@stomp/stompjs";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Skeleton } from "@/components/Skeleton";
 import { Icon } from "@/components/Icon";
@@ -21,6 +21,7 @@ function toMoney(value: string): number {
 export default function PublicBillPage() {
   const brand = useBrand();
   const params = useParams<{ token: string }>();
+  const router = useRouter();
   const [bill, setBill] = useState<TableBillRecord | null>(null);
   const [orders, setOrders] = useState<PublicOrderTrackingRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,9 +46,16 @@ export default function PublicBillPage() {
     }
     setLoading(true);
     loadData(token)
-      .catch((err) => setError(err instanceof Error ? err.message : "Could not load table bill"))
+      .catch((err) => {
+        // No access to this table on this device yet: the table page asks for the phone number first.
+        if ((err as { status?: number }).status === 403) {
+          router.replace(`/scan/${encodeURIComponent(token)}`);
+          return;
+        }
+        setError(err instanceof Error ? err.message : "Could not load table bill");
+      })
       .finally(() => setLoading(false));
-  }, [params]);
+  }, [params, router]);
 
   useEffect(() => {
     const token = params?.token;

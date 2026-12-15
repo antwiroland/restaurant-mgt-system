@@ -34,6 +34,8 @@ class TableSittingIntegrationTest extends BaseIntegrationTest {
     private UserEntity cashier;
     private UserEntity chef;
     private UserEntity manager;
+    /** The access token of the guest the test is acting as (from entering their phone number on the QR page). */
+    private String guest;
 
     @BeforeEach
     void setUpData() {
@@ -49,8 +51,8 @@ class TableSittingIntegrationTest extends BaseIntegrationTest {
         String token = table.getQrToken();
 
         // Party 1 orders, calls the waiter, eats, pays
-        UUID first = guestOrder(token, "Ama");
-        mockMvc.perform(post("/tables/public/" + token + "/requests").contentType(MediaType.APPLICATION_JSON)
+        UUID first = guestOrder(token, "Ama", "0244000009");
+        mockMvc.perform(post("/tables/public/" + token + "/requests").with(tableGuest(guest)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"type\":\"CALL_WAITER\",\"note\":\"More water\"}")).andExpect(status().isCreated());
         assertThat(tracking(token)).hasSize(1);
         assertThat(bill(token).get("totalOrdered").decimalValue()).isEqualByComparingTo("40");
@@ -70,7 +72,7 @@ class TableSittingIntegrationTest extends BaseIntegrationTest {
         assertThat(requests(token)).isEmpty();
 
         // Party 2 orders: they see only their own order and bill
-        UUID second = guestOrder(token, "Kofi");
+        UUID second = guestOrder(token, "Kofi", "0244000010");
         JsonNode mine = tracking(token);
         assertThat(mine).hasSize(1);
         assertThat(mine.get(0).get("orderId").asText()).isEqualTo(second.toString());
@@ -82,8 +84,8 @@ class TableSittingIntegrationTest extends BaseIntegrationTest {
     void guestWhoPaidUpFront_keepsTrackingTheirOrderUntilItIsServed() throws Exception {
         RestaurantTableEntity table = table("S2");
         String token = table.getQrToken();
-        UUID order = guestOrder(token, "Esi");
-        String reference = json(mockMvc.perform(post("/orders/public/dine-in/tables/" + token + "/orders/" + order + "/pay")
+        UUID order = guestOrder(token, "Esi", "0244000009");
+        String reference = json(mockMvc.perform(post("/orders/public/dine-in/tables/" + token + "/orders/" + order + "/pay").with(tableGuest(guest))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"momoPhone\":\"0244000001\",\"idempotencyKey\":\"s2\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("paystackReference").asText();
         succeed(reference);
@@ -100,7 +102,7 @@ class TableSittingIntegrationTest extends BaseIntegrationTest {
     void staffClosingOrFreeingTheTable_endsTheSitting() throws Exception {
         RestaurantTableEntity table = table("S3");
         String token = table.getQrToken();
-        UUID order = guestOrder(token, "Yaw");
+        UUID order = guestOrder(token, "Yaw", "0244000009");
         payCash(order); // paid, still with the kitchen
         assertThat(tracking(token)).hasSize(1);
 
@@ -130,26 +132,27 @@ class TableSittingIntegrationTest extends BaseIntegrationTest {
                 .andExpect(status().isCreated());
     }
 
-    private UUID guestOrder(String token, String name) throws Exception {
-        String body = mockMvc.perform(post("/orders/public/dine-in").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"tableToken\":\"" + token + "\",\"guestName\":\"" + name + "\",\"guestPhone\":\"0244000009\","
+    private UUID guestOrder(String token, String name, String phone) throws Exception {
+        guest = tableAccess(token, phone);
+        String body = mockMvc.perform(post("/orders/public/dine-in").with(tableGuest(guest)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tableToken\":\"" + token + "\",\"guestName\":\"" + name + "\",\"guestPhone\":\"" + phone + "\","
                                 + "\"items\":[{\"menuItemId\":\"" + jollof.getId() + "\",\"quantity\":1}]}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         return UUID.fromString(json(body).get("id").asText());
     }
 
     private JsonNode tracking(String token) throws Exception {
-        return json(mockMvc.perform(get("/orders/public/dine-in/tables/" + token + "/tracking"))
+        return json(mockMvc.perform(get("/orders/public/dine-in/tables/" + token + "/tracking").with(tableGuest(guest)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     }
 
     private JsonNode bill(String token) throws Exception {
-        return json(mockMvc.perform(get("/orders/public/dine-in/tables/" + token + "/bill"))
+        return json(mockMvc.perform(get("/orders/public/dine-in/tables/" + token + "/bill").with(tableGuest(guest)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     }
 
     private JsonNode requests(String token) throws Exception {
-        return json(mockMvc.perform(get("/tables/public/" + token + "/requests"))
+        return json(mockMvc.perform(get("/tables/public/" + token + "/requests").with(tableGuest(guest)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     }
 

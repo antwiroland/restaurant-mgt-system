@@ -36,6 +36,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.restaurantmanager.core.table.access.TableGuestAccessService;
+
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -45,10 +47,12 @@ import java.util.UUID;
 public class OrderController {
     private final OrderService orderService;
     private final OrderTrackingService trackingService;
+    private final TableGuestAccessService guestAccess;
 
-    public OrderController(OrderService orderService, OrderTrackingService trackingService) {
+    public OrderController(OrderService orderService, OrderTrackingService trackingService, TableGuestAccessService guestAccess) {
         this.orderService = orderService;
         this.trackingService = trackingService;
+        this.guestAccess = guestAccess;
     }
 
     @PostMapping
@@ -56,7 +60,11 @@ public class OrderController {
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','CUSTOMER')")
     public OrderResponse createOrder(@Valid @RequestBody OrderCreateRequest request,
                                      @AuthenticationPrincipal UserPrincipal principal,
-                                     @org.springframework.web.bind.annotation.RequestHeader(value = OrderChannel.HEADER, required = false) String clientChannel) {
+                                     @org.springframework.web.bind.annotation.RequestHeader(value = OrderChannel.HEADER, required = false) String clientChannel,
+                                     @org.springframework.web.bind.annotation.RequestHeader(value = TableGuestAccessService.HEADER, required = false) String tableAccess) {
+        if (principal.role() == com.restaurantmanager.core.common.Role.CUSTOMER && request.type() == OrderType.DINE_IN) {
+            guestAccess.requireForCustomerOrder(request.tableToken(), request.tableId(), tableAccess, principal.userId());
+        }
         return orderService.createOrder(request, principal, clientChannel);
     }
 
@@ -115,7 +123,11 @@ public class OrderController {
 
     @PostMapping("/public/dine-in")
     @ResponseStatus(HttpStatus.CREATED)
-    public OrderResponse createPublicDineInOrder(@Valid @RequestBody PublicTableOrderCreateRequest request) {
+    public OrderResponse createPublicDineInOrder(@Valid @RequestBody PublicTableOrderCreateRequest request,
+                                                 @org.springframework.web.bind.annotation.RequestHeader(value = TableGuestAccessService.HEADER, required = false) String tableAccess) {
+        // Only a guest who entered their phone number for this table may order to it, and under that number.
+        TableGuestAccessService.Guest guest = guestAccess.require(request.tableToken(), tableAccess);
+        guestAccess.requireSamePhone(guest, request.guestPhone());
         return orderService.createPublicDineInOrder(request);
     }
 

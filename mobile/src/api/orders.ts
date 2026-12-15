@@ -112,7 +112,8 @@ export async function createOrder(req: CreateOrderRequest): Promise<Order> {
   return toOrder(data);
 }
 
-export async function createPublicTableOrder(req: { tableToken: string; items: CreateOrderRequest['items']; notes?: string; promoCode?: string }): Promise<Order> {
+/** A guest's table order: sent with the table's access token, under the phone number the guest verified. */
+export async function createPublicTableOrder(req: { tableToken: string; items: CreateOrderRequest['items']; notes?: string; promoCode?: string; guestPhone?: string }): Promise<Order> {
   const { data } = await apiClient.post<OrderResponse>('/orders/public/dine-in', req);
   return toOrder(data);
 }

@@ -186,12 +186,12 @@ class SplitPaymentIntegrationTest extends BaseIntegrationTest {
         String base = "/orders/public/dine-in/tables/" + table.getQrToken() + "/orders/" + orderId;
 
         // Wrong table token cannot see or split the order
-        mockMvc.perform(get("/orders/public/dine-in/tables/wrong-token/orders/" + orderId + "/splits"))
+        mockMvc.perform(get("/orders/public/dine-in/tables/wrong-token/orders/" + orderId + "/splits").with(tableGuest()))
                 .andExpect(status().isNotFound());
-        mockMvc.perform(post(base + "/splits").contentType(MediaType.APPLICATION_JSON).content("{\"parts\":1}"))
+        mockMvc.perform(post(base + "/splits").with(tableGuest()).contentType(MediaType.APPLICATION_JSON).content("{\"parts\":1}"))
                 .andExpect(status().isBadRequest());
 
-        JsonNode splits = objectMapper.readTree(mockMvc.perform(post(base + "/splits")
+        JsonNode splits = objectMapper.readTree(mockMvc.perform(post(base + "/splits").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"parts\":2,\"names\":[\"Ama\",\"Kofi\"]}"))
                 .andExpect(status().isOk())
@@ -203,14 +203,14 @@ class SplitPaymentIntegrationTest extends BaseIntegrationTest {
 
         String amaRef = guestPay(base, amaSplit, "guest-ama-1");
         // Same share cannot be started twice while in progress; same key returns the same payment
-        mockMvc.perform(post(base + "/splits/" + amaSplit + "/pay")
+        mockMvc.perform(post(base + "/splits/" + amaSplit + "/pay").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"momoPhone\":\"0244000001\",\"idempotencyKey\":\"guest-ama-2\"}"))
                 .andExpect(status().isConflict());
         assertEquals(amaRef, guestPay(base, amaSplit, "guest-ama-1"));
 
         // Re-splitting is blocked once a payment has started
-        mockMvc.perform(post(base + "/splits").contentType(MediaType.APPLICATION_JSON).content("{\"parts\":3}"))
+        mockMvc.perform(post(base + "/splits").with(tableGuest()).contentType(MediaType.APPLICATION_JSON).content("{\"parts\":3}"))
                 .andExpect(status().isConflict());
 
         succeed(amaRef);
@@ -218,12 +218,12 @@ class SplitPaymentIntegrationTest extends BaseIntegrationTest {
         succeed(guestPay(base, kofiSplit, "guest-kofi-1"));
         assertEquals(OrderStatus.CONFIRMED, orderRepository.findById(orderId).orElseThrow().getStatus());
 
-        mockMvc.perform(get(base + "/splits"))
+        mockMvc.perform(get(base + "/splits").with(tableGuest()))
                 .andExpect(jsonPath("$[0].status").value("PAID"))
                 .andExpect(jsonPath("$[1].status").value("PAID"));
 
         String paymentId = paymentRepository.findByPaystackReference(amaRef).orElseThrow().getId().toString();
-        mockMvc.perform(post(base + "/payments/" + paymentId + "/verify"))
+        mockMvc.perform(post(base + "/payments/" + paymentId + "/verify").with(tableGuest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCESS"));
     }
@@ -234,11 +234,12 @@ class SplitPaymentIntegrationTest extends BaseIntegrationTest {
         RestaurantTableEntity other = guestTable("SP3");
         UUID otherOrder = guestOrder(other);
         String otherBase = "/orders/public/dine-in/tables/" + other.getQrToken() + "/orders/" + otherOrder;
-        String split = objectMapper.readTree(mockMvc.perform(post(otherBase + "/splits")
+        String split = objectMapper.readTree(mockMvc.perform(post(otherBase + "/splits").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"parts\":2}"))
                 .andReturn().getResponse().getContentAsString()).get(0).get("id").asText();
 
-        mockMvc.perform(post("/orders/public/dine-in/tables/" + mine.getQrToken() + "/orders/" + otherOrder + "/splits/" + split + "/pay")
+        tableAccess(mine.getQrToken()); // the guest verified at their own table
+        mockMvc.perform(post("/orders/public/dine-in/tables/" + mine.getQrToken() + "/orders/" + otherOrder + "/splits/" + split + "/pay").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"momoPhone\":\"0244000001\",\"idempotencyKey\":\"cross-1\"}"))
                 .andExpect(status().isNotFound());
@@ -255,10 +256,11 @@ class SplitPaymentIntegrationTest extends BaseIntegrationTest {
     }
 
     private UUID guestOrder(RestaurantTableEntity table) throws Exception {
-        String body = mockMvc.perform(post("/orders/public/dine-in")
+        tableAccess(table.getQrToken());
+        String body = mockMvc.perform(post("/orders/public/dine-in").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"tableToken\":\"" + table.getQrToken() + "\",\"items\":[{\"menuItemId\":\"" + waakye.getId()
-                                + "\",\"quantity\":1},{\"menuItemId\":\"" + kelewele.getId() + "\",\"quantity\":1}]}"))
+                                + "\",\"quantity\":1},{\"menuItemId\":\"" + kelewele.getId() + "\",\"quantity\":1}],\"guestPhone\":\"" + TABLE_GUEST_PHONE + "\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.total").value(40.0))
                 .andReturn().getResponse().getContentAsString();
@@ -266,7 +268,7 @@ class SplitPaymentIntegrationTest extends BaseIntegrationTest {
     }
 
     private String guestPay(String base, String splitId, String key) throws Exception {
-        String body = mockMvc.perform(post(base + "/splits/" + splitId + "/pay")
+        String body = mockMvc.perform(post(base + "/splits/" + splitId + "/pay").with(tableGuest())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"momoPhone\":\"0244000001\",\"idempotencyKey\":\"" + key + "\"}"))
                 .andExpect(status().isOk())
