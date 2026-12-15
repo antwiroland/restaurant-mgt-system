@@ -7,7 +7,7 @@ import { apiRequest, type StaffSession } from "@/lib/apiClient";
  */
 
 export type SectionKey =
-  | "general" | "mail" | "payments" | "orders" | "tables" | "loyalty" | "hr" | "inventory" | "email" | "notifications" | "payroll";
+  | "general" | "mail" | "payments" | "orders" | "tables" | "loyalty" | "hr" | "inventory" | "store" | "email" | "notifications" | "payroll";
 
 export type SectionAccess = { key: SectionKey; label: string; sensitive: boolean; canView: boolean; canManage: boolean; branchOverrides: boolean };
 export type SettingsOverview = { sections: SectionAccess[]; canManageAccess: boolean };
@@ -123,6 +123,15 @@ export const saveLoyaltySettings = (s: StaffSession, r: LoyaltyRequest) => put<L
 
 export const getHrSettings = (s: StaffSession) => apiRequest<HrView>("/settings/hr", auth(s));
 export const saveHrSettings = (s: StaffSession, r: HrRequest) => put<HrView>(s, "/settings/hr", r);
+
+export type ApprovalModeKey = "MANAGER" | "STORE" | "NONE";
+export type StoreSettingsView = {
+  requisitionApprovalMode: ApprovalModeKey; requireDepartmentEndorsement: boolean; allowSelfApproval: boolean; requireSignedWaybill: boolean;
+  defaultReturnDays: number; expiryWarningDays: number; meta: Meta;
+};
+export type StoreSettingsRequest = Omit<StoreSettingsView, "meta"> & { version?: number };
+export const getStoreSettings = (s: StaffSession) => apiRequest<StoreSettingsView>("/settings/store", auth(s));
+export const saveStoreSettings = (s: StaffSession, r: StoreSettingsRequest) => put<StoreSettingsView>(s, "/settings/store", r);
 
 export const getInventorySettings = (s: StaffSession) => apiRequest<InventoryView>("/settings/inventory", auth(s));
 export const saveInventorySettings = (s: StaffSession, r: { blockWhenInsufficient: boolean; version?: number }) =>

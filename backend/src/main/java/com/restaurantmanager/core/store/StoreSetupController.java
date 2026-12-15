@@ -13,7 +13,6 @@ import com.restaurantmanager.core.store.common.StoreDirectoryService;
 import com.restaurantmanager.core.store.common.StoreDirectoryService.DepartmentOption;
 import com.restaurantmanager.core.store.common.StoreDirectoryService.StaffOption;
 import com.restaurantmanager.core.store.common.StoreSettingsService;
-import com.restaurantmanager.core.store.common.StoreSettingsService.SettingsRequest;
 import com.restaurantmanager.core.store.common.StoreSettingsService.SettingsView;
 import com.restaurantmanager.core.store.location.StoreLocationService;
 import com.restaurantmanager.core.store.location.StoreLocationService.StoreRequest;
@@ -36,7 +35,7 @@ import java.util.UUID;
 /** Store configuration (settings, units, categories, store locations) and the pickers the other screens use. */
 @RestController
 @RequestMapping("/store")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF','STORE')")
 public class StoreSetupController {
     private static final StorePermission[] ANY_STORE_ROLE = {StorePermission.VIEW, StorePermission.REQUISITION_CREATE,
             StorePermission.REQUISITION_APPROVE, StorePermission.REQUISITION_ENDORSE, StorePermission.ISSUE,
@@ -61,7 +60,7 @@ public class StoreSetupController {
         return accessService.requireAny(principal, ANY_STORE_ROLE);
     }
 
-    // ---- settings
+    // ---- settings (read here; changed in Settings > Store)
 
     @GetMapping("/settings")
     public SettingsView settings(@AuthenticationPrincipal UserPrincipal principal) {
@@ -69,11 +68,6 @@ public class StoreSetupController {
         return settings.view();
     }
 
-    @PutMapping("/settings")
-    public SettingsView updateSettings(@Valid @RequestBody SettingsRequest request, @AuthenticationPrincipal UserPrincipal principal) {
-        StoreAccess access = accessService.require(principal, StorePermission.SETTINGS_MANAGE);
-        return settings.update(request, access.userId());
-    }
 
     // ---- units and categories
 

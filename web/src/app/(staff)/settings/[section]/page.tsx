@@ -7,7 +7,7 @@ import { OrdersSection, TablesSection } from "@/features/settings/BranchScopedSe
 import { GeneralSection } from "@/features/settings/GeneralSection";
 import { MailSection, PaymentsSection } from "@/features/settings/MailPaymentsSections";
 import { AccessSection, EmailSection, NotificationsSection } from "@/features/settings/MessagingSections";
-import { HrSection, InventorySection, LoyaltySection, PayrollSection } from "@/features/settings/OperationsSections";
+import { HrSection, InventorySection, LoyaltySection, PayrollSection, StoreSection } from "@/features/settings/OperationsSections";
 import { SECTION_DESCRIPTIONS, useSettingsOverview, useSettingsSection } from "@/features/settings/SettingsShell";
 
 const SECTIONS: Record<string, ComponentType<{ canManage: boolean }>> = {
@@ -19,6 +19,7 @@ const SECTIONS: Record<string, ComponentType<{ canManage: boolean }>> = {
   loyalty: LoyaltySection,
   hr: HrSection,
   inventory: InventorySection,
+  store: StoreSection,
   email: EmailSection,
   notifications: NotificationsSection,
   payroll: PayrollSection,

@@ -7,9 +7,11 @@ import { useStaffSession } from "@/components/SessionProvider";
 import { StoreGuard, StoreTabs, TableSkeleton, errorMessage } from "@/features/store/ui";
 import { saveDownloadedFile } from "@/lib/apiClient";
 import {
-  exportReport, getCategories, getDepartments, getReport, getReportCatalogue, getStores,
+  exportReport, getCategories, getDepartments, getReport, getReportCatalogue, getStores, getSuppliers, type Supplier,
   type Category, type DashboardFilters, type DepartmentOption, type ReportFormat, type ReportInfo, type ReportTable, type ReportType, type Store,
 } from "@/lib/storeApi";
+
+const SUPPLIER_REPORTS: ReportType[] = ["RECEIPTS", "SUPPLIERS", "DAMAGED_EXPIRED"];
 
 export default function StoreReportsPage() {
   return (
@@ -28,6 +30,7 @@ function Reports() {
   const [stores, setStores] = useState<Store[]>([]);
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState<ReportFormat | null>(null);
@@ -43,6 +46,7 @@ function Reports() {
         setStores(s);
         setDepartments(d);
         setCategories(cat.filter((x) => !x.parentId));
+        void authenticatedFetch((x) => getSuppliers(x, { size: 500 })).then((p) => setSuppliers(p.items)).catch(() => setSuppliers([]));
       } catch (err) {
         setError(errorMessage(err, "Could not load the report list"));
       }
@@ -102,7 +106,13 @@ function Reports() {
           <option value="">All stores</option>
           {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
-        {info?.dated || type.includes("RETURNABLES") ? (
+        {SUPPLIER_REPORTS.includes(type) ? (
+          <select className="select" aria-label="Supplier" value={filters.supplierId ?? ""} onChange={(e) => set({ supplierId: e.target.value || undefined })}>
+            <option value="">All suppliers</option>
+            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        ) : null}
+        {info?.dated || type.includes("RETURNABLES") || type === "OUTSTANDING_WAYBILLS" ? (
           <select className="select" aria-label="Department" value={filters.departmentId ?? ""} onChange={(e) => set({ departmentId: e.target.value || undefined })}>
             <option value="">All departments</option>
             {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}

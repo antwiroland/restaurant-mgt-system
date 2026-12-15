@@ -10,6 +10,7 @@ import com.restaurantmanager.core.store.access.StorePermission;
 import com.restaurantmanager.core.store.catalog.IssueClassification;
 import com.restaurantmanager.core.store.catalog.StoreItemEntity;
 import com.restaurantmanager.core.store.common.ApprovalHistoryService;
+import com.restaurantmanager.core.store.common.ApprovalMode;
 import com.restaurantmanager.core.store.common.DocumentNumberService;
 import com.restaurantmanager.core.store.common.DocumentType;
 import com.restaurantmanager.core.store.common.Quantities;
@@ -60,7 +61,7 @@ import java.util.stream.Collectors;
  */
 @Service
 public class IssueService {
-    private static final Set<Role> STAFF = EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER, Role.CHEF);
+    private static final Set<Role> STAFF = EnumSet.of(Role.ADMIN, Role.MANAGER, Role.CASHIER, Role.RIDER, Role.CHEF, Role.STORE);
 
     private final RequisitionRepository requisitionRepository;
     private final RequisitionService requisitions;
@@ -130,6 +131,11 @@ public class IssueService {
         access.assertOperate(store);
         if (!store.isActive()) {
             throw new ApiException(400, store.getName() + " is closed");
+        }
+        // Separation of duties: where the requisition needed an independent decision, its requester does not issue it too.
+        if ((r.getApprovalMode() == ApprovalMode.MANAGER || r.getApprovalMode() == ApprovalMode.STORE)
+                && access.isSelf(r.getRequestedBy()) && !settings.current().isAllowSelfApproval()) {
+            throw new ApiException(403, "You raised this requisition, so another store officer must issue it");
         }
 
         UserEntity recipient = recipient(access, r, request.recipientUserId());
@@ -232,6 +238,8 @@ public class IssueService {
         if (kitchenSupply != null) {
             kitchenSupply.assertKitchenReceiver(waybill, recipient.getId(), recipient.getName());
         }
+        waybill.setDocumentStatus(settings.current().isRequireSignedWaybill()
+                ? WaybillDocumentStatus.AWAITING_SIGNED_COPY : WaybillDocumentStatus.NOT_REQUIRED);
         waybillRepository.saveAndFlush(waybill);
 
         for (WaybillItemEntity wi : waybill.getItems()) {
@@ -280,6 +288,7 @@ public class IssueService {
         meta.put("lines", waybill.getItems().size());
         if (shortfall != null) meta.put("shortfallReason", shortfall);
         audit.log(access.userId(), AuditAction.STORE_STOCK_ISSUED, "StoreWaybill", waybill.getId(), meta);
+        requisitions.refreshCompletion(access.userId(), r);
         return waybill.getId();
     }
 

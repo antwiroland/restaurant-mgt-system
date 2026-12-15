@@ -1,12 +1,16 @@
 package com.restaurantmanager.core.store.waybill;
 
 import com.restaurantmanager.core.common.ApiException;
+import com.restaurantmanager.core.common.Role;
 import com.restaurantmanager.core.common.AuditAction;
 import com.restaurantmanager.core.store.access.StoreAccessService.StoreAccess;
 import com.restaurantmanager.core.store.access.StorePermission;
 import com.restaurantmanager.core.store.catalog.IssueClassification;
 import com.restaurantmanager.core.inventory.InventoryService.SupplyLine;
 import com.restaurantmanager.core.store.common.ApprovalHistoryService;
+import com.restaurantmanager.core.store.document.StoreDocumentEntity;
+import com.restaurantmanager.core.store.document.StoreDocumentEntity.OwnerType;
+import com.restaurantmanager.core.store.document.StoreDocumentService;
 import com.restaurantmanager.core.store.kitchen.KitchenSupplyService;
 import com.restaurantmanager.core.store.common.PageResult;
 import com.restaurantmanager.core.store.common.StoreAuditService;
@@ -73,13 +77,14 @@ public class WaybillService {
     private final StoreAuditService audit;
     private final KitchenSupplyService kitchen;
     private final com.restaurantmanager.core.profile.RestaurantProfileService profile;
+    private final StoreDocumentService documents;
 
     public WaybillService(WaybillRepository waybillRepository, WaybillSignatureRepository signatureRepository,
                           ReturnObligationRepository obligationRepository, RequisitionRepository requisitionRepository,
                           RequisitionService requisitions, StockLedgerService ledger, StoreLocationService locations,
                           RecipientPinVerifier pinVerifier, ApprovalHistoryService history, StoreLookups lookups,
                           StoreAuditService audit, KitchenSupplyService kitchen,
-                          com.restaurantmanager.core.profile.RestaurantProfileService profile) {
+                          com.restaurantmanager.core.profile.RestaurantProfileService profile, StoreDocumentService documents) {
         this.waybillRepository = waybillRepository;
         this.signatureRepository = signatureRepository;
         this.obligationRepository = obligationRepository;
@@ -93,12 +98,16 @@ public class WaybillService {
         this.audit = audit;
         this.kitchen = kitchen;
         this.profile = profile;
+        this.documents = documents;
     }
 
     // ------------------------------------------------------------ visibility
 
     public boolean canView(StoreAccess access, WaybillEntity w) {
         if (access.isSelf(w.getRecipientUserId()) || access.isSelf(w.getIssuedBy())) {
+            return true;
+        }
+        if (access.has(StorePermission.WAYBILL_VIEW) && access.canSeeBranch(w.getBranchId())) {
             return true;
         }
         RequisitionEntity r = requisitionRepository.findById(w.getRequisitionId()).orElse(null);
@@ -126,7 +135,12 @@ public class WaybillService {
     // ------------------------------------------------------------ queries
 
     public record ListFilter(WaybillStatus status, UUID storeId, UUID departmentId, UUID branchId, String q,
-                             LocalDate from, LocalDate to, boolean mine, boolean returnablesOnly) {}
+                             LocalDate from, LocalDate to, boolean mine, boolean returnablesOnly, WaybillDocumentStatus documentStatus) {
+        public ListFilter(WaybillStatus status, UUID storeId, UUID departmentId, UUID branchId, String q,
+                          LocalDate from, LocalDate to, boolean mine, boolean returnablesOnly) {
+            this(status, storeId, departmentId, branchId, q, from, to, mine, returnablesOnly, null);
+        }
+    }
 
     @Transactional(readOnly = true)
     public PageResult<WaybillSummary> list(StoreAccess access, ListFilter f, Integer page, Integer size) {
@@ -150,7 +164,9 @@ public class WaybillService {
                 : all.stream().collect(Collectors.toMap(WaybillEntity::getId, WaybillEntity::getItems));
         return all.stream()
                 .filter(w -> access.isSelf(w.getRecipientUserId()) || access.isSelf(w.getIssuedBy())
+                        || (access.has(StorePermission.WAYBILL_VIEW) && access.canSeeBranch(w.getBranchId()))
                         || (reqs.containsKey(w.getRequisitionId()) && requisitions.canView(access, reqs.get(w.getRequisitionId()))))
+                .filter(w -> f.documentStatus() == null || w.getDocumentStatus() == f.documentStatus())
                 .filter(w -> !f.mine() || access.isSelf(w.getRecipientUserId()))
                 .filter(w -> f.status() == null || w.getStatus() == f.status())
                 .filter(w -> f.storeId() == null || f.storeId().equals(w.getStoreId()))
@@ -183,7 +199,7 @@ public class WaybillService {
                     departments.get(w.getDepartmentId()), w.getIssuedByName(), w.getIssuedAt(), w.getRecipientUserId(),
                     w.getRecipientName(), w.getAcknowledgedAt(), w.getItems().size(),
                     (int) w.getItems().stream().filter(i -> i.getClassification() == IssueClassification.RETURNABLE).count(),
-                    outstanding, w.getPrintCount());
+                    outstanding, w.getPrintCount(), w.getDocumentStatus());
         }).toList();
     }
 
@@ -211,14 +227,22 @@ public class WaybillService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
         boolean recipient = access.isSelf(w.getRecipientUserId());
         boolean pending = w.getStatus() == WaybillStatus.PENDING_ACKNOWLEDGEMENT;
+        boolean live = w.getStatus() != WaybillStatus.REVERSED;
+        WaybillDocumentStatus paper = w.getDocumentStatus();
         Actions actions = new Actions(
                 pending && recipient,
                 pending && !recipient && access.has(StorePermission.ISSUE) && access.canOperate(store),
-                pending && access.has(StorePermission.WAYBILL_REVERSE) && access.canSeeBranch(w.getBranchId()),
-                w.getStatus() == WaybillStatus.ACKNOWLEDGED && canSeeSignature(access, w));
+                pending && paper != WaybillDocumentStatus.SIGNED_COPY_UPLOADED && paper != WaybillDocumentStatus.COMPLETED
+                        && access.has(StorePermission.WAYBILL_REVERSE) && access.canSeeBranch(w.getBranchId()),
+                w.getStatus() == WaybillStatus.ACKNOWLEDGED && canSeeSignature(access, w),
+                live && paper == WaybillDocumentStatus.AWAITING_SIGNED_COPY && mayUpload(access, w),
+                live && paper == WaybillDocumentStatus.SIGNED_COPY_UPLOADED && mayReview(access, w),
+                live && (paper == WaybillDocumentStatus.AWAITING_SIGNED_COPY || paper == WaybillDocumentStatus.SIGNED_COPY_UPLOADED)
+                        && access.has(StorePermission.WAYBILL_EXCEPTION) && access.canSeeBranch(w.getBranchId()));
         WaybillSignatureEntity signature = w.getStatus() == WaybillStatus.ACKNOWLEDGED
                 ? signatureRepository.findByWaybillId(w.getId()).orElse(null) : null;
-        Map<UUID, String> names = lookups.userNames(Set.of(Objects.requireNonNullElse(w.getReversedBy(), w.getIssuedBy())));
+        Map<UUID, String> names = lookups.userNames(java.util.stream.Stream.of(w.getReversedBy(), w.getIssuedBy(), w.getCompletedBy())
+                .filter(Objects::nonNull).collect(Collectors.toSet()));
         return new WaybillDocument(w.getId(), w.getWaybillNo(), w.getStatus(), PRODUCT, profile.displayName(),
                 w.getRequisitionId(), r.getRequisitionNo(), r.getPurpose(), w.getBranchId(), lookups.branchNames().get(w.getBranchId()),
                 store.getId(), store.getCode(), store.getName(), w.getDepartmentId(), lookups.departmentNames().get(w.getDepartmentId()),
@@ -231,7 +255,153 @@ public class WaybillService {
                 (int) lines.stream().filter(l -> l.classification() == IssueClassification.RETURNABLE).count(),
                 (int) lines.stream().filter(l -> l.classification() == IssueClassification.NON_RETURNABLE).count(),
                 value, ACKNOWLEDGEMENT, RETURNABLE_NOTE, NON_RETURNABLE_NOTE,
-                w.getStatus() == WaybillStatus.ACKNOWLEDGED ? kitchen.suppliedBy(w) : List.of(), actions, w.getVersion());
+                w.getStatus() == WaybillStatus.ACKNOWLEDGED ? kitchen.suppliedBy(w) : List.of(), actions, w.getVersion(),
+                paper, w.getCompletedBy() == null ? null : names.get(w.getCompletedBy()), w.getCompletedAt(), w.getCompletionException(),
+                documents.views(documents.of(OwnerType.WAYBILL, w.getId())));
+    }
+
+    // ------------------------------------------------------------ signed paper copy
+
+    /** The recipient, the issuer, or anyone holding store.waybill.upload_signed in the branch. */
+    private boolean mayUpload(StoreAccess access, WaybillEntity w) {
+        return access.isSelf(w.getRecipientUserId()) || access.isSelf(w.getIssuedBy())
+                || (access.has(StorePermission.WAYBILL_UPLOAD) && access.canSeeBranch(w.getBranchId()));
+    }
+
+    /** A store officer who can issue from this store, or someone who may complete waybills by exception. */
+    private boolean mayReview(StoreAccess access, WaybillEntity w) {
+        if (!access.canSeeBranch(w.getBranchId())) return false;
+        return (access.has(StorePermission.ISSUE) && access.canOperate(locations.store(w.getStoreId())))
+                || access.has(StorePermission.WAYBILL_EXCEPTION);
+    }
+
+    /**
+     * Uploads the copy of the waybill signed by both parties (PDF or image, checked by content). Once uploaded it cannot be
+     * replaced: the store must reject it first, which keeps it on file. The waybill then waits for the store to check it.
+     */
+    @Transactional
+    public WaybillDocument uploadSignedCopy(StoreAccess access, UUID id, byte[] content, String fileName) {
+        WaybillEntity peek = visible(access, id);
+        if (!mayUpload(access, peek)) {
+            throw new ApiException(403, "Only the recipient, the issuer or someone allowed to upload signed waybills can do this");
+        }
+        WaybillEntity w = waybillRepository.lockById(id).orElseThrow(() -> new ApiException(404, "Waybill not found"));
+        if (w.getStatus() == WaybillStatus.REVERSED) {
+            throw new ApiException(409, "This waybill was reversed");
+        }
+        switch (w.getDocumentStatus()) {
+            case SIGNED_COPY_UPLOADED -> throw new ApiException(409,
+                    "A signed copy is already waiting to be checked. The store must reject it before another can be uploaded");
+            case COMPLETED -> throw new ApiException(409, "This waybill is complete; its signed copy can no longer change");
+            case NOT_REQUIRED -> throw new ApiException(409, "This waybill does not need a signed copy");
+            default -> { }
+        }
+        StoreDocumentEntity doc = documents.attach(OwnerType.WAYBILL, w.getId(), StoreDocumentEntity.Kind.SIGNED_WAYBILL, content,
+                fileName, access.userId());
+        w.setDocumentStatus(WaybillDocumentStatus.SIGNED_COPY_UPLOADED);
+        waybillRepository.saveAndFlush(w);
+        history.record(RequisitionService.DOC, w.getRequisitionId(), "SIGNED_COPY_UPLOADED", access.userId(), w.getWaybillNo());
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("waybill", w.getWaybillNo());
+        meta.put("file", doc.getFileName());
+        meta.put("sha256", doc.getSha256());
+        meta.put("before", WaybillDocumentStatus.AWAITING_SIGNED_COPY.name());
+        meta.put("after", WaybillDocumentStatus.SIGNED_COPY_UPLOADED.name());
+        audit.log(access.userId(), AuditAction.STORE_WAYBILL_COPY_UPLOADED, "StoreWaybill", w.getId(), meta);
+        return document(access, w);
+    }
+
+    /**
+     * The store checks the uploaded copy. Accepted: the waybill is complete (and so is the requisition, once all its
+     * waybills are). Rejected (with a reason): the copy stays on file as rejected and a new one can be uploaded.
+     */
+    @Transactional
+    public WaybillDocument reviewSignedCopy(StoreAccess access, UUID id, ReviewRequest request) {
+        WaybillEntity peek = visible(access, id);
+        if (!mayReview(access, peek)) {
+            throw new ApiException(403, "Only a store officer of this store can check signed copies");
+        }
+        RequisitionEntity r = requisitionRepository.lockById(peek.getRequisitionId()).orElseThrow();
+        WaybillEntity w = waybillRepository.lockById(id).orElseThrow(() -> new ApiException(404, "Waybill not found"));
+        if (request.version() != null && request.version() != w.getVersion()) {
+            throw new ApiException(409, "This waybill changed since you opened it. Reload it and try again");
+        }
+        if (w.getDocumentStatus() != WaybillDocumentStatus.SIGNED_COPY_UPLOADED) {
+            throw new ApiException(409, "There is no signed copy waiting to be checked on this waybill");
+        }
+        StoreDocumentEntity copy = documents.of(OwnerType.WAYBILL, w.getId()).stream()
+                .filter(d -> d.getKind() == StoreDocumentEntity.Kind.SIGNED_WAYBILL && d.getStatus() == StoreDocumentEntity.Status.ACTIVE
+                        && d.getReviewedAt() == null)
+                .reduce((a, b) -> b)
+                .orElseThrow(() -> new ApiException(409, "There is no signed copy waiting to be checked on this waybill"));
+        if (access.isSelf(copy.getUploadedBy()) && access.role() != Role.ADMIN) {
+            throw new ApiException(403, "You uploaded this copy: another store officer must check it");
+        }
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("waybill", w.getWaybillNo());
+        meta.put("file", copy.getFileName());
+        meta.put("before", WaybillDocumentStatus.SIGNED_COPY_UPLOADED.name());
+        if (request.accept()) {
+            documents.markReviewed(copy, access.userId(), Texts.trimToNull(request.note()));
+            complete(w, access.userId(), null);
+            history.record(RequisitionService.DOC, r.getId(), "SIGNED_COPY_ACCEPTED", access.userId(), w.getWaybillNo());
+            meta.put("decision", "accepted");
+        } else {
+            String reason = Texts.required(request.note(), "A reason for rejecting the copy");
+            documents.reject(copy, access.userId(), reason);
+            w.setDocumentStatus(WaybillDocumentStatus.AWAITING_SIGNED_COPY);
+            waybillRepository.saveAndFlush(w);
+            history.record(RequisitionService.DOC, r.getId(), "SIGNED_COPY_REJECTED", access.userId(), w.getWaybillNo() + ": " + reason);
+            meta.put("decision", "rejected");
+            meta.put("reason", reason);
+        }
+        meta.put("after", w.getDocumentStatus().name());
+        audit.log(access.userId(), AuditAction.STORE_WAYBILL_COPY_REVIEWED, "StoreWaybill", w.getId(), meta);
+        requisitions.refreshCompletion(access.userId(), r);
+        return document(access, w);
+    }
+
+    /** Completes a waybill without an accepted signed copy, for a documented reason (store.waybill.exception). */
+    @Transactional
+    public WaybillDocument completeWithException(StoreAccess access, UUID id, ReviewRequest request) {
+        access.require(StorePermission.WAYBILL_EXCEPTION);
+        WaybillEntity peek = visible(access, id);
+        access.assertBranch(peek.getBranchId());
+        String reason = Texts.required(request.note(), "The reason for completing without a signed copy");
+        RequisitionEntity r = requisitionRepository.lockById(peek.getRequisitionId()).orElseThrow();
+        WaybillEntity w = waybillRepository.lockById(id).orElseThrow(() -> new ApiException(404, "Waybill not found"));
+        if (w.getStatus() == WaybillStatus.REVERSED) {
+            throw new ApiException(409, "This waybill was reversed");
+        }
+        WaybillDocumentStatus before = w.getDocumentStatus();
+        if (before != WaybillDocumentStatus.AWAITING_SIGNED_COPY && before != WaybillDocumentStatus.SIGNED_COPY_UPLOADED) {
+            throw new ApiException(409, before == WaybillDocumentStatus.COMPLETED ? "This waybill is already complete"
+                    : "This waybill does not need a signed copy");
+        }
+        complete(w, access.userId(), reason);
+        history.record(RequisitionService.DOC, r.getId(), "COMPLETED_BY_EXCEPTION", access.userId(), w.getWaybillNo() + ": " + reason);
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("waybill", w.getWaybillNo());
+        meta.put("exception", reason);
+        meta.put("before", before.name());
+        meta.put("after", WaybillDocumentStatus.COMPLETED.name());
+        audit.log(access.userId(), AuditAction.STORE_WAYBILL_COMPLETED, "StoreWaybill", w.getId(), meta);
+        requisitions.refreshCompletion(access.userId(), r);
+        return document(access, w);
+    }
+
+    private void complete(WaybillEntity w, UUID actorId, String exception) {
+        w.setDocumentStatus(WaybillDocumentStatus.COMPLETED);
+        w.setCompletedBy(actorId);
+        w.setCompletedAt(Instant.now());
+        w.setCompletionException(exception);
+        waybillRepository.saveAndFlush(w);
+    }
+
+    @Transactional(readOnly = true)
+    public StoreDocumentService.Download signedCopy(StoreAccess access, UUID id, UUID documentId) {
+        WaybillEntity w = visible(access, id);
+        return documents.read(documents.owned(OwnerType.WAYBILL, w.getId(), documentId));
     }
 
     // ------------------------------------------------------------ acknowledgement
@@ -296,6 +466,7 @@ public class WaybillService {
         meta.put("method", method.name());
         meta.put("contentHash", w.getContentHash());
         audit.log(access.userId(), AuditAction.STORE_WAYBILL_ACKNOWLEDGED, "StoreWaybill", w.getId(), meta);
+        requisitionRepository.findById(w.getRequisitionId()).ifPresent(r -> requisitions.refreshCompletion(access.userId(), r));
         return document(access, w);
     }
 
@@ -376,6 +547,9 @@ public class WaybillService {
                     ? "A signed waybill cannot be reversed: record a return or a write-off instead"
                     : "This waybill has already been reversed");
         }
+        if (w.getDocumentStatus() == WaybillDocumentStatus.SIGNED_COPY_UPLOADED || w.getDocumentStatus() == WaybillDocumentStatus.COMPLETED) {
+            throw new ApiException(409, "A signed copy of this waybill is on file, so it cannot be reversed: record a return instead");
+        }
         StoreEntity store = locations.store(w.getStoreId());
         Set<UUID> itemIds = new HashSet<>();
         w.getItems().forEach(i -> itemIds.add(i.getItemId()));
@@ -422,10 +596,13 @@ public class WaybillService {
 
     public record ReverseRequest(@Size(max = 500) String reason) {}
 
+    public record ReviewRequest(boolean accept, @Size(max = 500) String note, Long version) {}
+
     public record WaybillSummary(UUID id, String number, WaybillStatus status, UUID requisitionId, String requisitionNo,
                                  UUID storeId, String storeName, UUID departmentId, String departmentName, String issuedByName,
                                  Instant issuedAt, UUID recipientId, String recipientName, Instant acknowledgedAt, int lineCount,
-                                 int returnableLines, BigDecimal outstandingQty, int printCount) {}
+                                 int returnableLines, BigDecimal outstandingQty, int printCount,
+                                 WaybillDocumentStatus documentStatus) {}
 
     public record WaybillLine(int lineNo, UUID itemId, String itemCode, String itemName, String categoryName, String unitCode,
                               IssueClassification classification, BigDecimal qtyRequested, BigDecimal qtyApproved,
@@ -437,7 +614,8 @@ public class WaybillService {
      * {@code acknowledge}: the signed-in user is the recipient. {@code acknowledgeWithPin}: a storekeeper's terminal
      * may capture the recipient's signature after the recipient enters their own PIN.
      */
-    public record Actions(boolean acknowledge, boolean acknowledgeWithPin, boolean reverse, boolean viewSignature) {}
+    public record Actions(boolean acknowledge, boolean acknowledgeWithPin, boolean reverse, boolean viewSignature,
+                          boolean uploadSignedCopy, boolean reviewSignedCopy, boolean completeWithException) {}
 
     public record WaybillDocument(UUID id, String number, WaybillStatus status, String product, String venueName,
                                   UUID requisitionId, String requisitionNo, String purpose, UUID branchId, String branchName,
@@ -450,5 +628,7 @@ public class WaybillService {
                                   int printCount, Instant lastPrintedAt, String notes, List<WaybillLine> lines,
                                   int returnableLines, int nonReturnableLines, BigDecimal valueIssued,
                                   String acknowledgementText, String returnableNote, String nonReturnableNote,
-                                  List<SupplyLine> kitchenSupplies, Actions actions, long version) {}
+                                  List<SupplyLine> kitchenSupplies, Actions actions, long version,
+                                  WaybillDocumentStatus documentStatus, String completedByName, Instant completedAt,
+                                  String completionException, List<StoreDocumentService.DocumentView> signedCopies) {}
 }

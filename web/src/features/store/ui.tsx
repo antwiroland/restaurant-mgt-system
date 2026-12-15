@@ -51,13 +51,19 @@ const tones: Record<string, string> = {
   PARTIALLY_RETURNED: "badge-info",
   FULLY_RETURNED: "badge-success",
   CLOSED_WITH_WRITE_OFF: "badge-neutral",
+  CONFIRMED: "badge-success",
+  COMPLETED: "badge-success",
+  NOT_REQUIRED: "badge-neutral",
+  AWAITING_SIGNED_COPY: "badge-warning",
+  SIGNED_COPY_UPLOADED: "badge-info",
   OK: "badge-success",
   LOW: "badge-warning",
   OUT: "badge-danger",
 };
 
 export function StoreBadge({ status }: { status: RequisitionStatus | WaybillStatus | ObligationStatus | WriteOffStatus | StockStatus | string }) {
-  const label = status === "OK" ? "In stock" : status === "LOW" ? "Low" : status === "OUT" ? "Out of stock" : humanize(status);
+  const label = status === "OK" ? "In stock" : status === "LOW" ? "Low" : status === "OUT" ? "Out of stock"
+    : status === "DRAFT" ? "Awaiting confirmation" : status === "AWAITING_SIGNED_COPY" ? "Awaiting signed waybill" : humanize(status);
   return <span className={`badge badge-dot ${tones[status] ?? "badge-neutral"}`}>{label}</span>;
 }
 
@@ -100,7 +106,8 @@ export function StoreTabs() {
   const links: { href: string; label: string; show: boolean }[] = [
     { href: "/store", label: "Dashboard", show: can("store.view", "store.reports.view", "store.audit.view") },
     { href: "/store/items", label: "Items & stock", show: can("store.view") },
-    { href: "/store/receiving", label: "Goods received", show: can("store.stock.receive", "store.audit.view") },
+    { href: "/store/receiving", label: "Goods received", show: can("store.stock.receive", "store.receipt.create", "store.audit.view") },
+    { href: "/store/suppliers", label: "Suppliers", show: can("store.supplier.view", "store.supplier.manage", "store.stock.receive", "store.receipt.create", "store.reports.view") },
     { href: "/store/requisitions", label: "Requisitions", show: true },
     { href: "/store/waybills", label: "Waybills", show: true },
     { href: "/store/returns", label: "Returns", show: true },

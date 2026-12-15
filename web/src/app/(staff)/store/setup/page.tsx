@@ -1,16 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Drawer } from "@/components/Drawer";
 import { Icon } from "@/components/Icon";
 import { EmptyState, ErrorState, PageHeader } from "@/components/ui";
 import { useStaffSession } from "@/components/SessionProvider";
 import { useStoreAccess } from "@/features/store/StoreAccessContext";
-import { Field, StoreGuard, StoreTabs, TableSkeleton, errorMessage } from "@/features/store/ui";
+import { Detail, Field, StoreGuard, StoreTabs, TableSkeleton, errorMessage } from "@/features/store/ui";
 import { getBranches, type BranchRecord } from "@/lib/apiClient";
 import {
   getCategories, getDepartments, getGrants, getPermissionCatalogue, getSettings, getStaff, getStores, getUnits, saveCategory, saveGrants,
-  saveSettings, saveStore, saveUnit,
+  saveStore, saveUnit, APPROVAL_MODE_LABELS,
   type Category, type DepartmentOption, type PermissionCatalogue, type Settings, type StaffOption, type Store, type StoreInput, type StoreType,
   type Unit, type UserGrants,
 } from "@/lib/storeApi";
@@ -363,58 +364,35 @@ function Units() {
 
 // ---------------------------------------------------------------------------------------------- rules
 
+/** The rules are edited in central Settings (Store section); this shows the ones in force. */
 function Rules() {
   const { authenticatedFetch } = useStaffSession();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     void authenticatedFetch((s) => getSettings(s)).then(setSettings).catch((err) => setError(errorMessage(err, "Could not load settings")));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function save() {
-    if (!settings) return;
-    setBusy(true);
-    setError("");
-    setSaved(false);
-    try {
-      setSettings(await authenticatedFetch((s) => saveSettings(s, {
-        requireDepartmentEndorsement: settings.requireDepartmentEndorsement, allowSelfApproval: settings.allowSelfApproval,
-        defaultReturnDays: settings.defaultReturnDays, expiryWarningDays: settings.expiryWarningDays,
-      })));
-      setSaved(true);
-    } catch (err) {
-      setError(errorMessage(err, "Could not save settings"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (!settings) return error ? <ErrorState message={error} /> : <TableSkeleton rows={3} />;
+  const yes = (v: boolean) => (v ? "Yes" : "No");
   return (
     <section className="panel grid max-w-2xl gap-4">
-      {error ? <p className="alert alert-danger" role="alert">{error}</p> : null}
-      {saved ? <p className="alert alert-success" role="status">Saved.</p> : null}
-      <label className="flex items-start gap-3 text-sm">
-        <input type="checkbox" className="mt-1" checked={settings.requireDepartmentEndorsement} onChange={(e) => setSettings({ ...settings, requireDepartmentEndorsement: e.target.checked })} />
-        <span><strong>Department manager endorses first.</strong> Submitted requisitions wait for the department manager before going to the store approver.</span>
-      </label>
-      <label className="flex items-start gap-3 text-sm">
-        <input type="checkbox" className="mt-1" checked={settings.allowSelfApproval} onChange={(e) => setSettings({ ...settings, allowSelfApproval: e.target.checked })} />
-        <span><strong>Allow approving your own requests.</strong> Off by default: requisitions and write-offs need a second person.</span>
-      </label>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Default return period (days)" hint="For returnable items without their own period">
-          <input className="input" type="number" min="0" max="365" value={settings.defaultReturnDays} onChange={(e) => setSettings({ ...settings, defaultReturnDays: Number(e.target.value) })} />
-        </Field>
-        <Field label="Expiry warning (days)" hint="Used once batch and expiry tracking is enabled">
-          <input className="input" type="number" min="0" max="365" value={settings.expiryWarningDays} onChange={(e) => setSettings({ ...settings, expiryWarningDays: Number(e.target.value) })} />
-        </Field>
-      </div>
-      <button type="button" className="btn btn-primary btn-md justify-self-start" onClick={() => void save()} disabled={busy}>{busy ? "Saving…" : "Save rules"}</button>
+      <p className="text-sm text-ink-soft">
+        Store rules are managed with the other system settings. Changes apply to requisitions submitted after the change.
+      </p>
+      <dl className="grid gap-3 sm:grid-cols-2">
+        <Detail label="Requisition approval" value={APPROVAL_MODE_LABELS[settings.requisitionApprovalMode]} />
+        <Detail label="Signed waybill required" value={yes(settings.requireSignedWaybill)} />
+        <Detail label="Department manager endorses first" value={yes(settings.requireDepartmentEndorsement)} />
+        <Detail label="Approving your own requests" value={settings.allowSelfApproval ? "Allowed" : "Not allowed"} />
+        <Detail label="Default return period" value={`${settings.defaultReturnDays} days`} />
+        <Detail label="Expiry warning" value={`${settings.expiryWarningDays} days`} />
+      </dl>
+      <Link href="/settings/store" className="btn btn-primary btn-md justify-self-start">
+        <Icon name="settings" size={16} /> Change in Settings
+      </Link>
     </section>
   );
 }

@@ -35,7 +35,7 @@ import java.util.UUID;
 /** Requisitions through their workflow, and issuing stock against them. */
 @RestController
 @RequestMapping("/store/requisitions")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF','STORE')")
 public class StoreRequisitionController {
     private final StoreAccessService accessService;
     private final RequisitionService requisitions;

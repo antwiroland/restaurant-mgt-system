@@ -105,6 +105,20 @@ public class WaybillEntity {
     @OrderBy("lineNo ASC")
     private List<WaybillItemEntity> items = new ArrayList<>();
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "document_status", nullable = false, length = 30)
+    private WaybillDocumentStatus documentStatus = WaybillDocumentStatus.NOT_REQUIRED;
+
+    @Column(name = "completed_by")
+    private UUID completedBy;
+
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
+    /** Set when completed without an accepted signed copy: the documented reason. */
+    @Column(name = "completion_exception", length = 500)
+    private String completionException;
+
     @Version
     private long version;
 
@@ -174,4 +188,18 @@ public class WaybillEntity {
     public List<WaybillItemEntity> getItems() { return items; }
     public long getVersion() { return version; }
     public Instant getCreatedAt() { return createdAt; }
+    public WaybillDocumentStatus getDocumentStatus() { return documentStatus; }
+    public void setDocumentStatus(WaybillDocumentStatus documentStatus) { this.documentStatus = documentStatus; }
+    public UUID getCompletedBy() { return completedBy; }
+    public void setCompletedBy(UUID completedBy) { this.completedBy = completedBy; }
+    public Instant getCompletedAt() { return completedAt; }
+    public void setCompletedAt(Instant completedAt) { this.completedAt = completedAt; }
+    public String getCompletionException() { return completionException; }
+    public void setCompletionException(String completionException) { this.completionException = completionException; }
+
+    /** Settled on paper: completed, or (when no copy was required) digitally signed by the recipient. */
+    public boolean documented() {
+        return status != WaybillStatus.REVERSED && (documentStatus == WaybillDocumentStatus.COMPLETED
+                || (documentStatus == WaybillDocumentStatus.NOT_REQUIRED && status == WaybillStatus.ACKNOWLEDGED));
+    }
 }

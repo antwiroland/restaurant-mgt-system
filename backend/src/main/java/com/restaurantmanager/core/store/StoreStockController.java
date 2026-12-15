@@ -45,7 +45,7 @@ import java.util.UUID;
 /** Inventory items, stock balances, opening stock, adjustments, quarantine and the movement ledger. */
 @RestController
 @RequestMapping("/store")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF','STORE')")
 public class StoreStockController {
     private final StoreAccessService accessService;
     private final CatalogService catalog;

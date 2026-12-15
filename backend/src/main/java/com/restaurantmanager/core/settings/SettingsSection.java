@@ -14,6 +14,7 @@ public enum SettingsSection {
     LOYALTY("Loyalty", false),
     HR("HR", false),
     INVENTORY("Inventory", false),
+    STORE("Store", false),
     EMAIL("Email", false),
     NOTIFICATIONS("Notifications", true),
     PAYROLL("Payroll", true);

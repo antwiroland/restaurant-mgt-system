@@ -62,7 +62,7 @@ public final class WaybillPdfWriter {
             }
             row(line);
         }
-        if (y < M + 230) {
+        if (y < M + 300) {
             newPage(false);
         }
         closing(signature != null);
@@ -216,8 +216,38 @@ public final class WaybillPdfWriter {
             y -= 12;
         }
         if (doc.notes() != null) {
-            text(page, "F1", 7.5, M, y, fit("Notes: " + doc.notes(), W - 2 * M, 7.5));
+            text(page, "F1", 7.5, M, y, fit("Remarks: " + doc.notes(), W - 2 * M, 7.5));
+            y -= 14;
+        } else {
+            text(page, "F1", 7.5, M, y, "Remarks:");
+            page.append(String.format("0.6 G %.1f %.1f m %.1f %.1f l S 0 G\n", M + 40, y - 2, W - M, y - 2));
+            y -= 14;
         }
+        paperSignatures();
+    }
+
+    /**
+     * Lines for both parties to sign the printed copy by hand. The copy signed by both is scanned or photographed and
+     * uploaded against this waybill, which completes it once the store accepts it.
+     */
+    private void paperSignatures() {
+        y -= 18;
+        double half = (W - 2 * M) / 2;
+        String[] parties = {"ISSUED BY (store officer)", "RECEIVED BY (receiving officer)"};
+        String[] names = {doc.issuedByName(), doc.recipientName()};
+        for (int i = 0; i < 2; i++) {
+            double x = M + i * half;
+            text(page, "F2", 8, x, y, "0.55 0.35 0.15", parties[i]);
+            text(page, "F1", 7.5, x, y - 14, "Name: " + nz(names[i]));
+            text(page, "F1", 7, x, y - 40, "0.4 0.4 0.4", "Signature");
+            page.append(String.format("0.6 G %.1f %.1f m %.1f %.1f l S 0 G\n", x + 45, y - 40, x + half - 20, y - 40));
+            text(page, "F1", 7, x, y - 58, "0.4 0.4 0.4", "Date");
+            page.append(String.format("0.6 G %.1f %.1f m %.1f %.1f l S 0 G\n", x + 45, y - 58, x + half - 20, y - 58));
+        }
+        y -= 72;
+        text(page, "F1", 7, M, y, "0.45 0.45 0.45", "After both parties sign, upload a scan or photo of this copy against waybill "
+                + doc.number() + " in the store module.");
+        y -= 10;
     }
 
     // ------------------------------------------------------------ text helpers

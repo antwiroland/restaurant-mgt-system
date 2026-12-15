@@ -2,6 +2,9 @@ package com.restaurantmanager.core.settings;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurantmanager.core.audit.AuditService;
+import com.restaurantmanager.core.store.common.ApprovalMode;
+import com.restaurantmanager.core.store.common.StoreSettingsEntity;
+import com.restaurantmanager.core.store.common.StoreSettingsRepository;
 import com.restaurantmanager.core.branch.BranchEntity;
 import com.restaurantmanager.core.branch.BranchRepository;
 import com.restaurantmanager.core.common.ApiException;
@@ -58,6 +61,7 @@ public class SettingsAdminService {
     private final EmailTemplateRepository templateRepo;
     private final NotificationSettingsRepository notificationRepo;
     private final PayrollSettingsRepository payrollRepo;
+    private final StoreSettingsRepository storeRepo;
     private final BranchRepository branches;
     private final UserRepository users;
     private final RestaurantProfileService profile;
@@ -70,7 +74,7 @@ public class SettingsAdminService {
                                 TableSettingsRepository tableRepo, LoyaltySettingsRepository loyaltyRepo, HrSettingsRepository hrRepo,
                                 InventorySettingsRepository inventoryRepo, EmailSettingsRepository emailRepo,
                                 EmailTemplateRepository templateRepo, NotificationSettingsRepository notificationRepo,
-                                PayrollSettingsRepository payrollRepo, BranchRepository branches, UserRepository users,
+                                PayrollSettingsRepository payrollRepo, StoreSettingsRepository storeRepo, BranchRepository branches, UserRepository users,
                                 RestaurantProfileService profile, AuditService audit, ObjectMapper mapper,
                                 @Value("${app.public-web-url:http://localhost:3000}") String publicWebUrl) {
         this.accessService = accessService;
@@ -86,6 +90,7 @@ public class SettingsAdminService {
         this.templateRepo = templateRepo;
         this.notificationRepo = notificationRepo;
         this.payrollRepo = payrollRepo;
+        this.storeRepo = storeRepo;
         this.branches = branches;
         this.users = users;
         this.profile = profile;
@@ -615,6 +620,56 @@ public class SettingsAdminService {
         settings.evict();
         InventoryView after = inventoryView();
         logChange(a, SettingsSection.INVENTORY, null, before, snapshot(after), List.of());
+        return after;
+    }
+
+    // ================================================================== store
+
+    public record StoreView(String requisitionApprovalMode, boolean requireDepartmentEndorsement, boolean allowSelfApproval,
+                            boolean requireSignedWaybill, int defaultReturnDays, int expiryWarningDays, Meta meta) {
+    }
+
+    public record StoreRequest(@NotNull ApprovalMode requisitionApprovalMode, @NotNull Boolean requireDepartmentEndorsement,
+                               @NotNull Boolean allowSelfApproval, @NotNull Boolean requireSignedWaybill,
+                               @NotNull @Min(0) @Max(365) Integer defaultReturnDays, @NotNull @Min(0) @Max(365) Integer expiryWarningDays,
+                               Long version) {
+    }
+
+    @Transactional(readOnly = true)
+    public StoreView store(UserPrincipal principal) {
+        accessService.access(principal).requireView(SettingsSection.STORE);
+        return storeView();
+    }
+
+    private StoreView storeView() {
+        var found = storeRepo.findById(StoreSettingsEntity.SINGLETON_ID);
+        StoreSettingsEntity e = found.orElseGet(StoreSettingsEntity::new);
+        return new StoreView(e.getRequisitionApprovalMode().name(), e.isRequireDepartmentEndorsement(), e.isAllowSelfApproval(),
+                e.isRequireSignedWaybill(), e.getDefaultReturnDays(), e.getExpiryWarningDays(), meta(e, found.isPresent()));
+    }
+
+    /**
+     * Store rules, including who approves requisitions. A new approval mode applies to requisitions submitted from now on;
+     * each requisition keeps the mode it was submitted under, so nothing in progress changes. Audited with before and after.
+     */
+    @Transactional
+    public StoreView updateStore(UserPrincipal principal, StoreRequest r) {
+        SettingsAccessService.Access a = accessService.access(principal);
+        a.requireManage(SettingsSection.STORE);
+        var found = storeRepo.findById(StoreSettingsEntity.SINGLETON_ID);
+        StoreSettingsEntity e = found.orElseGet(StoreSettingsEntity::new);
+        checkVersion(e, found.isPresent(), r.version());
+        Map<String, Object> before = snapshot(storeView());
+        e.setRequisitionApprovalMode(r.requisitionApprovalMode());
+        e.setRequireDepartmentEndorsement(r.requireDepartmentEndorsement());
+        e.setAllowSelfApproval(r.allowSelfApproval());
+        e.setRequireSignedWaybill(r.requireSignedWaybill());
+        e.setDefaultReturnDays(r.defaultReturnDays());
+        e.setExpiryWarningDays(r.expiryWarningDays());
+        e.setUpdatedBy(a.userId());
+        storeRepo.saveAndFlush(e);
+        StoreView after = storeView();
+        logChange(a, SettingsSection.STORE, null, before, snapshot(after), List.of());
         return after;
     }
 

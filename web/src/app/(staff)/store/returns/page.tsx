@@ -11,7 +11,8 @@ import { useStoreAccess } from "@/features/store/StoreAccessContext";
 import { Field, Pager, SearchBox, StoreBadge, StoreTabs, TableSkeleton, errorMessage, formatDate, formatDateTime, useDebounced } from "@/features/store/ui";
 import { formatMoney } from "@/lib/brand";
 import {
-  CONDITIONS, WRITE_OFF_KINDS, decideWriteOff, getBalances, getDepartments, getObligations, getReturns, getStores, getWriteOffs, newRequestKey,
+  CONDITIONS, WRITE_OFF_KINDS, decideWriteOff, getBalances, getDepartments, getIssuedForConsumption, getObligations, getReturns, getStores,
+  getWaybills, getWriteOffs, newRequestKey, type IssuedLine, type WaybillSummary,
   qty, recordReturn, releaseQuarantine, requestWriteOff,
   type Balance, type DepartmentOption, type ItemCondition, type Obligation, type ObligationFilters, type Page, type ReturnView, type Store,
   type WriteOff, type WriteOffKind, type WriteOffStatus,
@@ -33,6 +34,8 @@ function Returns() {
   const [tab, setTab] = useState<Tab>("outstanding");
   const [stores, setStores] = useState<Store[]>([]);
   const { authenticatedFetch } = useStaffSession();
+  const [consumables, setConsumables] = useState(params.get("waybillId") !== null);
+  const [historyKey, setHistoryKey] = useState(0);
 
   useEffect(() => {
     void authenticatedFetch((s) => getStores(s)).then(setStores).catch(() => setStores([]));
@@ -49,13 +52,22 @@ function Returns() {
   return (
     <div className="grid gap-6">
       <PageHeader eyebrow="Store & Inventory" title="Returns & write-offs" icon="refresh"
-        description="Returnable items stay on the recipient's record until they come back or a manager approves a write-off. Nothing is cleared automatically." />
+        description="Returnable items stay on the recipient's record until they come back or a manager approves a write-off. Unused consumables can also come back against the waybill they were issued on. Nothing is cleared automatically."
+        actions={can("store.return.process") ? (
+          <button type="button" className="btn btn-secondary btn-md" onClick={() => setConsumables(true)}>
+            <Icon name="refresh" size={16} /> Return consumables
+          </button>
+        ) : undefined} />
       <StoreTabs />
       <div className="segmented flex-wrap" role="tablist">
         {tabs.filter((t) => t.show).map((t) => <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}>{t.label}</button>)}
       </div>
       {tab === "outstanding" ? <Outstanding stores={stores} initialState={(params.get("state") as ObligationFilters["state"]) ?? "open"} /> : null}
-      {tab === "history" ? <History stores={stores} /> : null}
+      {tab === "history" ? <History key={historyKey} stores={stores} /> : null}
+      {consumables ? (
+        <ConsumableReturnModal initialWaybillId={params.get("waybillId")} onClose={() => setConsumables(false)}
+          onDone={() => { setConsumables(false); setTab("history"); setHistoryKey((k) => k + 1); }} />
+      ) : null}
       {tab === "writeoffs" ? <WriteOffs stores={stores} /> : null}
       {tab === "quarantine" ? <Quarantine stores={stores} /> : null}
     </div>
@@ -177,6 +189,113 @@ function Outstanding({ stores, initialState }: { stores: Store[]; initialState: 
         <WriteOffModal obligation={writingOff} departments={departments} onClose={() => setWritingOff(null)} onDone={() => { setWritingOff(null); void load(); }} />
       ) : null}
     </section>
+  );
+}
+
+/** Unused items issued for consumption, returned against the waybill line they were issued on. */
+function ConsumableReturnModal({ initialWaybillId, onClose, onDone }: { initialWaybillId: string | null; onClose: () => void; onDone: () => void }) {
+  const { authenticatedFetch } = useStaffSession();
+  const [search, setSearch] = useState("");
+  const q = useDebounced(search);
+  const [matches, setMatches] = useState<WaybillSummary[]>([]);
+  const [waybillId, setWaybillId] = useState(initialWaybillId ?? "");
+  const [lines, setLines] = useState<(IssuedLine & { quantity: string; condition: ItemCondition; notes: string })[]>([]);
+  const [notes, setNotes] = useState("");
+  const [requestKey] = useState(newRequestKey());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (waybillId || q.trim().length < 2) { setMatches([]); return; }
+    void authenticatedFetch((s) => getWaybills(s, { q, size: 10 })).then((p) => setMatches(p.items)).catch(() => setMatches([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, waybillId]);
+
+  useEffect(() => {
+    if (!waybillId) { setLines([]); return; }
+    setError("");
+    void authenticatedFetch((s) => getIssuedForConsumption(s, waybillId))
+      .then((ls) => setLines(ls.map((l) => ({ ...l, quantity: "", condition: "GOOD" as ItemCondition, notes: "" }))))
+      .catch((err) => { setLines([]); setError(errorMessage(err, "Could not load the waybill")); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waybillId]);
+
+  const chosen = lines.filter((l) => Number(l.quantity) > 0);
+  const invalid = chosen.length === 0 || lines.some((l) => l.quantity.trim() !== "" && (Number(l.quantity) < 0 || Number(l.quantity) > l.qtyReturnable))
+    || chosen.some((l) => l.condition !== "GOOD" && !l.notes.trim());
+  const update = (i: number, patch: Partial<(typeof lines)[number]>) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await authenticatedFetch((s) => recordReturn(s, {
+        requestKey, notes: notes.trim() || null,
+        lines: chosen.map((l) => ({ waybillItemId: l.waybillItemId, quantity: Number(l.quantity), condition: l.condition, notes: l.notes.trim() || null })),
+      }));
+      onDone();
+    } catch (err) {
+      setError(errorMessage(err, "Could not record the return"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open title="Return consumables" onClose={onClose}
+      footer={(
+        <>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => void save()} disabled={busy || invalid}>{busy ? "Saving…" : "Record return"}</button>
+        </>
+      )}>
+      <div className="grid gap-3">
+        {error ? <p className="alert alert-danger" role="alert">{error}</p> : null}
+        <p className="text-sm text-ink-soft">Good items go back to available stock; anything else goes to quarantine for review. Each return stays linked to its original waybill and requisition.</p>
+        {!waybillId ? (
+          <>
+            <SearchBox value={search} onChange={setSearch} placeholder="Waybill or requisition number" />
+            {matches.length > 0 ? (
+              <ul className="grid divide-y divide-line rounded-lg border border-line">
+                {matches.map((w) => (
+                  <li key={w.id}>
+                    <button type="button" className="w-full px-3 py-2 text-left text-sm hover:bg-ivory" onClick={() => setWaybillId(w.id)}>
+                      <span className="font-semibold">{w.number}</span> · {w.requisitionNo} · {w.departmentName ?? "—"} · {formatDateTime(w.issuedAt)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <button type="button" className="btn btn-ghost btn-sm justify-self-start" onClick={() => { setWaybillId(""); setSearch(""); }}>Choose another waybill</button>
+            {lines.length === 0 && !error ? <p className="text-sm text-ink-muted">This waybill has no items issued for consumption.</p> : null}
+            {lines.length > 0 && !lines[0].received ? <p className="alert alert-warning">Waybill {lines[0].waybillNo} has not been signed for yet, so nothing can be returned against it.</p> : null}
+            {lines.map((l, i) => (
+              <div key={l.waybillItemId} className="grid gap-2 rounded-lg border border-line p-3">
+                <p className="text-sm font-semibold">{l.itemName} <span className="font-normal text-ink-muted">· {l.waybillNo} · issued {qty(l.qtyIssued)} {l.unitCode}, {qty(l.qtyReturnable)} can come back</span></p>
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label={`Quantity (${l.unitCode ?? ""})`}>
+                    <input className="input" type="number" min="0" max={l.qtyReturnable} step={l.allowsDecimal ? "any" : "1"} value={l.quantity}
+                      disabled={l.qtyReturnable <= 0} onChange={(e) => update(i, { quantity: e.target.value })} />
+                  </Field>
+                  <Field label="Condition">
+                    <select className="select" value={l.condition} onChange={(e) => update(i, { condition: e.target.value as ItemCondition })}>
+                      {CONDITIONS.map((c) => <option key={c} value={c}>{humanize(c)}</option>)}
+                    </select>
+                  </Field>
+                </div>
+                {l.condition !== "GOOD" && Number(l.quantity) > 0 ? (
+                  <Field label="Describe the condition"><input className="input" value={l.notes} onChange={(e) => update(i, { notes: e.target.value })} maxLength={500} /></Field>
+                ) : null}
+              </div>
+            ))}
+            <Field label="Notes"><textarea className="input" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={1000} /></Field>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 

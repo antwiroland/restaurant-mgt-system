@@ -2,6 +2,7 @@ package com.restaurantmanager.core.store;
 
 import com.restaurantmanager.core.security.UserPrincipal;
 import com.restaurantmanager.core.store.access.StoreAccessService;
+import com.restaurantmanager.core.store.ledger.MovementType;
 import com.restaurantmanager.core.store.access.StorePermission;
 import com.restaurantmanager.core.store.report.StoreDashboardService;
 import com.restaurantmanager.core.store.report.StoreDashboardService.Dashboard;
@@ -32,7 +33,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/store")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','CASHIER','RIDER','CHEF','STORE')")
 public class StoreReportController {
     private final StoreAccessService accessService;
     private final StoreDashboardService dashboard;
@@ -70,8 +71,12 @@ public class StoreReportController {
                         @RequestParam(required = false) UUID categoryId,
                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+                        @RequestParam(required = false) UUID supplierId,
+                        @RequestParam(required = false) UUID itemId,
+                        @RequestParam(required = false) MovementType movementType,
                         @AuthenticationPrincipal UserPrincipal principal) {
-        return reports.build(accessService.access(principal), type, new Filter(branchId, storeId, departmentId, categoryId, from, to));
+        return reports.build(accessService.access(principal), type,
+                new Filter(branchId, storeId, departmentId, categoryId, from, to, supplierId, itemId, movementType));
     }
 
     @GetMapping("/reports/{type}/export")
@@ -83,9 +88,12 @@ public class StoreReportController {
                                          @RequestParam(required = false) UUID categoryId,
                                          @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                          @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+                                         @RequestParam(required = false) UUID supplierId,
+                                         @RequestParam(required = false) UUID itemId,
+                                         @RequestParam(required = false) MovementType movementType,
                                          @AuthenticationPrincipal UserPrincipal principal) {
         ReportFile file = reports.export(accessService.access(principal), type, format,
-                new Filter(branchId, storeId, departmentId, categoryId, from, to));
+                new Filter(branchId, storeId, departmentId, categoryId, from, to, supplierId, itemId, movementType));
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(file.filename()).build().toString())
                 .cacheControl(CacheControl.noStore())

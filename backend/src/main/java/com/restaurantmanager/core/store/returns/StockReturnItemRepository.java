@@ -9,5 +9,7 @@ import java.util.UUID;
 public interface StockReturnItemRepository extends JpaRepository<StockReturnItemEntity, UUID> {
     List<StockReturnItemEntity> findByObligationIdIn(Collection<UUID> obligationIds);
 
+    List<StockReturnItemEntity> findByWaybillItemIdIn(Collection<UUID> waybillItemIds);
+
     List<StockReturnItemEntity> findByStockReturn_IdIn(Collection<UUID> returnIds);
 }

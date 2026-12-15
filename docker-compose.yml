@@ -70,6 +70,7 @@ services:
       ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
       WEBSOCKET_ALLOWED_ORIGIN_PATTERNS: http://localhost:3000,http://localhost:19006,http://localhost:8080
       HR_DOCUMENTS_DIR: /app/hr-documents
+      STORE_DOCUMENTS_DIR: /app/store-documents
       # Encryption key for payout account numbers. Empty: generated once into the app_secrets volume (back it up).
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
       DATA_ENCRYPTION_KEY_FILE: /app/secrets/data-encryption.key
@@ -80,6 +81,7 @@ services:
     volumes:
       # Confidential HR files: private volume, never served directly.
       - hr_documents:/app/hr-documents
+      - store_documents:/app/store-documents
       # Generated data encryption key (when DATA_ENCRYPTION_KEY is not set).
       - app_secrets:/app/secrets
     depends_on:
@@ -175,6 +177,7 @@ services:
 
 volumes:
   hr_documents:
+  store_documents:
   app_secrets:
   postgres_data:
   redis_data:

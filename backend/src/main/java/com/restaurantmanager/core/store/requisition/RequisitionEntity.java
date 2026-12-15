@@ -1,5 +1,6 @@
 package com.restaurantmanager.core.store.requisition;
 
+import com.restaurantmanager.core.store.common.ApprovalMode;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -94,6 +95,14 @@ public class RequisitionEntity {
     @OrderBy("lineNo ASC")
     private List<RequisitionItemEntity> lines = new ArrayList<>();
 
+    /** The approval mode in force when it was submitted; null for requisitions submitted before modes existed. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "approval_mode", length = 20)
+    private ApprovalMode approvalMode;
+
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
     @Version
     private long version;
 
@@ -163,6 +172,10 @@ public class RequisitionEntity {
     public void setCancelledBy(UUID cancelledBy) { this.cancelledBy = cancelledBy; }
     public Instant getCancelledAt() { return cancelledAt; }
     public void setCancelledAt(Instant cancelledAt) { this.cancelledAt = cancelledAt; }
+    public ApprovalMode getApprovalMode() { return approvalMode; }
+    public void setApprovalMode(ApprovalMode approvalMode) { this.approvalMode = approvalMode; }
+    public Instant getCompletedAt() { return completedAt; }
+    public void setCompletedAt(Instant completedAt) { this.completedAt = completedAt; }
     public String getCancelReason() { return cancelReason; }
     public void setCancelReason(String cancelReason) { this.cancelReason = cancelReason; }
     public List<RequisitionItemEntity> getLines() { return lines; }

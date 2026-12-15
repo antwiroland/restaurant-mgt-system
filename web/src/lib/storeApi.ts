@@ -1,4 +1,4 @@
-import { apiRequest, downloadFile, type DownloadedFile, type StaffSession } from "@/lib/apiClient";
+import { API_PREFIX, apiRequest, downloadFile, rawError, type DownloadedFile, type StaffSession } from "@/lib/apiClient";
 
 // ---------------------------------------------------------------------------
 // Types (mirror backend records in com.restaurantmanager.core.store)
@@ -12,8 +12,12 @@ export type StoreType = "CENTRAL" | "DEPARTMENTAL";
 export type MovementType =
   | "STOCK_OPENING" | "STOCK_RECEIVED" | "STOCK_ISSUED" | "STOCK_RETURNED" | "STOCK_TRANSFER_OUT" | "STOCK_TRANSFER_IN"
   | "STOCK_ADJUSTMENT" | "WASTAGE" | "WRITE_OFF" | "POS_CONSUMPTION" | "PRODUCTION_CONSUMPTION" | "QUARANTINE_RELEASE" | "ISSUE_REVERSAL";
+export type ApprovalMode = "MANAGER" | "STORE" | "NONE";
+export type WaybillDocumentStatus = "NOT_REQUIRED" | "AWAITING_SIGNED_COPY" | "SIGNED_COPY_UPLOADED" | "COMPLETED";
+export type ReceiptStatus = "DRAFT" | "CONFIRMED" | "CANCELLED";
+export type ReceiptDocumentKind = "INVOICE" | "DELIVERY_NOTE" | "OTHER";
 export type RequisitionStatus =
-  | "DRAFT" | "SUBMITTED" | "PENDING_APPROVAL" | "APPROVED" | "PARTIALLY_ISSUED" | "ISSUED" | "REJECTED" | "CANCELLED";
+  | "DRAFT" | "SUBMITTED" | "PENDING_APPROVAL" | "APPROVED" | "PARTIALLY_ISSUED" | "ISSUED" | "COMPLETED" | "REJECTED" | "CANCELLED";
 export type WaybillStatus = "PENDING_ACKNOWLEDGEMENT" | "ACKNOWLEDGED" | "REVERSED";
 export type ObligationStatus = "OUTSTANDING" | "PARTIALLY_RETURNED" | "FULLY_RETURNED" | "CLOSED_WITH_WRITE_OFF" | "CANCELLED";
 export type ItemCondition = "GOOD" | "DAMAGED" | "INCOMPLETE" | "UNUSABLE";
@@ -22,7 +26,7 @@ export type WriteOffSource = "OBLIGATION" | "QUARANTINE";
 export type WriteOffStatus = "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
 
 export const REQUISITION_STATUSES: RequisitionStatus[] = [
-  "DRAFT", "SUBMITTED", "PENDING_APPROVAL", "APPROVED", "PARTIALLY_ISSUED", "ISSUED", "REJECTED", "CANCELLED",
+  "DRAFT", "SUBMITTED", "PENDING_APPROVAL", "APPROVED", "PARTIALLY_ISSUED", "ISSUED", "COMPLETED", "REJECTED", "CANCELLED",
 ];
 export const MOVEMENT_TYPES: MovementType[] = [
   "STOCK_OPENING", "STOCK_ISSUED", "STOCK_RETURNED", "STOCK_ADJUSTMENT", "WASTAGE", "WRITE_OFF", "QUARANTINE_RELEASE", "ISSUE_REVERSAL",
@@ -89,7 +93,10 @@ export type StoreInput = {
   code: string; name: string; branchId?: string | null; storeType: StoreType; parentStoreId?: string | null; description?: string | null;
   managerUserId?: string | null; keeperUserId?: string | null; storageLocation?: string | null; departmentIds: string[]; active?: boolean; version?: number;
 };
-export type Settings = { requireDepartmentEndorsement: boolean; allowSelfApproval: boolean; defaultReturnDays: number; expiryWarningDays: number; updatedAt: string | null };
+export type Settings = {
+  requireDepartmentEndorsement: boolean; allowSelfApproval: boolean; defaultReturnDays: number; expiryWarningDays: number;
+  requisitionApprovalMode: ApprovalMode; requisitionApprovalModeLabel: string; requireSignedWaybill: boolean; updatedAt: string | null;
+};
 export type DepartmentOption = { id: string; code: string; name: string; branchId: string | null; branchName: string | null };
 export type StaffOption = {
   id: string; name: string; role: string; branchId: string | null; staffNumber: string | null; departmentId: string | null;
@@ -100,6 +107,8 @@ export type RequisitionSummary = {
   id: string; number: string; status: RequisitionStatus; storeId: string; storeName: string; branchId: string | null; branchName: string | null;
   departmentId: string; departmentName: string | null; requestedById: string; requestedByName: string | null; purpose: string | null;
   requiredDate: string | null; lineCount: number; hasReturnables: boolean; createdAt: string; submittedAt: string | null;
+  /** Approval route fixed when it was submitted; null for requisitions raised before approval modes existed. */
+  approvalMode: ApprovalMode | null; stage: string; completedAt: string | null;
 };
 export type RequisitionLine = {
   id: string; lineNo: number; itemId: string; sku: string; itemName: string; categoryName: string; unitCode: string; decimalUnit: boolean;
@@ -135,6 +144,7 @@ export type WaybillSummary = {
   id: string; number: string; status: WaybillStatus; requisitionId: string; requisitionNo: string | null; storeId: string; storeName: string;
   departmentId: string; departmentName: string | null; issuedByName: string | null; issuedAt: string; recipientId: string; recipientName: string;
   acknowledgedAt: string | null; lineCount: number; returnableLines: number; outstandingQty: number; printCount: number;
+  documentStatus: WaybillDocumentStatus;
 };
 export type WaybillLine = {
   lineNo: number; itemId: string; itemCode: string; itemName: string; categoryName: string | null; unitCode: string;
@@ -153,7 +163,19 @@ export type WaybillDocument = {
   acknowledgementText: string; returnableNote: string; nonReturnableNote: string;
   /** Ingredients this waybill added to kitchen stock when it was signed. */
   kitchenSupplies: KitchenSupply[];
-  actions: { acknowledge: boolean; acknowledgeWithPin: boolean; reverse: boolean; viewSignature: boolean }; version: number;
+  actions: {
+    acknowledge: boolean; acknowledgeWithPin: boolean; reverse: boolean; viewSignature: boolean;
+    uploadSignedCopy: boolean; reviewSignedCopy: boolean; completeWithException: boolean;
+  };
+  version: number;
+  documentStatus: WaybillDocumentStatus; completedByName: string | null; completedAt: string | null; completionException: string | null;
+  signedCopies: StoreDocument[];
+};
+
+export type StoreDocument = {
+  id: string; kind: string; fileName: string; contentType: string; sizeBytes: number; sha256: string; status: "ACTIVE" | "REJECTED";
+  uploadedById: string; uploadedByName: string | null; uploadedAt: string; reviewedByName: string | null; reviewedAt: string | null;
+  reviewNote: string | null;
 };
 
 export type KitchenSupply = {
@@ -161,17 +183,54 @@ export type KitchenSupply = {
 };
 
 export type ReceiptLine = {
-  lineNo: number; itemId: string; sku: string | null; itemName: string | null; unitCode: string | null; quantity: number; quantityBase: number;
+  lineNo: number; itemId: string; sku: string | null; itemName: string | null; unitId: string | null; unitCode: string | null;
+  /** Accepted into stock: received less damaged and rejected. */
+  quantity: number; quantityBase: number;
   baseUnitCode: string | null; unitCost: number; unitCostBase: number; lineValue: number; suppliesKitchen: boolean;
+  quantityOrdered: number | null; quantityReceived: number; quantityDamaged: number; quantityRejected: number; quantityMissing: number;
+  batchNo: string | null; expiryDate: string | null; remarks: string | null;
 };
 export type GoodsReceipt = {
-  id: string; number: string; storeId: string; storeName: string; branchId: string | null; branchName: string | null; supplier: string;
-  supplierReference: string | null; notes: string | null; totalValue: number; receivedById: string; receivedByName: string | null;
-  receivedAt: string; lines: ReceiptLine[];
+  id: string; number: string; status: ReceiptStatus; storeId: string; storeName: string; branchId: string | null; branchName: string | null;
+  supplierId: string | null; supplier: string; supplierReference: string | null; invoiceNo: string | null; deliveryNoteNo: string | null;
+  receivedOn: string | null; notes: string | null; totalValue: number; receivedById: string; receivedByName: string | null; receivedAt: string;
+  recordedById: string | null; recordedByName: string | null; confirmedById: string | null; confirmedByName: string | null;
+  confirmedAt: string | null; cancelledByName: string | null; cancelledAt: string | null; cancelReason: string | null;
+  discrepancies: boolean; version: number; lines: ReceiptLine[]; documents: StoreDocument[];
+};
+export type ReceiptLineInput = {
+  itemId: string; unitId?: string | null; quantityOrdered?: number | null; quantityReceived: number; quantityDamaged?: number | null;
+  quantityRejected?: number | null; unitCost: number; batchNo?: string | null; expiryDate?: string | null; remarks?: string | null;
 };
 export type ReceiptInput = {
-  requestKey: string; storeId: string; supplier: string; supplierReference?: string | null; notes?: string | null;
-  lines: { itemId: string; unitId?: string | null; quantity: number; unitCost: number }[];
+  requestKey: string; storeId: string; supplierId?: string | null; supplier?: string | null; invoiceNo?: string | null;
+  deliveryNoteNo?: string | null; receivedOn?: string | null; receivedById?: string | null; notes?: string | null; draft?: boolean;
+  version?: number; lines: ReceiptLineInput[];
+};
+
+export type Supplier = {
+  id: string; name: string; contactPerson: string | null; phone: string | null; email: string | null; address: string | null;
+  taxId: string | null; notes: string | null; active: boolean; createdAt: string; updatedAt: string | null; version: number;
+};
+export type SupplierInput = {
+  name: string; contactPerson?: string | null; phone?: string | null; email?: string | null; address?: string | null;
+  taxId?: string | null; notes?: string | null; version?: number;
+};
+export type SuppliedItem = {
+  itemId: string; sku: string; name: string; baseUnitCode: string; quantityAccepted: number; quantityDamagedOrRejected: number;
+  value: number; deliveries: number; lastDelivered: string | null; lastUnitCost: number | null;
+};
+export type SupplierDelivery = {
+  receiptId: string; number: string; status: ReceiptStatus; invoiceNo: string | null; deliveryNoteNo: string | null; receivedOn: string | null;
+  recordedAt: string; confirmedAt: string | null; branchName: string | null; receivedByName: string | null; totalValue: number;
+  discrepancies: boolean; documents: StoreDocument[];
+};
+export type SupplierDetail = {
+  supplier: Supplier; deliveries: number; totalValue: number; lastDelivery: string | null; items: SuppliedItem[]; history: SupplierDelivery[];
+};
+export type IssuedLine = {
+  waybillItemId: string; waybillId: string; waybillNo: string; itemId: string; sku: string | null; itemName: string; unitCode: string | null;
+  allowsDecimal: boolean; qtyIssued: number; qtyReturned: number; qtyReturnable: number; received: boolean;
 };
 
 export type Obligation = {
@@ -183,7 +242,7 @@ export type Obligation = {
   daysOverdue: number; outstandingValue: number | null;
 };
 export type ReturnLineView = {
-  obligationId: string; waybillId: string; waybillNo: string | null; itemId: string; sku: string; itemName: string; unitCode: string;
+  obligationId: string | null; waybillId: string; waybillNo: string | null; itemId: string; sku: string; itemName: string; unitCode: string;
   quantity: number; condition: ItemCondition; notes: string | null;
 };
 export type ReturnView = {
@@ -193,7 +252,8 @@ export type ReturnView = {
 };
 export type ReturnInput = {
   requestKey: string; returnedByUserId?: string | null; returnedByName?: string | null; notes?: string | null;
-  lines: { obligationId: string; quantity: number; condition: ItemCondition; notes?: string | null }[];
+  /** Each line clears a loan (obligationId) or returns an item issued for consumption (waybillItemId). */
+  lines: { obligationId?: string | null; waybillItemId?: string | null; quantity: number; condition: ItemCondition; notes?: string | null }[];
 };
 export type WriteOff = {
   id: string; number: string; status: WriteOffStatus; source: WriteOffSource; kind: WriteOffKind; obligationId: string | null;
@@ -212,15 +272,18 @@ export type DashboardTotals = {
   activeItems: number; stores: number; stockValue: number; onLoanValue: number; quarantineValue: number; lowStock: number; outOfStock: number;
   quarantineItems: number; pendingEndorsement: number; pendingApproval: number; awaitingIssue: number; awaitingMyDecision: number;
   outstandingReturnables: number; overdueReturnables: number; dueWithinTwoDays: number; outstandingValue: number; pendingWriteOffs: number;
+  pendingManagerApproval: number; pendingStoreReview: number; awaitingSignedCopy: number; signedCopiesToCheck: number; draftDeliveries: number;
 };
 export type StockAlert = { itemId: string; sku: string; name: string; unitCode: string; available: number; reorderLevel: number | null; minLevel: number | null; status: StockStatus };
 export type Dashboard = {
   from: string; to: string; totals: DashboardTotals; stockAlerts: StockAlert[]; overdue: Obligation[]; recentMovements: Movement[];
   recentIssues: WaybillSummary[]; recentReturns: ReturnView[]; movementsByType: { label: string; count: number }[];
   requisitionsByDepartment: { label: string; count: number }[]; valueByCategory: { label: string; amount: number }[];
+  recentDeliveries: GoodsReceipt[];
 };
 export type ReportType =
-  | "STOCK_BALANCE" | "LOW_STOCK" | "VALUATION" | "MOVEMENTS" | "REQUISITIONS" | "ISSUES" | "OUTSTANDING_RETURNABLES"
+  | "STOCK_BALANCE" | "LOW_STOCK" | "OUT_OF_STOCK" | "VALUATION" | "MOVEMENTS" | "RECEIPTS" | "SUPPLIERS" | "ISSUED_BY_DEPARTMENT"
+  | "ADJUSTMENTS" | "DAMAGED_EXPIRED" | "OUTSTANDING_WAYBILLS" | "REQUISITIONS" | "ISSUES" | "OUTSTANDING_RETURNABLES"
   | "OVERDUE_RETURNABLES" | "RETURNS" | "WRITE_OFFS" | "QUARANTINE";
 export type ReportInfo = { type: ReportType; title: string; dated: boolean };
 export type ReportTable = { title: string; subtitle: string[]; columns: string[]; rows: (string | number | null)[][]; totals: string[] };
@@ -255,7 +318,6 @@ export function query(params: Record<string, QueryValue>): string {
 export const getStoreAccess = (s: StaffSession) => apiRequest<StoreAccess>("/store/me/access", auth(s));
 
 export const getSettings = (s: StaffSession) => apiRequest<Settings>("/store/settings", auth(s));
-export const saveSettings = (s: StaffSession, body: Omit<Settings, "updatedAt">) => apiRequest<Settings>("/store/settings", send(s, "PUT", body));
 
 export const getUnits = (s: StaffSession) => apiRequest<Unit[]>("/store/units", auth(s));
 export const saveUnit = (s: StaffSession, id: string | null, body: UnitInput) =>
@@ -301,10 +363,33 @@ export type MovementFilters = {
 };
 export const getMovements = (s: StaffSession, f: MovementFilters) => apiRequest<Page<Movement>>(`/store/movements${query(f)}`, auth(s));
 
-export type ReceiptFilters = { branchId?: string; storeId?: string; from?: string; to?: string; q?: string; page?: number; size?: number };
+export type ReceiptFilters = {
+  branchId?: string; storeId?: string; supplierId?: string; status?: ReceiptStatus | ""; from?: string; to?: string; q?: string;
+  page?: number; size?: number;
+};
 export const getReceipts = (s: StaffSession, f: ReceiptFilters) => apiRequest<Page<GoodsReceipt>>(`/store/receipts${query(f)}`, auth(s));
 export const getReceipt = (s: StaffSession, id: string) => apiRequest<GoodsReceipt>(`/store/receipts/${id}`, auth(s));
 export const receiveGoods = (s: StaffSession, body: ReceiptInput) => apiRequest<GoodsReceipt>("/store/receipts", send(s, "POST", body));
+export const updateReceipt = (s: StaffSession, id: string, body: ReceiptInput) =>
+  apiRequest<GoodsReceipt>(`/store/receipts/${id}`, send(s, "PUT", body));
+export const confirmReceipt = (s: StaffSession, id: string, version: number) =>
+  apiRequest<GoodsReceipt>(`/store/receipts/${id}/confirm${query({ version })}`, send(s, "POST", {}));
+export const cancelReceipt = (s: StaffSession, id: string, body: { reason: string; version?: number }) =>
+  apiRequest<GoodsReceipt>(`/store/receipts/${id}/cancel`, send(s, "POST", body));
+export const attachReceiptDocument = (s: StaffSession, id: string, kind: ReceiptDocumentKind, file: File) =>
+  upload<GoodsReceipt>(s, `/store/receipts/${id}/documents${query({ kind })}`, file);
+export const downloadReceiptDocument = (s: StaffSession, id: string, doc: StoreDocument): Promise<DownloadedFile> =>
+  downloadFile(s, `/store/receipts/${id}/documents/${doc.id}`, doc.fileName);
+export const downloadReceiptPdf = (s: StaffSession, id: string, number: string): Promise<DownloadedFile> =>
+  downloadFile(s, `/store/receipts/${id}/pdf`, `${number}.pdf`);
+
+export type SupplierFilters = { q?: string; active?: boolean; page?: number; size?: number };
+export const getSuppliers = (s: StaffSession, f: SupplierFilters = {}) => apiRequest<Page<Supplier>>(`/store/suppliers${query(f)}`, auth(s));
+export const getSupplier = (s: StaffSession, id: string) => apiRequest<SupplierDetail>(`/store/suppliers/${id}`, auth(s));
+export const saveSupplier = (s: StaffSession, id: string | null, body: SupplierInput) =>
+  apiRequest<Supplier>(id ? `/store/suppliers/${id}` : "/store/suppliers", send(s, id ? "PUT" : "POST", body));
+export const setSupplierActive = (s: StaffSession, id: string, active: boolean, body: { version?: number; reason?: string }) =>
+  apiRequest<Supplier>(`/store/suppliers/${id}/${active ? "activate" : "deactivate"}`, send(s, "POST", body));
 
 export type RequisitionFilters = {
   status?: RequisitionStatus | ""; scope?: "mine" | "approvals" | "issue" | "all" | ""; storeId?: string; departmentId?: string;
@@ -325,9 +410,20 @@ export const approveRequisition = (s: StaffSession, id: string, body: { lines: {
 export const issueStock = (s: StaffSession, id: string, body: IssueInput) =>
   apiRequest<WaybillDocument>(`/store/requisitions/${id}/issue`, send(s, "POST", body));
 
+export const uploadSignedWaybill = (s: StaffSession, id: string, file: File) =>
+  upload<WaybillDocument>(s, `/store/waybills/${id}/signed-copy`, file);
+export const reviewSignedWaybill = (s: StaffSession, id: string, body: { accept: boolean; note?: string; version?: number }) =>
+  apiRequest<WaybillDocument>(`/store/waybills/${id}/signed-copy/review`, send(s, "POST", body));
+export const completeWaybillWithException = (s: StaffSession, id: string, body: { note: string; version?: number }) =>
+  apiRequest<WaybillDocument>(`/store/waybills/${id}/complete-exception`, send(s, "POST", { accept: true, ...body }));
+export const downloadSignedWaybill = (s: StaffSession, id: string, doc: StoreDocument): Promise<DownloadedFile> =>
+  downloadFile(s, `/store/waybills/${id}/signed-copy/${doc.id}`, doc.fileName);
+export const getIssuedForConsumption = (s: StaffSession, waybillId: string) =>
+  apiRequest<IssuedLine[]>(`/store/returns/issued/${waybillId}`, auth(s));
+
 export type WaybillFilters = {
   status?: WaybillStatus | ""; storeId?: string; departmentId?: string; branchId?: string; q?: string; from?: string; to?: string;
-  mine?: boolean; returnablesOnly?: boolean; page?: number; size?: number;
+  mine?: boolean; returnablesOnly?: boolean; documentStatus?: WaybillDocumentStatus | ""; page?: number; size?: number;
 };
 export const getWaybills = (s: StaffSession, f: WaybillFilters) => apiRequest<Page<WaybillSummary>>(`/store/waybills${query(f)}`, auth(s));
 export const getWaybill = (s: StaffSession, id: string) => apiRequest<WaybillDocument>(`/store/waybills/${id}`, auth(s));
@@ -356,7 +452,11 @@ export const requestWriteOff = (s: StaffSession, body: WriteOffInput) => apiRequ
 export const decideWriteOff = (s: StaffSession, id: string, decision: "approve" | "reject", body: { comment?: string; version?: number }) =>
   apiRequest<WriteOff>(`/store/write-offs/${id}/${decision}`, send(s, "POST", body));
 
-export type DashboardFilters = { branchId?: string; storeId?: string; departmentId?: string; categoryId?: string; from?: string; to?: string };
+export type DashboardFilters = {
+  branchId?: string; storeId?: string; departmentId?: string; categoryId?: string; from?: string; to?: string;
+  /** Report filters only. */
+  supplierId?: string; itemId?: string; movementType?: MovementType;
+};
 export const getDashboard = (s: StaffSession, f: DashboardFilters) => apiRequest<Dashboard>(`/store/dashboard${query(f)}`, auth(s));
 export const getReportCatalogue = (s: StaffSession) => apiRequest<ReportInfo[]>("/store/reports", auth(s));
 export const getReport = (s: StaffSession, type: ReportType, f: DashboardFilters) =>
@@ -368,6 +468,31 @@ export const getPermissionCatalogue = (s: StaffSession) => apiRequest<Permission
 export const getGrants = (s: StaffSession) => apiRequest<UserGrants[]>("/store/access/grants", auth(s));
 export const saveGrants = (s: StaffSession, userId: string, permissions: string[]) =>
   apiRequest<UserGrants>(`/store/access/grants/${userId}`, send(s, "PUT", { permissions }));
+
+async function upload<T>(s: StaffSession, path: string, file: File): Promise<T> {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await fetch(`${API_PREFIX}${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${s.accessToken}` },
+    body: form,
+    cache: "no-store",
+  });
+  if (!response.ok) throw await rawError(response, "Upload failed");
+  return (await response.json()) as T;
+}
+
+export const APPROVAL_MODE_LABELS: Record<ApprovalMode, string> = {
+  MANAGER: "Manager/Admin approval required",
+  STORE: "Store approval required",
+  NONE: "No additional approval required",
+};
+export const DOCUMENT_STATUS_LABELS: Record<WaybillDocumentStatus, string> = {
+  NOT_REQUIRED: "No signed copy needed",
+  AWAITING_SIGNED_COPY: "Awaiting signed waybill",
+  SIGNED_COPY_UPLOADED: "Signed waybill uploaded",
+  COMPLETED: "Completed",
+};
 
 export function newRequestKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();

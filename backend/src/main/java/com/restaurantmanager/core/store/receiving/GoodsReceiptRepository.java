@@ -10,4 +10,8 @@ public interface GoodsReceiptRepository extends JpaRepository<GoodsReceiptEntity
     Optional<GoodsReceiptEntity> findByRequestKey(String requestKey);
 
     List<GoodsReceiptEntity> findAllByOrderByReceivedAtDesc();
+
+    List<GoodsReceiptEntity> findBySupplierIdAndInvoiceNoIgnoreCaseAndStatusNot(UUID supplierId, String invoiceNo, ReceiptStatus status);
+
+    List<GoodsReceiptEntity> findBySupplierIdOrderByReceivedAtDesc(UUID supplierId);
 }

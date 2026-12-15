@@ -18,6 +18,7 @@ export const SECTION_DESCRIPTIONS: Record<string, string> = {
   loyalty: "Points earning and redemption",
   hr: "Clock-in, leave and labour rules",
   inventory: "Kitchen stock rules",
+  store: "Requisition approval and waybills",
   email: "Notification emails and their wording",
   notifications: "SMS, WhatsApp and push",
   payroll: "Salary payouts and payslips",

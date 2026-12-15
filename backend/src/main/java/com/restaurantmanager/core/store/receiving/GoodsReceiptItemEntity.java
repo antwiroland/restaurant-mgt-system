@@ -10,6 +10,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.UUID;
 
 /** One item on a goods received note: as entered (unit, quantity, price) and in base units. */
@@ -47,6 +48,29 @@ public class GoodsReceiptItemEntity {
     @Column(name = "line_value", nullable = false, precision = 14, scale = 2)
     private BigDecimal lineValue;
 
+    /** What the order said, when known; the difference from {@code quantityReceived} is missing (a partial delivery). */
+    @Column(name = "quantity_ordered", precision = 14, scale = 3)
+    private BigDecimal quantityOrdered;
+
+    /** What physically arrived. {@code quantity} (accepted into stock) = received - damaged - rejected. */
+    @Column(name = "quantity_received", precision = 14, scale = 3)
+    private BigDecimal quantityReceived;
+
+    @Column(name = "quantity_damaged", nullable = false, precision = 14, scale = 3)
+    private BigDecimal quantityDamaged = BigDecimal.ZERO;
+
+    @Column(name = "quantity_rejected", nullable = false, precision = 14, scale = 3)
+    private BigDecimal quantityRejected = BigDecimal.ZERO;
+
+    @Column(name = "batch_no", length = 60)
+    private String batchNo;
+
+    @Column(name = "expiry_date")
+    private LocalDate expiryDate;
+
+    @Column(length = 500)
+    private String remarks;
+
     @PrePersist
     void prePersist() {
         if (id == null) {
@@ -73,4 +97,18 @@ public class GoodsReceiptItemEntity {
     public void setUnitCostBase(BigDecimal unitCostBase) { this.unitCostBase = unitCostBase; }
     public BigDecimal getLineValue() { return lineValue; }
     public void setLineValue(BigDecimal lineValue) { this.lineValue = lineValue; }
+    public BigDecimal getQuantityOrdered() { return quantityOrdered; }
+    public void setQuantityOrdered(BigDecimal quantityOrdered) { this.quantityOrdered = quantityOrdered; }
+    public BigDecimal getQuantityReceived() { return quantityReceived; }
+    public void setQuantityReceived(BigDecimal quantityReceived) { this.quantityReceived = quantityReceived; }
+    public BigDecimal getQuantityDamaged() { return quantityDamaged; }
+    public void setQuantityDamaged(BigDecimal quantityDamaged) { this.quantityDamaged = quantityDamaged; }
+    public BigDecimal getQuantityRejected() { return quantityRejected; }
+    public void setQuantityRejected(BigDecimal quantityRejected) { this.quantityRejected = quantityRejected; }
+    public String getBatchNo() { return batchNo; }
+    public void setBatchNo(String batchNo) { this.batchNo = batchNo; }
+    public LocalDate getExpiryDate() { return expiryDate; }
+    public void setExpiryDate(LocalDate expiryDate) { this.expiryDate = expiryDate; }
+    public String getRemarks() { return remarks; }
+    public void setRemarks(String remarks) { this.remarks = remarks; }
 }
