@@ -35,12 +35,15 @@ public class SettingsController {
     private final SettingsGrantService grants;
     private final SmtpMailClient mail;
     private final SmsGateway sms;
+    private final SettingsStaffDirectory staffDirectory;
 
-    public SettingsController(SettingsAdminService admin, SettingsGrantService grants, SmtpMailClient mail, SmsGateway sms) {
+    public SettingsController(SettingsAdminService admin, SettingsGrantService grants, SmtpMailClient mail, SmsGateway sms,
+                              SettingsStaffDirectory staffDirectory) {
         this.admin = admin;
         this.grants = grants;
         this.mail = mail;
         this.sms = sms;
+        this.staffDirectory = staffDirectory;
     }
 
     @GetMapping
@@ -254,6 +257,24 @@ public class SettingsController {
     @GetMapping("/access")
     public SettingsGrantService.GrantsView access(@AuthenticationPrincipal UserPrincipal p) {
         return grants.list(p);
+    }
+
+    /**
+     * Staff who can be given settings access, searched and filtered on the server, one page at a time. Search: name,
+     * first/last name, employee number, e-mail, phone (the sign-in identifiers). Filters: role, account status,
+     * department, whether they have settings access.
+     */
+    @GetMapping("/access/staff")
+    public SettingsStaffDirectory.StaffPage accessStaff(@AuthenticationPrincipal UserPrincipal p,
+                                                        @RequestParam(required = false) String q,
+                                                        @RequestParam(required = false) com.restaurantmanager.core.common.Role role,
+                                                        @RequestParam(required = false) SettingsStaffDirectory.AccountStatus status,
+                                                        @RequestParam(required = false) UUID departmentId,
+                                                        @RequestParam(required = false) SettingsStaffDirectory.AccessStatus access,
+                                                        @RequestParam(defaultValue = "0") int page,
+                                                        @RequestParam(defaultValue = "20") int size) {
+        if (q != null && q.length() > 100) throw new com.restaurantmanager.core.common.ApiException(400, "Search is too long");
+        return staffDirectory.search(p, new SettingsStaffDirectory.Filters(q, role, status, departmentId, access), page, size);
     }
 
     @PutMapping("/access/users/{userId}")

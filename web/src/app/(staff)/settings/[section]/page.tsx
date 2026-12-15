@@ -6,7 +6,8 @@ import { EmptyState } from "@/components/ui";
 import { OrdersSection, TablesSection } from "@/features/settings/BranchScopedSections";
 import { GeneralSection } from "@/features/settings/GeneralSection";
 import { MailSection, PaymentsSection } from "@/features/settings/MailPaymentsSections";
-import { AccessSection, EmailSection, NotificationsSection } from "@/features/settings/MessagingSections";
+import { AccessSection } from "@/features/settings/AccessSection";
+import { EmailSection, NotificationsSection } from "@/features/settings/MessagingSections";
 import { HrSection, InventorySection, LoyaltySection, PayrollSection, StoreSection } from "@/features/settings/OperationsSections";
 import { SECTION_DESCRIPTIONS, useSettingsOverview, useSettingsSection } from "@/features/settings/SettingsShell";
 
