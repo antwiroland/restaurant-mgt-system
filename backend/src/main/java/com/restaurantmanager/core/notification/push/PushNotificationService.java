@@ -139,14 +139,40 @@ public class PushNotificationService {
     }
 
     private void deliver(List<UUID> userIds, String title, String body, Map<String, String> data) {
+        try {
+            sendNow(userIds, title, body, data);
+        } catch (PushGateway.DeliveryFailed ex) {
+            // fire-and-forget callers (customer order updates): already logged by the gateway
+        }
+    }
+
+    /** Whether push is switched on for the category in Settings > Notifications. */
+    public boolean enabled(com.restaurantmanager.core.settings.NotificationCategory category) {
+        return settings.notifications().push(category);
+    }
+
+    /**
+     * Sends now, on the calling thread, to every registered device of the users. Throws
+     * {@link PushGateway.DeliveryFailed} when the provider failed, so the caller can retry later (the notification
+     * center does). Returns the number of devices the message was handed to.
+     */
+    public int sendNow(List<UUID> userIds, String title, String body, Map<String, String> data) {
         List<String> tokens = repository.findByUserIdIn(userIds).stream().map(PushDeviceEntity::getToken).toList();
         if (tokens.isEmpty()) {
-            return;
+            return 0;
         }
-        List<String> stale = gateway().send(tokens, title, body, data);
-        if (!stale.isEmpty()) {
-            repository.deleteByTokenIn(stale);
+        try {
+            List<String> stale = gateway().send(tokens, title, body, data);
+            if (!stale.isEmpty()) {
+                repository.deleteByTokenIn(stale);
+            }
+        } catch (PushGateway.DeliveryFailed ex) {
+            if (!ex.stale().isEmpty()) {
+                repository.deleteByTokenIn(ex.stale());
+            }
+            throw ex;
         }
+        return tokens.size();
     }
 
     public record DeviceRequest(

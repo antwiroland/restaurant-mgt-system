@@ -112,6 +112,14 @@ class HrRecruitmentIntegrationTest extends HrIntegrationTestSupport {
         Instant when = Instant.now().plus(1, ChronoUnit.DAYS);
         postJson("/hr/applications/" + appId + "/interviews", Map.of("kind", "IN_PERSON", "scheduledAt", when.toString(), "interviewerId", chef.getId()),
                 manager).andExpect(status().isOk()).andExpect(jsonPath("$.stage").value("INTERVIEW"));
+        // the interviewer is told, with a link to the interview on their own schedule
+        var assigned = userNotificationRepository.findAll().stream().filter(n -> n.getRecipientUserId().equals(chef.getId())
+                && n.getType() == com.restaurantmanager.core.notification.center.NotificationType.INTERVIEW_ASSIGNED).toList();
+        assertThat(assigned).hasSize(1);
+        assertThat(assigned.get(0).getTitle()).isEqualTo("New Interview Assignment");
+        assertThat(assigned.get(0).getMessage()).startsWith("You have been assigned to interview Akosua Mensah for the position of ");
+        assertThat(assigned.get(0).getActionLabel()).isEqualTo("View Interview");
+        assertThat(assigned.get(0).getActionUrl()).startsWith("/hr/my-schedule?focus=");
 
         // the interviewer has no recruitment permission but sees and records their own interview
         JsonNode mine = json(getJson("/hr/me/interviews", chef).andExpect(status().isOk()));

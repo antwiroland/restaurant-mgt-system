@@ -163,7 +163,7 @@ function Timesheets() {
                   <thead><tr><th>Employee</th><th>Period</th><th className="num">Scheduled</th><th className="num">Paid</th><th className="num">Overtime</th><th>Exceptions</th><th>Status</th></tr></thead>
                   <tbody>
                     {rows.map((r) => (
-                      <tr key={r.id} className="cursor-pointer" onClick={() => setOpen(r.id)}>
+                      <tr key={r.id} data-record-id={r.id} className="cursor-pointer" onClick={() => setOpen(r.id)}>
                         <td className="font-semibold">{r.employeeName}</td>
                         <td className="tabular text-sm">{r.periodStart} – {r.periodEnd}</td>
                         <td className="num tabular">{formatMinutes(r.scheduledMinutes)}</td>

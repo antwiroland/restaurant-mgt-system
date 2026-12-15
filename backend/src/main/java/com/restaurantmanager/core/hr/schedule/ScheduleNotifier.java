@@ -1,61 +1,80 @@
 package com.restaurantmanager.core.hr.schedule;
 
-import com.restaurantmanager.core.notification.push.PushNotificationService;
+import com.restaurantmanager.core.notification.center.Notice;
+import com.restaurantmanager.core.notification.center.NotificationCenter;
+import com.restaurantmanager.core.notification.center.NotificationType;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.Collection;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.UUID;
+import java.util.HexFormat;
 
 /**
- * Schedule notifications over the existing push channel. Recipients are de-duplicated, employees without a login are
- * skipped, and delivery happens after the transaction commits (handled by {@link PushNotificationService}).
+ * Schedule notifications through the central {@link NotificationCenter}. Employees are sent to their own schedule,
+ * managers to the branch schedule. Employees without a login are skipped by the center.
+ *
+ * <p>These events carry no record id, so their event key is the type, the text and the minute: the same change
+ * processed twice in a row notifies once, while publishing the same week again later does notify again.
  */
 @Component
 public class ScheduleNotifier {
-    private final PushNotificationService push;
+    private static final String MY_SCHEDULE = "/hr/my-schedule";
+    private static final String BRANCH_SCHEDULE = "/hr/schedule";
 
-    public ScheduleNotifier(PushNotificationService push) {
-        this.push = push;
+    private final NotificationCenter notifications;
+
+    public ScheduleNotifier(NotificationCenter notifications) {
+        this.notifications = notifications;
     }
 
-    public void schedulePublished(Collection<UUID> userIds, String period) {
-        send(userIds, "Your schedule is out", "Shifts for " + period + " have been published. Open the app to see them.", "SCHEDULE_PUBLISHED");
+    public void schedulePublished(Collection<java.util.UUID> userIds, String period) {
+        send(NotificationType.SCHEDULE_PUBLISHED, userIds, "Your Schedule Is Out",
+                "Shifts for " + period + " have been published.", MY_SCHEDULE);
     }
 
-    public void shiftChanged(Collection<UUID> userIds, String when) {
-        send(userIds, "Shift changed", "Your shift on " + when + " was updated.", "SHIFT_CHANGED");
+    public void shiftChanged(Collection<java.util.UUID> userIds, String when) {
+        send(NotificationType.SHIFT_CHANGED, userIds, "Shift Changed", "Your shift on " + when + " was updated.", MY_SCHEDULE);
     }
 
-    public void shiftCancelled(Collection<UUID> userIds, String when) {
-        send(userIds, "Shift cancelled", "Your shift on " + when + " was cancelled.", "SHIFT_CANCELLED");
+    public void shiftCancelled(Collection<java.util.UUID> userIds, String when) {
+        send(NotificationType.SHIFT_CHANGED, userIds, "Shift Cancelled", "Your shift on " + when + " was cancelled.", MY_SCHEDULE);
     }
 
-    public void swapRequested(Collection<UUID> approverUserIds, String who) {
-        send(approverUserIds, "Shift swap request", who + " asked to swap a shift.", "SHIFT_SWAP_REQUESTED");
+    public void swapRequested(Collection<java.util.UUID> approverUserIds, String who) {
+        send(NotificationType.SHIFT_SWAP_REQUESTED, approverUserIds, "Shift Swap Request", who + " asked to swap a shift.", BRANCH_SCHEDULE);
     }
 
-    public void swapDecided(Collection<UUID> userIds, boolean approved, String when) {
-        send(userIds, approved ? "Shift swap approved" : "Shift swap declined",
-                "The swap for " + when + (approved ? " was approved. Check your schedule." : " was declined."), "SHIFT_SWAP_DECIDED");
+    public void swapDecided(Collection<java.util.UUID> userIds, boolean approved, String when) {
+        send(NotificationType.SHIFT_SWAP_DECIDED, userIds, approved ? "Shift Swap Approved" : "Shift Swap Declined",
+                "The swap for " + when + (approved ? " was approved. Check your schedule." : " was declined."), MY_SCHEDULE);
     }
 
     /** {@code why}: "has left", "is on leave"... */
-    public void shiftsReleased(java.util.Collection<UUID> managerUserIds, String who, int count, String why) {
-        send(managerUserIds, "Shifts need cover", who + " " + why + "; " + count + " upcoming shift" + (count == 1 ? " is" : "s are")
-                + " now open.", "SHIFTS_RELEASED");
+    public void shiftsReleased(Collection<java.util.UUID> managerUserIds, String who, int count, String why) {
+        send(NotificationType.SHIFTS_NEED_COVER, managerUserIds, "Shifts Need Cover", who + " " + why + "; " + count + " upcoming shift"
+                + (count == 1 ? " is" : "s are") + " now open.", BRANCH_SCHEDULE);
     }
 
-    public void openShiftClaimed(Collection<UUID> managerUserIds, String who, String when) {
-        send(managerUserIds, "Open shift taken", who + " took the open shift on " + when + ".", "OPEN_SHIFT_CLAIMED");
+    public void openShiftClaimed(Collection<java.util.UUID> managerUserIds, String who, String when) {
+        send(NotificationType.OPEN_SHIFT_CLAIMED, managerUserIds, "Open Shift Taken", who + " took the open shift on " + when + ".", BRANCH_SCHEDULE);
     }
 
-    private void send(Collection<UUID> userIds, String title, String body, String type) {
-        List<UUID> recipients = userIds.stream().filter(Objects::nonNull).distinct().toList();
-        if (!recipients.isEmpty()) {
-            push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, recipients, title, body, Map.of("type", type));
+    private void send(NotificationType type, Collection<java.util.UUID> userIds, String title, String body, String url) {
+        if (userIds == null || userIds.isEmpty()) return;
+        long minute = Instant.now().getEpochSecond() / 60;
+        notifications.publish(Notice.of(type, "schedule:" + type + ":" + digest(title + "|" + body) + ":" + minute)
+                .to(userIds).title(title).message(body).action(url));
+    }
+
+    private static String digest(String text) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash, 0, 12);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
         }
     }
 }

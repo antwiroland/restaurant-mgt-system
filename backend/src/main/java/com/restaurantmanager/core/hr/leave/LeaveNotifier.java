@@ -4,70 +4,102 @@ import com.restaurantmanager.core.common.Role;
 import com.restaurantmanager.core.hr.access.HrPermission;
 import com.restaurantmanager.core.hr.access.HrUserPermissionRepository;
 import com.restaurantmanager.core.hr.employee.EmployeeEntity;
-import com.restaurantmanager.core.notification.push.PushNotificationService;
+import com.restaurantmanager.core.notification.center.Notice;
+import com.restaurantmanager.core.notification.center.NotificationCenter;
+import com.restaurantmanager.core.notification.center.NotificationRecipients;
+import com.restaurantmanager.core.notification.center.NotificationType;
 import com.restaurantmanager.core.user.UserEntity;
 import com.restaurantmanager.core.user.UserRepository;
 import org.springframework.stereotype.Component;
 
-import java.util.Collection;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
 /**
- * Leave notifications over the existing push channel (sent after commit by {@link PushNotificationService}). Approver
- * lists are a best effort for alerting only; who may actually decide is enforced by {@link LeaveService}.
+ * Leave notifications through the central {@link NotificationCenter}: approvers when a request waits for them (and a
+ * daily reminder while it keeps waiting), the employee when it is decided or cancelled. Approver lists are for
+ * alerting only; who may actually decide is enforced by {@link LeaveService}.
  */
 @Component
 public class LeaveNotifier {
-    private final PushNotificationService push;
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMMM", Locale.ENGLISH);
+
+    private final NotificationCenter notifications;
     private final UserRepository userRepository;
     private final HrUserPermissionRepository grantRepository;
 
-    public LeaveNotifier(PushNotificationService push, UserRepository userRepository, HrUserPermissionRepository grantRepository) {
-        this.push = push;
+    public LeaveNotifier(NotificationCenter notifications, UserRepository userRepository, HrUserPermissionRepository grantRepository) {
+        this.notifications = notifications;
         this.userRepository = userRepository;
         this.grantRepository = grantRepository;
     }
 
-    public void awaitingDecision(ApprovalStep step, EmployeeEntity employee, UUID branchId, String what) {
-        send(approvers(step, employee, branchId), "Leave request to review", employee.fullName() + " requested " + what + ".", "LEAVE_REQUESTED");
+    public void awaitingDecision(ApprovalStep step, EmployeeEntity employee, UUID branchId, LeaveTypeEntity type, LeaveRequestEntity request) {
+        notifications.publish(Notice.of(NotificationType.LEAVE_AWAITING_DECISION, "leave:" + request.getId() + ":awaiting:" + step)
+                .to(approvers(step, employee, branchId))
+                .title("Leave Request to Review")
+                .message(employee.fullName() + " requested " + what(type, request) + ". It is waiting for your decision.")
+                .action("/hr/leave?focus=" + request.getId())
+                .related("LeaveRequest", request.getId()));
     }
 
-    /** A pending request is still waiting; once the leave has started HR is told as well. */
-    public void reminder(ApprovalStep step, EmployeeEntity employee, UUID branchId, String what, boolean started) {
+    /** A pending request is still waiting; once the leave has started HR is told as well. One reminder a day. */
+    public void reminder(ApprovalStep step, EmployeeEntity employee, UUID branchId, LeaveTypeEntity type, LeaveRequestEntity request,
+                         boolean started, LocalDate day) {
         Set<UUID> to = approvers(step, employee, branchId);
         if (started && step != ApprovalStep.HR) {
             to.addAll(approvers(ApprovalStep.HR, employee, branchId));
         }
-        send(to, started ? "Leave decision overdue" : "Leave request waiting",
-                employee.fullName() + "'s " + what + (started ? " has started and still has no decision." : " is still waiting for a decision."),
-                "LEAVE_REMINDER");
+        notifications.publish(Notice.of(started ? NotificationType.LEAVE_DECISION_OVERDUE : NotificationType.LEAVE_AWAITING_DECISION,
+                        "leave:" + request.getId() + ":reminder:" + step + ":" + day)
+                .to(to)
+                .title(started ? "Leave Decision Overdue" : "Leave Request Still Waiting")
+                .message(employee.fullName() + "'s " + what(type, request)
+                        + (started ? " has started and still has no decision." : " is still waiting for a decision."))
+                .action("/hr/leave?focus=" + request.getId())
+                .related("LeaveRequest", request.getId()));
     }
 
-    public void decided(EmployeeEntity employee, boolean approved, String what) {
-        send(self(employee),
-                approved ? "Leave approved" : "Leave declined",
-                "Your " + what + (approved ? " was approved." : " was declined."), "LEAVE_DECIDED");
+    public void decided(EmployeeEntity employee, boolean approved, LeaveTypeEntity type, LeaveRequestEntity request) {
+        notifications.publish(Notice.of(approved ? NotificationType.LEAVE_APPROVED : NotificationType.LEAVE_REJECTED,
+                        "leave:" + request.getId() + ":" + (approved ? "approved" : "rejected"))
+                .to(NotificationRecipients.employee(employee))
+                .title(approved ? "Leave Application Approved" : "Leave Application Rejected")
+                .message("Your " + what(type, request) + " request " + range(request)
+                        + (approved ? " has been approved." : " has been rejected. Open it to see the reason."))
+                .action("/hr/my-leave?focus=" + request.getId())
+                .related("LeaveRequest", request.getId()));
     }
 
-    public void cancelledByManager(EmployeeEntity employee, String what) {
-        send(self(employee), "Leave cancelled",
-                "Your " + what + " was cancelled by a manager.", "LEAVE_CANCELLED");
+    public void cancelledByManager(EmployeeEntity employee, LeaveTypeEntity type, LeaveRequestEntity request) {
+        notifications.publish(Notice.of(NotificationType.LEAVE_CANCELLED, "leave:" + request.getId() + ":cancelled")
+                .to(NotificationRecipients.employee(employee))
+                .title("Leave Cancelled")
+                .message("Your " + what(type, request) + " " + range(request) + " was cancelled by a manager.")
+                .action("/hr/my-leave?focus=" + request.getId())
+                .related("LeaveRequest", request.getId()));
     }
 
-    private static List<UUID> self(EmployeeEntity employee) {
-        return employee.getUserId() == null ? List.of() : List.of(employee.getUserId());
+    private static String what(LeaveTypeEntity type, LeaveRequestEntity request) {
+        return type.getName().toLowerCase(Locale.ENGLISH);
+    }
+
+    private static String range(LeaveRequestEntity r) {
+        return r.getEndDate().equals(r.getStartDate())
+                ? "for " + DAY.format(r.getStartDate())
+                : "from " + DAY.format(r.getStartDate()) + " to " + DAY.format(r.getEndDate());
     }
 
     private Set<UUID> approvers(ApprovalStep step, EmployeeEntity employee, UUID branchId) {
         Set<UUID> ids = new HashSet<>();
         switch (step) {
             case REPORTING_MANAGER -> {
-                if (employee.getReportingManager() != null) {
+                if (employee.getReportingManager() != null && employee.getReportingManager().getUserId() != null) {
                     ids.add(employee.getReportingManager().getUserId());
                 }
             }
@@ -87,14 +119,7 @@ public class LeaveNotifier {
                         .forEach(g -> ids.add(g.getUserId()));
             }
         }
-        ids.remove(employee.getUserId());
+        if (employee.getUserId() != null) ids.remove(employee.getUserId());
         return ids;
-    }
-
-    private void send(Collection<UUID> userIds, String title, String body, String type) {
-        List<UUID> recipients = userIds.stream().filter(Objects::nonNull).distinct().toList();
-        if (!recipients.isEmpty()) {
-            push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, recipients, title, body, Map.of("type", type));
-        }
     }
 }

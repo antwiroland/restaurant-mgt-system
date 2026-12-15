@@ -49,7 +49,7 @@ export function MyInterviews() {
       {error ? <p className="alert alert-danger" role="alert">{error}</p> : null}
       <ul className="grid gap-2">
         {rows.map((i) => (
-          <li key={i.id} className="grid gap-1 rounded-xl border border-line p-3 text-sm">
+          <li key={i.id} data-record-id={i.id} className="grid gap-1 rounded-xl border border-line p-3 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold">{i.candidateName} · {i.vacancyTitle}</span>
               <span className={`badge ${outcomeTone[i.outcome]}`}>{humanize(i.outcome)}{i.score ? ` · ${i.score}/5` : ""}</span>

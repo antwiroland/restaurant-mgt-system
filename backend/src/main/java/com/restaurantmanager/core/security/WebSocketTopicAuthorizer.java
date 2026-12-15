@@ -41,6 +41,8 @@ public class WebSocketTopicAuthorizer {
     private static final Pattern ORDER = Pattern.compile(
             "^/topic/orders\\.([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(\\.payments|\\.delivery)?$");
     private static final Pattern GROUP = Pattern.compile("^/topic/group\\.([A-Za-z0-9-]{3,64})$");
+    /** A person's own notifications: only that signed-in user may listen. */
+    private static final Pattern NOTIFICATIONS = Pattern.compile("^/topic/notifications\\.([0-9a-fA-F-]{36})$");
     private static final Pattern DINING_BRANCH = Pattern.compile(
             "^/topic/dining\\.courses\\.([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$");
 
@@ -77,6 +79,10 @@ public class WebSocketTopicAuthorizer {
             return false;
         }
         Role role = principal.role();
+        Matcher own = NOTIFICATIONS.matcher(destination);
+        if (own.matches()) {
+            return principal.userId() != null && principal.userId().toString().equalsIgnoreCase(own.group(1));
+        }
         switch (destination) {
             case "/topic/orders.new", "/topic/orders.status" -> {
                 // the kitchen display listens here too

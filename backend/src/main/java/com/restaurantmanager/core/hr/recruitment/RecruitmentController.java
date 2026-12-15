@@ -104,6 +104,12 @@ public class RecruitmentController {
         return recruitment.scheduleInterview(principal, id, request);
     }
 
+    @PutMapping("/interviews/{id}/schedule")
+    public RecruitmentService.InterviewView rescheduleInterview(@PathVariable UUID id, @Valid @RequestBody RecruitmentService.RescheduleRequest request,
+                                                                @AuthenticationPrincipal UserPrincipal principal) {
+        return recruitment.rescheduleInterview(principal, id, request);
+    }
+
     @PutMapping("/interviews/{id}")
     public RecruitmentService.InterviewView recordInterview(@PathVariable UUID id, @Valid @RequestBody RecruitmentService.InterviewResult request,
                                                             @AuthenticationPrincipal UserPrincipal principal) {

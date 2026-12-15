@@ -133,7 +133,7 @@ function Course() {
               <thead><tr><th>Employee</th><th>Reason</th><th>Requested</th><th /></tr></thead>
               <tbody>
                 {requests.map((e) => (
-                  <tr key={e.id}>
+                  <tr key={e.id} data-record-id={e.id}>
                     <td className="font-semibold">{e.employeeName}</td>
                     <td className="max-w-md text-sm">{e.requestReason ?? "—"}</td>
                     <td className="text-sm">{formatDate(e.createdAt)}</td>
@@ -161,7 +161,7 @@ function Course() {
               <thead><tr><th>Employee</th><th>How</th><th className="num">Hours</th><th className="num">Score</th><th>Certificate</th><th>Status</th><th /></tr></thead>
               <tbody>
                 {participants.map((e) => (
-                  <tr key={e.id}>
+                  <tr key={e.id} data-record-id={e.id}>
                     <td className="font-semibold">{e.employeeName}{e.decisionNote ? <p className="text-xs font-normal text-ink-muted">{e.decisionNote}</p> : null}</td>
                     <td className="text-sm">{humanize(e.source)}</td>
                     <td className="num tabular">{e.trainingHours.toFixed(1)}</td>

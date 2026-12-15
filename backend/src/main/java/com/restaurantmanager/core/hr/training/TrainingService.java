@@ -20,7 +20,9 @@ import com.restaurantmanager.core.hr.performance.ReviewEntity;
 import com.restaurantmanager.core.hr.performance.ReviewEvaluationEntity;
 import com.restaurantmanager.core.hr.performance.ReviewEvaluationRepository;
 import com.restaurantmanager.core.hr.performance.ReviewRepository;
-import com.restaurantmanager.core.notification.push.PushNotificationService;
+import com.restaurantmanager.core.notification.center.Notice;
+import com.restaurantmanager.core.notification.center.NotificationCenter;
+import com.restaurantmanager.core.notification.center.NotificationType;
 import com.restaurantmanager.core.security.UserPrincipal;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -72,7 +74,8 @@ public class TrainingService {
     private final HrDocumentService documentService;
     private final HrAccessService accessService;
     private final HrAuditService audit;
-    private final PushNotificationService push;
+    private final NotificationCenter notifications;
+    private final com.restaurantmanager.core.notification.center.NotificationRecipients recipients;
     private final ZoneId zone;
 
     public TrainingService(TrainingCourseRepository courseRepository, TrainingEnrollmentRepository enrollmentRepository,
@@ -80,7 +83,7 @@ public class TrainingService {
                            DepartmentRepository departmentRepository, BranchRepository branchRepository,
                            ReviewRepository reviewRepository, ReviewEvaluationRepository evaluationRepository,
                            HrDocumentService documentService, HrAccessService accessService, HrAuditService audit,
-                           PushNotificationService push, @Value("${app.timezone:Africa/Accra}") String timeZone) {
+                           NotificationCenter notifications, com.restaurantmanager.core.notification.center.NotificationRecipients recipients, @Value("${app.timezone:Africa/Accra}") String timeZone) {
         this.courseRepository = courseRepository;
         this.enrollmentRepository = enrollmentRepository;
         this.recommendationRepository = recommendationRepository;
@@ -92,7 +95,8 @@ public class TrainingService {
         this.documentService = documentService;
         this.accessService = accessService;
         this.audit = audit;
-        this.push = push;
+        this.notifications = notifications;
+        this.recipients = recipients;
         this.zone = ZoneId.of(timeZone);
     }
 
@@ -177,8 +181,8 @@ public class TrainingService {
                     enrollmentRepository.save(e);
                 }
             }
-            notifyEmployees(enrollments.stream().map(TrainingEnrollmentEntity::getEmployeeId).toList(),
-                    "Training cancelled", course.getTitle() + " has been cancelled.", course.getId());
+            notifyEmployees(NotificationType.TRAINING_UPDATED, "cancelled", enrollments.stream().map(TrainingEnrollmentEntity::getEmployeeId).toList(),
+                    "Training Cancelled", "The " + trainingName(course) + startText(course) + " has been cancelled.", course.getId());
         }
         course.setStatus(target);
         courseRepository.save(course);
@@ -264,7 +268,8 @@ public class TrainingService {
         if (added > 0) {
             audit.log(access.userId(), AuditAction.HR_TRAINING_ENROLLMENT_CHANGED, "TrainingCourse", courseId,
                     Map.of("action", "ENROLLED", "count", added));
-            notifyEmployees(notify, "Training assigned", "You have a place on " + course.getTitle() + startText(course) + ".", courseId);
+            notifyEmployees(NotificationType.TRAINING_ASSIGNED, "assigned", notify, "New Training Assigned",
+                    "You have been assigned to the " + trainingName(course) + startText(course) + ".", courseId);
         }
         return new EnrollResult(added, skipped, detail(access, course));
     }
@@ -297,7 +302,8 @@ public class TrainingService {
         enrollmentRepository.save(e);
         audit.log(access.userId(), AuditAction.HR_TRAINING_ENROLLMENT_CHANGED, "TrainingEnrollment", enrollmentId,
                 Map.of("action", request.approve() ? "APPROVED" : "REJECTED"));
-        notifyEmployees(List.of(e.getEmployeeId()), request.approve() ? "Training request approved" : "Training request declined",
+        notifyEmployees(NotificationType.TRAINING_UPDATED, "request-decided:" + e.getId() + ":" + e.getDecidedAt(), List.of(e.getEmployeeId()),
+                request.approve() ? "Training Request Approved" : "Training Request Declined",
                 course.getTitle() + (request.approve() ? ": you have a place" + startText(course) + "." : ": your request was not approved."), course.getId());
         return view(e, course, employeeNames(List.of(e.getEmployeeId())));
     }
@@ -349,7 +355,8 @@ public class TrainingService {
         audit.log(access.userId(), AuditAction.HR_TRAINING_RESULT_RECORDED, "TrainingEnrollment", enrollmentId,
                 Map.of("action", "RESULT", "status", request.status().name()));
         if (request.status() == EnrollmentStatus.COMPLETED) {
-            notifyEmployees(List.of(e.getEmployeeId()), "Training completed", "Well done: " + course.getTitle() + " is on your training record.", course.getId());
+            notifyEmployees(NotificationType.TRAINING_UPDATED, "completed", List.of(e.getEmployeeId()), "Training Completed",
+                    "Well done: " + course.getTitle() + " is on your training record.", course.getId());
         }
         return view(e, course, employeeNames(List.of(e.getEmployeeId())));
     }
@@ -430,6 +437,13 @@ public class TrainingService {
         e.setDecisionNote(null);
         e = enrollmentRepository.save(e);
         audit.log(principal.userId(), AuditAction.HR_TRAINING_ENROLLMENT_CHANGED, "TrainingEnrollment", e.getId(), Map.of("action", "REQUESTED"));
+        // the training coordinators who cover this employee's branch decide on the request
+        notifications.publish(Notice.of(NotificationType.TRAINING_REQUEST_TO_REVIEW, "training-request:" + e.getId() + ":" + (Instant.now().getEpochSecond() / 60))
+                .to(recipients.hr(e.getBranchId(), HrPermission.TRAINING_MANAGE)).actor(principal.userId())
+                .title("Training Request to Review")
+                .message(me.fullName() + " asked for a place on " + course.getTitle() + startText(course) + ".")
+                .action("/hr/training/courses/" + courseId + "?focus=" + e.getId())
+                .related("TrainingEnrollment", e.getId()));
         return view(e, course, Map.of(me.getId(), me.fullName()));
     }
 
@@ -584,7 +598,8 @@ public class TrainingService {
         recommendationRepository.save(r);
         audit.log(access.userId(), AuditAction.HR_TRAINING_ENROLLMENT_CHANGED, "TrainingRecommendation", id,
                 Map.of("action", "ASSIGNED", "courseId", course.getId().toString()));
-        notifyEmployees(List.of(r.getEmployeeId()), "Training assigned", "You have a place on " + course.getTitle() + startText(course) + ".", course.getId());
+        notifyEmployees(NotificationType.TRAINING_ASSIGNED, "assigned", List.of(r.getEmployeeId()), "New Training Assigned",
+                "You have been assigned to the " + trainingName(course) + startText(course) + ".", course.getId());
         return recommendationViews(List.of(r)).get(0);
     }
 
@@ -772,15 +787,25 @@ public class TrainingService {
                 .orElseThrow(() -> new ApiException(403, "Your login is not linked to an employee record"));
     }
 
-    private void notifyEmployees(Collection<UUID> employeeIds, String title, String body, UUID courseId) {
+    /** Employees with a login hear about the course on their own training page; others are skipped. */
+    private void notifyEmployees(NotificationType type, String event, Collection<UUID> employeeIds, String title, String body, UUID courseId) {
         List<UUID> users = employeeRepository.findByIdIn(new HashSet<>(employeeIds)).stream().map(EmployeeEntity::getUserId).filter(Objects::nonNull).distinct().toList();
         if (!users.isEmpty()) {
-            push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, users, title, body, Map.of("type", "HR_TRAINING", "courseId", courseId.toString()));
+            notifications.publish(Notice.of(type, "training:" + courseId + ":" + event)
+                    .to(users).title(title).message(body)
+                    .action("/hr/my-training?focus=" + courseId)
+                    .related("TrainingCourse", courseId));
         }
     }
 
+    /** "Food Safety Training" stays as it is; "Food Safety" reads "Food Safety training". */
+    private static String trainingName(TrainingCourseEntity c) {
+        String title = c.getTitle().trim();
+        return title.toLowerCase(java.util.Locale.ENGLISH).endsWith("training") ? title : title + " training";
+    }
+
     private static String startText(TrainingCourseEntity c) {
-        return c.getStartDate() == null ? "" : " starting " + c.getStartDate();
+        return c.getStartDate() == null ? "" : " scheduled for " + c.getStartDate().format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.ENGLISH));
     }
 
     private Map<UUID, String> branchNames() {

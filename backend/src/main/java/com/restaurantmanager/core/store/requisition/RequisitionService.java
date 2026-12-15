@@ -69,6 +69,12 @@ public class RequisitionService {
     private final StoreAuditService audit;
     private final WaybillRepository waybills;
     private final ZoneId zone;
+    private com.restaurantmanager.core.store.common.StoreNotifier notifier;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setNotifier(com.restaurantmanager.core.store.common.StoreNotifier notifier) {
+        this.notifier = notifier;
+    }
 
     public RequisitionService(RequisitionRepository repository, StoreItemRepository itemRepository,
                               DepartmentRepository departmentRepository, StoreBalanceRepository balanceRepository,
@@ -279,7 +285,9 @@ public class RequisitionService {
         history.record(DOC, r.getId(), "SUBMITTED", access.userId(), endorse ? "Waiting for department endorsement"
                 : "Approval: " + r.getApprovalMode().label().toLowerCase());
         auditChange(access, r, "submitted", null);
-        if (!endorse) {
+        if (endorse) {
+            notifier.awaitingEndorsement(r, access.userId());
+        } else {
             routeForDecision(access, r);
         }
     }
@@ -298,9 +306,12 @@ public class RequisitionService {
             repository.saveAndFlush(r);
             history.record(DOC, r.getId(), "SENT_TO_STORE", access.userId(), "No additional approval needed: the store issues what it holds");
             auditChange(access, r, "sent to the store without approval", null);
+            // no approval step: the store processes it, and nobody is asked to approve
+            notifier.readyToIssue(r, false, access.userId());
         } else {
             r.setStatus(RequisitionStatus.PENDING_APPROVAL);
             repository.saveAndFlush(r);
+            notifier.awaitingApproval(r, r.getApprovalMode() == ApprovalMode.MANAGER, access.userId());
         }
     }
 
@@ -395,6 +406,8 @@ public class RequisitionService {
         repository.saveAndFlush(r);
         history.record(DOC, r.getId(), "APPROVED", access.userId(), request.comment());
         auditChange(access, r, "approved", request.comment());
+        notifier.approved(r, access.userId());
+        notifier.readyToIssue(r, true, access.userId());
         return detail(access, r);
     }
 
@@ -421,6 +434,7 @@ public class RequisitionService {
         repository.saveAndFlush(r);
         history.record(DOC, r.getId(), "REJECTED", access.userId(), reason);
         auditChange(access, r, "rejected", reason);
+        notifier.rejected(r, access.userId());
         return detail(access, r);
     }
 
@@ -496,6 +510,7 @@ public class RequisitionService {
         r.setCompletedAt(Instant.now());
         repository.saveAndFlush(r);
         history.record(DOC, r.getId(), "COMPLETED", actorId, "Every waybill is signed and documented");
+        notifier.completed(r, actorId);
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("requisition", r.getRequisitionNo());
         meta.put("change", "completed");

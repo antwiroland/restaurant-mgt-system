@@ -14,7 +14,9 @@ import com.restaurantmanager.core.hr.employee.EmployeeRepository;
 import com.restaurantmanager.core.hr.employee.EmploymentStatus;
 import com.restaurantmanager.core.hr.org.DepartmentEntity;
 import com.restaurantmanager.core.hr.org.DepartmentRepository;
-import com.restaurantmanager.core.notification.push.PushNotificationService;
+import com.restaurantmanager.core.notification.center.Notice;
+import com.restaurantmanager.core.notification.center.NotificationCenter;
+import com.restaurantmanager.core.notification.center.NotificationType;
 import com.restaurantmanager.core.security.UserPrincipal;
 import com.restaurantmanager.core.user.UserEntity;
 import com.restaurantmanager.core.user.UserRepository;
@@ -64,7 +66,7 @@ public class PerformanceService {
     private final UserRepository userRepository;
     private final HrAccessService accessService;
     private final HrAuditService audit;
-    private final PushNotificationService push;
+    private final NotificationCenter notifications;
     private final com.restaurantmanager.core.hr.training.TrainingService training;
     private final ZoneId zone;
 
@@ -73,7 +75,7 @@ public class PerformanceService {
                               ReviewEvaluationRepository evaluationRepository, ReviewRatingRepository ratingRepository,
                               EmployeeRepository employeeRepository, DepartmentRepository departmentRepository,
                               BranchRepository branchRepository, UserRepository userRepository, HrAccessService accessService,
-                              HrAuditService audit, PushNotificationService push,
+                              HrAuditService audit, NotificationCenter notifications,
                               @org.springframework.context.annotation.Lazy com.restaurantmanager.core.hr.training.TrainingService training,
                               @Value("${app.timezone:Africa/Accra}") String timeZone) {
         this.templateRepository = templateRepository;
@@ -88,7 +90,7 @@ public class PerformanceService {
         this.userRepository = userRepository;
         this.accessService = accessService;
         this.audit = audit;
-        this.push = push;
+        this.notifications = notifications;
         this.training = training;
         this.zone = ZoneId.of(timeZone);
     }
@@ -507,9 +509,12 @@ public class PerformanceService {
         reviewRepository.save(review);
         audit.log(access.userId(), AuditAction.HR_PERFORMANCE_REVIEW_RELEASED, "Review", id, Map.of());
         employeeRepository.findById(review.getEmployeeId()).map(EmployeeEntity::getUserId).ifPresent(userId ->
-                push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, List.of(userId), "Your performance review is ready",
-                        "Your review for " + requireCycle(review.getCycleId()).getName() + " has been shared with you.",
-                        Map.of("type", "HR_REVIEW_RELEASED", "reviewId", id.toString())));
+                notifications.publish(Notice.of(NotificationType.PERFORMANCE_REVIEW_RELEASED, "review:" + id + ":released")
+                        .to(userId).actor(access.userId())
+                        .title("Your Performance Review Is Ready")
+                        .message("Your review for " + requireCycle(review.getCycleId()).getName() + " has been shared with you.")
+                        .action("/hr/my-reviews?focus=" + id)
+                        .related("PerformanceReview", id)));
         return reviewDetail(review, false);
     }
 
@@ -771,9 +776,13 @@ public class PerformanceService {
 
     private void notifyAssigned(ReviewCycleEntity cycle, List<UUID> userIds) {
         if (userIds.isEmpty()) return;
-        push.notifyUsers(com.restaurantmanager.core.settings.NotificationCategory.HR, userIds.stream().distinct().toList(), "Performance review assigned",
-                "You have evaluations to complete for " + cycle.getName() + " by " + cycle.getReviewDue() + ".",
-                Map.of("type", "HR_REVIEW_ASSIGNED", "cycleId", cycle.getId().toString()));
+        notifications.publish(Notice.of(NotificationType.PERFORMANCE_REVIEW_ASSIGNED, "review-cycle:" + cycle.getId() + ":assigned")
+                .to(userIds)
+                .title("Performance Review Assigned")
+                .message("You have evaluations to complete for " + cycle.getName()
+                        + (cycle.getReviewDue() == null ? "." : " by " + cycle.getReviewDue().format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.ENGLISH)) + "."))
+                .action("/hr/my-reviews")
+                .related("ReviewCycle", cycle.getId()));
     }
 
     private static UUID branchOf(EmployeeEntity e) {

@@ -229,9 +229,19 @@ class CourseDiningIntegrationTest extends BaseIntegrationTest {
                         && "05".equals(map.get("tableNumber"))));
         verify(messagingTemplate, atLeastOnce()).convertAndSend(eq("/topic/dining.courses"), any(Object.class));
 
+        // A lasting notification for the branch's floor staff only, linking to the request; none for the chef or Legon.
+        var notes = userNotificationRepository.findAll().stream()
+                .filter(n -> n.getType() == com.restaurantmanager.core.notification.center.NotificationType.COURSE_RELEASE_REQUESTED).toList();
+        var names = notes.stream().map(n -> userRepository.findById(n.getRecipientUserId()).orElseThrow().getName()).toList();
+        assertThat(names).contains("Mensah Manager", "Kofi Waiter", "Esi Cashier").doesNotContain("Ato Chef", "Yaw Legon", "Ama Admin");
+        assertThat(notes.get(0).getMessage()).isEqualTo("Table 05 is ready for their Starter.");
+        assertThat(notes.get(0).getActionUrl()).isEqualTo("/dining?focus=" + response.get("requestId").asText());
+
         // Tapping again does not create another request.
         JsonNode again = readJson(requestNext().andReturn().getResponse().getContentAsString());
         assertThat(again.get("outcome").asText()).isEqualTo("ALREADY_PENDING");
+        assertThat(userNotificationRepository.findAll().stream()
+                .filter(n -> n.getType() == com.restaurantmanager.core.notification.center.NotificationType.COURSE_RELEASE_REQUESTED)).hasSize(notes.size());
         assertThat(again.get("requestId").asText()).isEqualTo(response.get("requestId").asText());
         assertThat(publicView().get("canRequestNextCourse").asBoolean()).isFalse();
 

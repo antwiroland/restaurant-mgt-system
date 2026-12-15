@@ -66,6 +66,13 @@ public class WriteOffService {
     private final StoreAuditService audit;
     private final com.restaurantmanager.core.hr.org.DepartmentRepository departmentRepository;
 
+    private com.restaurantmanager.core.store.common.StoreNotifier notifier;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setNotifier(com.restaurantmanager.core.store.common.StoreNotifier notifier) {
+        this.notifier = notifier;
+    }
+
     public WriteOffService(WriteOffRepository repository, ReturnObligationRepository obligationRepository,
                            WaybillRepository waybillRepository, StoreItemRepository itemRepository, StockLedgerService ledger,
                            StoreLocationService locations, ReturnService returns, DocumentNumberService numbers,
@@ -166,6 +173,7 @@ public class WriteOffService {
         repository.saveAndFlush(w);
         history.record("WRITE_OFF", w.getId(), "REQUESTED", access.userId(), reason);
         audit.log(access.userId(), AuditAction.STORE_WRITE_OFF_REQUESTED, "StoreWriteOff", w.getId(), meta(w, item));
+        notifier.writeOffRequested(w, item.getName(), access.userId());
         return views(List.of(w)).get(0);
     }
 

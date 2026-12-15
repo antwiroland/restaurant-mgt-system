@@ -37,6 +37,13 @@ public class StoreStockAlerts {
         this.settings = settings;
     }
 
+    private com.restaurantmanager.core.store.common.StoreNotifier notifier;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setNotifier(com.restaurantmanager.core.store.common.StoreNotifier notifier) {
+        this.notifier = notifier;
+    }
+
     public record StoreLowStockAlert(UUID storeItemId, String sku, String name, String unit, BigDecimal available,
                                      BigDecimal threshold, boolean out, UUID storeId, String storeName, UUID branchId,
                                      String branchName) {}
@@ -57,6 +64,11 @@ public class StoreStockAlerts {
             // Settings > Notifications can switch the on-screen low-stock alerts off; the flag still flips so it alerts once.
             if (settings.notifications().push(com.restaurantmanager.core.settings.NotificationCategory.INVENTORY)) {
                 afterCommit(() -> messagingTemplate.convertAndSend(TOPIC, alert));
+            }
+            // and a lasting notification for the people who restock this store (the pop-up above is gone once dismissed)
+            if (notifier != null) {
+                notifier.stockLow(store, item.getId(), item.getName(), item.getSku(), balance.getAvailable().stripTrailingZeros().toPlainString(),
+                        item.getBaseUnit().getCode(), status == StockStatus.OUT);
             }
         } else if (!low && balance.isLowStockAlerted()) {
             balance.setLowStockAlerted(false);

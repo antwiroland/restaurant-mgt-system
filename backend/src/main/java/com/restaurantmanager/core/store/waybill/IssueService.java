@@ -288,12 +288,19 @@ public class IssueService {
         meta.put("lines", waybill.getItems().size());
         if (shortfall != null) meta.put("shortfallReason", shortfall);
         audit.log(access.userId(), AuditAction.STORE_STOCK_ISSUED, "StoreWaybill", waybill.getId(), meta);
+        notifier.issued(r, waybill, waybill.getDocumentStatus() == WaybillDocumentStatus.AWAITING_SIGNED_COPY, access.userId());
         requisitions.refreshCompletion(access.userId(), r);
         return waybill.getId();
     }
 
     /** The person who will sign: by default the requester. Never the storekeeper issuing, so nobody signs for themselves. */
     private com.restaurantmanager.core.store.kitchen.KitchenSupplyService kitchenSupply;
+    private com.restaurantmanager.core.store.common.StoreNotifier notifier;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setNotifier(com.restaurantmanager.core.store.common.StoreNotifier notifier) {
+        this.notifier = notifier;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setKitchenSupply(com.restaurantmanager.core.store.kitchen.KitchenSupplyService kitchenSupply) {

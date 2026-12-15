@@ -178,6 +178,8 @@ public abstract class BaseIntegrationTest {
     @Autowired
     protected com.restaurantmanager.core.notification.push.PushDeviceRepository pushDeviceRepository;
     @Autowired
+    protected com.restaurantmanager.core.notification.center.UserNotificationRepository userNotificationRepository;
+    @Autowired
     protected com.restaurantmanager.core.favourite.FavouriteRepository favouriteRepository;
 
     @Autowired
@@ -209,6 +211,7 @@ public abstract class BaseIntegrationTest {
         tableGuestAccessRepository.deleteAll();
         printerRepository.deleteAll();
         pushDeviceRepository.deleteAll();
+        userNotificationRepository.deleteAll();
         favouriteRepository.deleteAll();
         customerCartRepository.deleteAll();
         posDraftRepository.deleteAll();

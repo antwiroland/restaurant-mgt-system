@@ -177,7 +177,7 @@ export default function DiningPage() {
         ) : (
           <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {requests.map((request) => (
-              <li key={request.id} className="card grid gap-3 border-warning-border p-4">
+              <li key={request.id} data-record-id={request.id} className="card grid gap-3 border-warning-border p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="font-display text-xl font-extrabold">Table {request.tableNumber ?? "?"}</p>

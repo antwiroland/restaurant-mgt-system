@@ -65,11 +65,17 @@ public class TimesheetService {
     private final ObjectMapper objectMapper;
     private final LeaveLookup leaveLookup;
 
+    private final com.restaurantmanager.core.notification.center.NotificationCenter notifications;
+    private final com.restaurantmanager.core.notification.center.NotificationRecipients recipients;
+
     public TimesheetService(TimesheetRepository timesheetRepository, TimesheetLineRepository lineRepository, TimeEntryRepository entryRepository,
                             WorkScheduleRepository scheduleRepository, EmployeeRepository employeeRepository,
                             AttendanceCorrectionRepository correctionRepository, AttendanceService attendanceService,
                             OvertimeSettingsService settings, HrAccessService accessService, HrAuditService audit, ObjectMapper objectMapper,
-                            LeaveLookup leaveLookup) {
+                            LeaveLookup leaveLookup, com.restaurantmanager.core.notification.center.NotificationCenter notifications,
+                            com.restaurantmanager.core.notification.center.NotificationRecipients recipients) {
+        this.notifications = notifications;
+        this.recipients = recipients;
         this.timesheetRepository = timesheetRepository;
         this.lineRepository = lineRepository;
         this.entryRepository = entryRepository;
@@ -107,6 +113,7 @@ public class TimesheetService {
         int created = 0;
         int refreshed = 0;
         List<Skipped> skipped = new ArrayList<>();
+        List<Map.Entry<EmployeeEntity, TimesheetEntity>> released = new ArrayList<>();
         for (EmployeeEntity employee : employees) {
             List<TimeEntryEntity> entries = entryRepository.findForEmployee(employee.getId(), start, end);
             List<WorkScheduleEntity> shifts = scheduleRepository.findPublishedForEmployee(start, end, employee.getId()).stream()
@@ -137,13 +144,37 @@ public class TimesheetService {
             build(sheet, entries, shifts);
             if (isNew) {
                 created++;
+                released.add(new java.util.AbstractMap.SimpleEntry<>(employee, sheet));
             } else {
                 refreshed++;
             }
         }
         audit.log(access.userId(), AuditAction.HR_TIMESHEET_CHANGED, "Branch", request.branchId(),
                 Map.of("operation", "generated", "from", request.from().toString(), "to", request.to().toString(), "created", created, "refreshed", refreshed));
+        // each employee with a new timesheet is asked to check it (refreshed drafts were already announced)
+        String period = periodText(request.from(), request.to());
+        for (Map.Entry<EmployeeEntity, TimesheetEntity> e : released) {
+            UUID login = e.getKey().getUserId();
+            if (login == null) continue;
+            TimesheetEntity sheet = timesheetRepository.findById(e.getValue().getId()).orElse(e.getValue());
+            notifications.publish(com.restaurantmanager.core.notification.center.Notice.of(
+                            com.restaurantmanager.core.notification.center.NotificationType.TIMESHEET_RELEASED, "timesheet:" + sheet.getId() + ":released")
+                    .to(login).actor(access.userId())
+                    .title("Timesheet Released")
+                    .message("Your timesheet for " + period + " is now available for review.")
+                    .action("/hr/my-schedule?focus=" + sheet.getId())
+                    .related("Timesheet", sheet.getId()));
+        }
         return new GenerateResult(created, refreshed, skipped);
+    }
+
+    /** "1–15 December" (same month) or "28 November – 4 December". */
+    static String periodText(LocalDate from, LocalDate to) {
+        java.time.format.DateTimeFormatter dayMonth = java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.ENGLISH);
+        if (from.getMonth() == to.getMonth() && from.getYear() == to.getYear()) {
+            return from.getDayOfMonth() + "–" + dayMonth.format(to);
+        }
+        return dayMonth.format(from) + " – " + dayMonth.format(to);
     }
 
     @Transactional
@@ -309,6 +340,19 @@ public class TimesheetService {
         sheet.setSubmittedBy(access.userId());
         sheet.setSubmittedAt(Instant.now());
         log(access, sheet, "submitted", null);
+        // the timesheet reviewers who cover its branch; never the employee themselves
+        EmployeeEntity owner = employeeRepository.findById(sheet.getEmployeeId()).orElse(null);
+        java.util.Set<UUID> reviewers = new java.util.LinkedHashSet<>(recipients.hr(sheet.getBranchId(), HrPermission.TIMESHEET_REVIEW));
+        if (owner != null && owner.getUserId() != null) reviewers.remove(owner.getUserId());
+        notifications.publish(com.restaurantmanager.core.notification.center.Notice.of(
+                        com.restaurantmanager.core.notification.center.NotificationType.TIMESHEET_AWAITING_APPROVAL,
+                        "timesheet:" + sheet.getId() + ":submitted:" + sheet.getSubmittedAt().getEpochSecond())
+                .to(reviewers).actor(access.userId())
+                .title("Timesheet Awaiting Approval")
+                .message((owner == null ? "A timesheet" : owner.fullName() + "'s timesheet") + " for "
+                        + periodText(sheet.getPeriodStart(), sheet.getPeriodEnd()) + " was submitted and needs your review.")
+                .action("/hr/timesheets?focus=" + sheet.getId())
+                .related("Timesheet", sheet.getId()));
         return detail(timesheetRepository.saveAndFlush(sheet), access);
     }
 

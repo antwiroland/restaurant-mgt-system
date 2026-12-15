@@ -263,6 +263,13 @@ public class WaybillService {
     // ------------------------------------------------------------ signed paper copy
 
     /** The recipient, the issuer, or anyone holding store.waybill.upload_signed in the branch. */
+    private com.restaurantmanager.core.store.common.StoreNotifier notifier;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setNotifier(com.restaurantmanager.core.store.common.StoreNotifier notifier) {
+        this.notifier = notifier;
+    }
+
     private boolean mayUpload(StoreAccess access, WaybillEntity w) {
         return access.isSelf(w.getRecipientUserId()) || access.isSelf(w.getIssuedBy())
                 || (access.has(StorePermission.WAYBILL_UPLOAD) && access.canSeeBranch(w.getBranchId()));
@@ -308,6 +315,7 @@ public class WaybillService {
         meta.put("before", WaybillDocumentStatus.AWAITING_SIGNED_COPY.name());
         meta.put("after", WaybillDocumentStatus.SIGNED_COPY_UPLOADED.name());
         audit.log(access.userId(), AuditAction.STORE_WAYBILL_COPY_UPLOADED, "StoreWaybill", w.getId(), meta);
+        notifier.signedCopyUploaded(w, access.userId());
         return document(access, w);
     }
 
@@ -354,6 +362,7 @@ public class WaybillService {
             history.record(RequisitionService.DOC, r.getId(), "SIGNED_COPY_REJECTED", access.userId(), w.getWaybillNo() + ": " + reason);
             meta.put("decision", "rejected");
             meta.put("reason", reason);
+            notifier.signedCopyRejected(w, reason, access.userId());
         }
         meta.put("after", w.getDocumentStatus().name());
         audit.log(access.userId(), AuditAction.STORE_WAYBILL_COPY_REVIEWED, "StoreWaybill", w.getId(), meta);

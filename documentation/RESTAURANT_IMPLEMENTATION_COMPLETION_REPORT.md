@@ -479,6 +479,7 @@ Operational configuration has moved out of `application.yml` and environment var
 - 2026-12-13: branches created; Phase 1 bootstrap implemented and tested; HR Performance implemented and tested. HR Training (with §3.5 review recommendations) implemented and tested; Phase 2 complete.
 - 2026-12-13: Phase 3 §4 payroll disbursement implemented and tested (provider workflow, encryption at rest); live transfers await Paystack credentials.
 - 2026-12-14: centralised admin settings implemented (V65, Settings UI, import of old configuration); HR rule tabs and restaurant profile moved into Settings.
+- 2026-12-15: QR phone-check request loop fixed (`feature/sc-qr-request-loop`); server-side staff search on Settings > Access (`feature/sc-staff-access-search`); central notification system (V69, `feature/sc-notification-center`).
 
 ## Occupied table QR scanning and phone verification (2026-12-15, `feature/sc-table-qr-verify`)
 
@@ -514,3 +515,65 @@ number on that session's orders. The check happens on the server; the stored num
   orders send the verified phone; `track-table` asks to scan again on 403.
 - **Tests**: `TableGuestAccessIntegrationTest` (acceptance 1–10, rate limit, expiry/revocation, customer app);
   guest tests updated to verify first; web `features/tables/tableAccess.test.tsx`; mobile `src/tableAccess.test.ts`.
+
+## QR phone check: request loop (2026-12-15, `feature/sc-qr-request-loop`) — **Done**
+
+**Root cause.** The web API proxy (`/api/rm/[...path]`) forwarded only a fixed list of headers and dropped
+`X-Table-Access`. After a successful phone check every guarded request reached the backend without the token and got
+403. The scan page read that 403 as "access lost": it cleared the token, re-scanned and, on a free table with a saved
+guest, verified again by itself, which looped until the per-IP limit answered 429 "Too many requests". The proxy
+also did not pass the client IP, so every web guest shared one rate-limit bucket.
+
+- Proxy forwards `x-table-access` (with `x-client-channel`, `x-setup-token`) and sets `X-Forwarded-For` (`lib/proxyHeaders.ts`).
+- Scan page: automatic verify at most once; a 403 within 15 s of verifying stops with a message; re-checks never
+  overlap; the submit is guarded by a ref, disabled with a spinner; one navigation.
+- `TableAccessGate`: synchronous double-submit guard, number kept on network errors, clear 400/409/429/5xx/offline messages.
+- `verifyTableAccess` is single-flight per table and phone. Mobile `table-verify` submits and navigates once.
+- Backend: separate `table-access` rate-limit bucket (20/min, `Retry-After` on 429); a device that already holds a valid
+  grant for the same table and number gets the same token back (no new grant).
+- Tests: `tableAccess.test.tsx`, `scanLoop.test.tsx` (fails on the old page), `RateLimitFilterTest`,
+  `TableGuestAccessIntegrationTest.repeatedCheckFromADeviceWithAccess_reusesItsGrant`.
+
+## Settings > Access staff search (2026-12-15, `feature/sc-staff-access-search`) — **Done**
+
+`GET /settings/access/staff?q&role&status&departmentId&access&page&size` (admin only, paged, size ≤ 100): name, first,
+last, full name, employee number, email (account or employee record) and phone digits; filters role, account status,
+department, access granted/none. Web `AccessSection` uses the shared `SearchBox`/`Pager`, keeps filters in the
+address, has clear, empty, loading and error states, and edits access per row as before.
+Tests: `SettingsStaffSearchIntegrationTest` (4), web `accessSearch.test.tsx` (8).
+
+## Central notification system (2026-12-15, `feature/sc-notification-center`) — **Done** (document requests: no such feature yet)
+
+One event-driven notification centre for every module (`core/notification/center`), reusing the STOMP broker and
+the Expo push service.
+
+- **V69 `user_notifications`**: recipient, type, module, category, priority, title, message, action label and URL,
+  related record, event key, created/read/expiry, delivery status/attempts/error/next attempt.
+  `UNIQUE (recipient_user_id, event_key)` makes every event idempotent per person.
+- **Outbox**: `NotificationCenter.publish(Notice)` writes rows in the business transaction (rolled back with it) and
+  delivers after commit: live event on `/topic/notifications.{userId}` (only that user may subscribe) and push when the
+  category is switched on in Settings. Failures retry with backoff (1, 2, 4… min, 5 attempts) from a scheduled job that
+  also picks up rows stranded as PENDING; expired rows are purged.
+- **Recipients** (`NotificationRecipients`) come from real access: HR permissions with branch scope, store permissions
+  with branch/store/department, floor staff of a branch, the record's own people. Active staff only, never customers,
+  never the person who acted, one row per person whatever their roles. Employees without an account are skipped; once
+  an account is linked, later notifications reach it.
+- **Events**: interviews assigned/rescheduled/cancelled (new `PUT /hr/interviews/{id}/schedule`); leave awaiting
+  decision/overdue/approved/rejected/cancelled; payroll released and salary paid (no amounts); training
+  assigned/updated/request to review; timesheet released/awaiting approval; performance review assigned/released;
+  schedule and shift events; requisition awaiting endorsement/approval (by approval mode), ready to issue, approved,
+  rejected, completed; waybill awaiting signature, items ready for collection, signed copy uploaded/not accepted; store
+  stock low/out (once a day per item); delivery awaiting confirmation and supplier delivery discrepancy; write-off
+  awaiting approval; course release requested.
+- **Approval modes**: Manager → admins/managers with approve rights in the branch, then the store's issuers
+  ("Requisition Approved - Action Required"); Store → the branch's store approvers ("New Stock Requisition Awaiting
+  Review"); None → only the store's issuers ("New Stock Requisition Received"), no approval notification.
+- **API** (owner only, 404 otherwise): `GET /notifications?module&unread&page&size`, `GET /notifications/unread-count`,
+  `GET /notifications/{id}`, `POST /notifications/{id}/read|unread`, `POST /notifications/read-all?module`.
+- **Web**: bell with unread count in the staff header (live + 60 s poll), latest list, mark all read; `/notifications`
+  history (module filter, unread only, grouped by day, detail by `?id=`, pages). Opening a notification marks it read
+  and goes to its record; `FocusRecord` scrolls to and outlines `?focus=<id>` (`data-record-id` on the target rows).
+  The target page's own permission check decides access. Only in-app links are followed.
+- **Tests**: `NotificationCenterIntegrationTest` (idempotency, rollback, actor/customer/inactive, topic auth),
+  `StoreNotificationIntegrationTest` (three approval modes, issue, rejection, inbox privacy and read state),
+  assertions in recruitment, leave, payroll and course-dining tests; web `features/notifications/notifications.test.tsx`.

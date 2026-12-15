@@ -397,7 +397,7 @@ public class LeaveService {
         meta.put("onBehalf", onBehalf);
         audit.log(access.userId(), AuditAction.HR_LEAVE_REQUESTED, "Employee", employee.getId(), meta);
         if (notifyApprovers) {
-            notifier.awaitingDecision(request.pendingStep(), employee, request.getBranchId(), describe(type, request));
+            notifier.awaitingDecision(request.pendingStep(), employee, request.getBranchId(), type, request);
         }
         return request;
     }
@@ -455,12 +455,12 @@ public class LeaveService {
             request.setStatus(LeaveStatus.REJECTED);
             request.setDecidedAt(Instant.now());
             moveBalance(request, type, access.userId(), LeaveTxKind.RELEASE, "Declined");
-            notifier.decided(employee, false, describe(type, request));
+            notifier.decided(employee, false, type, request);
         } else if (last) {
             approveFinal(request, type, employee, access.userId());
         } else {
             request.setCurrentStep(stepIndex + 1);
-            notifier.awaitingDecision(request.pendingStep(), employee, request.getBranchId(), describe(type, request));
+            notifier.awaitingDecision(request.pendingStep(), employee, request.getBranchId(), type, request);
         }
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("requestId", id.toString());
@@ -487,7 +487,7 @@ public class LeaveService {
                 refreshCarryOver(employee, type, part.getKey(), actorId);
             }
         }
-        notifier.decided(employee, true, describe(type, request));
+        notifier.decided(employee, true, type, request);
         releaseShifts(request, employee);
         requestRepository.saveAndFlush(request);
         syncLeaveStatus(employee, actorId);
@@ -630,7 +630,7 @@ public class LeaveService {
         meta.put("byManager", byManager);
         audit.log(access.userId(), AuditAction.HR_LEAVE_CANCELLED, "Employee", employee.getId(), meta);
         if (byManager) {
-            notifier.cancelledByManager(employee, describe(type, request));
+            notifier.cancelledByManager(employee, type, request);
         }
     }
 
@@ -805,7 +805,7 @@ public class LeaveService {
             ApprovalStep step = r.pendingStep();
             if (employee == null || step == null) continue;
             LeaveTypeEntity type = setup.loadType(r.getLeaveTypeId());
-            notifier.reminder(step, employee, r.getBranchId(), describe(type, r), !r.getStartDate().isAfter(day));
+            notifier.reminder(step, employee, r.getBranchId(), type, r, !r.getStartDate().isAfter(day), day);
             sent++;
         }
         return sent;

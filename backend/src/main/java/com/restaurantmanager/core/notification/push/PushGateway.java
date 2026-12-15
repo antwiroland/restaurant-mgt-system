@@ -15,9 +15,26 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Delivers push messages. Returns the tokens the provider reports as no longer registered. */
+/**
+ * Delivers push messages. Returns the tokens the provider reports as no longer registered. Throws
+ * {@link DeliveryFailed} when the provider could not be reached or refused a batch, so callers can retry.
+ */
 public interface PushGateway {
     List<String> send(List<String> tokens, String title, String body, Map<String, String> data);
+
+    /** Some messages did not reach the provider; {@link #stale()} still lists tokens to forget. */
+    class DeliveryFailed extends RuntimeException {
+        private final List<String> stale;
+
+        public DeliveryFailed(String message, List<String> stale) {
+            super(message);
+            this.stale = List.copyOf(stale);
+        }
+
+        public List<String> stale() {
+            return stale;
+        }
+    }
 
     /** Default: write messages to the log (no provider configured). */
     class Logging implements PushGateway {
@@ -49,6 +66,7 @@ public interface PushGateway {
         @Override
         public List<String> send(List<String> tokens, String title, String body, Map<String, String> data) {
             List<String> stale = new ArrayList<>();
+            String failure = null;
             for (int start = 0; start < tokens.size(); start += BATCH) {
                 List<String> batch = tokens.subList(start, Math.min(tokens.size(), start + BATCH));
                 List<Map<String, Object>> messages = new ArrayList<>();
@@ -73,6 +91,7 @@ public interface PushGateway {
                     HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
                     if (response.statusCode() >= 300) {
                         log.warn("Expo push returned {}: {}", response.statusCode(), response.body());
+                        failure = "Expo push returned " + response.statusCode();
                         continue;
                     }
                     JsonNode tickets = mapper.readTree(response.body()).path("data");
@@ -85,7 +104,11 @@ public interface PushGateway {
                     }
                 } catch (Exception ex) {
                     log.warn("Expo push failed: {}", ex.getMessage());
+                    failure = "Expo push failed: " + ex.getMessage();
                 }
+            }
+            if (failure != null) {
+                throw new DeliveryFailed(failure, stale);
             }
             return stale;
         }
